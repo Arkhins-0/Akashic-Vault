@@ -32,9 +32,9 @@ Any static host works: Vercel, Cloudflare Pages, Netlify or GitHub Pages. Set th
 
 ## Downloads
 
-The buttons point to the latest release of [Arkhins-0/Akashic-Vault](https://github.com/Arkhins-0/Akashic-Vault/releases). When the page loads, `assets/js/downloads.js` asks GitHub for the latest release and swaps in direct links to its files, plus the version number. Before the first release exists, the buttons open the releases page and the page says a release is coming.
+The buttons download the files themselves; visitors never land on GitHub. In the HTML they point at the current beta's file (`releases/download/beta-0.0.0.0/akashic-beta.apk`). When the page loads, `assets/js/downloads.js` asks GitHub for the releases, picks the newest stable one (or the newest beta while there is none) and swaps in its files and version. Update the HTML link when a new beta or the first stable release comes out, so the button works without the script too.
 
-Files are matched by name: `*.apk` for Android (names containing alpha, beta or debug are skipped), `*.msi` and `*.exe` for Windows.
+Files are matched by name: `*.apk` for Android (names containing alpha or debug are skipped), `*.msi` and `*.exe` for Windows.
 
 ## Account page: Firebase setup
 
