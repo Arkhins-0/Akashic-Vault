@@ -1,6 +1,6 @@
 # Akashic Vault website
 
-The site for **akashic.arkhins.com**. Plain HTML, CSS and JavaScript, with no build step: upload this folder as it is to any static host.
+The site for **akashic.arkhins.com**. Plain HTML, CSS and JavaScript, with no build step. The pages work on any static host; the feedback inbox in `api/` needs Vercel.
 
 | Path | Page |
 |---|---|
@@ -10,6 +10,7 @@ The site for **akashic.arkhins.com**. Plain HTML, CSS and JavaScript, with no bu
 | `/credits/` | Open-source software and services the app uses |
 | `/account/` | Where Firebase's emails link to: confirm an email address, reset an account password |
 | `404.html` | Not-found page |
+| `/api/feedback/` | The app's feedback inbox: a small server function that keeps each message in a private Vercel Blob store (`akashic-feedback`) |
 
 ## Preview locally
 
