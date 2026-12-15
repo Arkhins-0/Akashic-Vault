@@ -1,0 +1,12 @@
+<!-- The small notification icon: the app mark (A, keyhole, star) filling the frame, white on clear. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="1024" android:viewportHeight="1024">
+    <group android:scaleX="1.38" android:scaleY="1.38"
+        android:translateX="-210.4" android:translateY="-200.8">
+        <path android:pathData="M300,790 L512,270 L724,790"
+            android:strokeColor="#FFFFFF" android:strokeWidth="118"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:fillColor="#FFFFFF" android:pathData="M740.00,184.00 Q750.56,239.44 806.00,250.00 Q750.56,260.56 740.00,316.00 Q729.44,260.56 674.00,250.00 Q729.44,239.44 740.00,184.00 Z" />
+    </group>
+</vector>

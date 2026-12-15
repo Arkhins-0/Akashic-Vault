@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+  <!-- The Arkhins Studio mark, from site/assets/img/arkhins.svg: an A on a dark rounded square. -->
+  <path
+      android:fillColor="#0A0A09"
+      android:pathData="M10,0h44a10,10 0,0 1,10 10v44a10,10 0,0 1,-10 10h-44a10,10 0,0 1,-10 -10v-44a10,10 0,0 1,10 -10z" />
+  <path
+      android:fillColor="#EDE8DE"
+      android:pathData="M27.5,10h7.3L19.6,54h-7.3z" />
+  <path
+      android:fillColor="#EDE8DE"
+      android:pathData="M29.2,10h7.3l15.2,44h-7.3z" />
+  <path
+      android:fillColor="#FF4D1A"
+      android:pathData="M27.5,35h9v9h-9z" />
+</vector>

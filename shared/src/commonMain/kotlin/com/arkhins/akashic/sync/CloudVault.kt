@@ -1,0 +1,127 @@
+package com.arkhins.akashic.sync
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+
+/** The cloud copy as read: the encrypted vault file's text, when it was sent and from where. */
+class CloudCopy(val text: String, val updatedAt: Long, val device: String, val chunks: Int)
+
+class CloudException(message: String) : Exception(message)
+
+/**
+ * The encrypted vault file in Firestore, over its REST API with the account's ID token. Only the
+ * already-encrypted file goes up: Firebase never sees a code, a password or the vault key.
+ *
+ *   vaults/{uid}               chunks, updatedAt, device, size
+ *   vaults/{uid}/chunks/{n}    data: one piece of the file (documents hold up to 1 MiB)
+ *
+ * Every read and write is one batchGet or commit call, so a copy is always written whole.
+ */
+class CloudVault(private val app: FirebaseApp, private val http: Http) {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val root get() = "projects/${app.projectId}/databases/(default)/documents"
+
+    private fun metaName(uid: String) = "$root/vaults/$uid"
+    private fun chunkName(uid: String, n: Int) = "$root/vaults/$uid/chunks/$n"
+
+    /** The cloud copy, or null when this account hasn't sent one yet. */
+    suspend fun read(uid: String, idToken: String): CloudCopy? {
+        val meta = batchGet(listOf(metaName(uid)), idToken).firstOrNull() ?: return null
+        val chunks = meta.int("chunks").toInt()
+        val parts = batchGet((0 until chunks).map { chunkName(uid, it) }, idToken)
+        if (parts.size != chunks || parts.any { it == null }) throw CloudException("The cloud copy is incomplete. Sync again.")
+        return CloudCopy(parts.joinToString("") { it!!.str("data") }, meta.int("updatedAt"), meta.str("device"), chunks)
+    }
+
+    /** Replaces the cloud copy with [text] in one commit, removing pieces the old copy had beyond the new ones. */
+    suspend fun write(uid: String, idToken: String, text: String, device: String, updatedAt: Long, oldChunks: Int) {
+        val pieces = text.chunked(CHUNK)
+        val body = buildJsonObject {
+            putJsonArray("writes") {
+                pieces.forEachIndexed { i, piece ->
+                    addJsonObject {
+                        putJsonObject("update") {
+                            put("name", chunkName(uid, i))
+                            putJsonObject("fields") { putJsonObject("data") { put("stringValue", piece) } }
+                        }
+                    }
+                }
+                for (i in pieces.size until oldChunks) addJsonObject { put("delete", chunkName(uid, i)) }
+                addJsonObject {
+                    putJsonObject("update") {
+                        put("name", metaName(uid))
+                        putJsonObject("fields") {
+                            putJsonObject("chunks") { put("integerValue", pieces.size.toString()) }
+                            putJsonObject("updatedAt") { put("integerValue", updatedAt.toString()) }
+                            putJsonObject("size") { put("integerValue", text.length.toString()) }
+                            putJsonObject("device") { put("stringValue", device) }
+                        }
+                    }
+                }
+            }
+        }
+        call("$root:commit", body, idToken)
+    }
+
+    /** Removes the cloud copy, when the account is deleted. */
+    suspend fun delete(uid: String, idToken: String) {
+        val meta = batchGet(listOf(metaName(uid)), idToken).firstOrNull() ?: return
+        val chunks = meta.int("chunks").toInt()
+        val body = buildJsonObject {
+            putJsonArray("writes") {
+                for (i in 0 until chunks) addJsonObject { put("delete", chunkName(uid, i)) }
+                addJsonObject { put("delete", metaName(uid)) }
+            }
+        }
+        call("$root:commit", body, idToken)
+    }
+
+    /** Each named document's fields, or null where it doesn't exist, in the order asked. */
+    private suspend fun batchGet(names: List<String>, idToken: String): List<JsonObject?> {
+        if (names.isEmpty()) return emptyList()
+        val text = call("$root:batchGet", buildJsonObject { putJsonArray("documents") { names.forEach { add(it) } } }, idToken)
+        val found = HashMap<String, JsonObject>()
+        (json.parseToJsonElement(text) as JsonArray).forEach { r ->
+            val doc = (r as? JsonObject)?.get("found") as? JsonObject ?: return@forEach
+            val name = (doc["name"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+            found[name] = (doc["fields"] as? JsonObject) ?: JsonObject(emptyMap())
+        }
+        return names.map { found[it] }
+    }
+
+    private suspend fun call(path: String, body: JsonObject, idToken: String): String {
+        val res = try {
+            http.post("https://firestore.googleapis.com/v1/$path", body.toString(), "application/json", app.headers + ("Authorization" to "Bearer $idToken"))
+        } catch (e: Exception) {
+            throw CloudException("No connection. Sync will try again later.")
+        }
+        if (res.status in 200..299) return res.body
+        val status = runCatching { json.parseToJsonElement(res.body).jsonObject["error"]?.jsonObject?.get("status")?.let { (it as JsonPrimitive).content } }.getOrNull()
+        throw CloudException(
+            when {
+                res.status == 403 || status == "PERMISSION_DENIED" -> "The cloud refused this account. Check the Firestore rules in the Firebase console."
+                res.status == 404 || status == "NOT_FOUND" -> "There's no Firestore database in the Firebase project yet."
+                res.status == 401 -> "You were signed out. Sign in again."
+                else -> "The cloud answered ${res.status}. Sync will try again later."
+            }
+        )
+    }
+
+    private fun JsonObject.str(k: String) = ((this[k] as? JsonObject)?.get("stringValue") as? JsonPrimitive)?.contentOrNull.orEmpty()
+    private fun JsonObject.int(k: String) = ((this[k] as? JsonObject)?.get("integerValue") as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
+
+    companion object {
+        /** Characters per piece: well under Firestore's 1 MiB per document. */
+        const val CHUNK = 800_000
+    }
+}

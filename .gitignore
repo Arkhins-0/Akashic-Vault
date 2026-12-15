@@ -1,0 +1,47 @@
+/docs
+.gradle/
+build/
+.kotlin/
+local.properties
+.idea/
+.vscode/
+*.iml
+
+# Signing / secrets
+*.jks
+*.keystore
+*.p12
+*.pfx
+google-services.json
+keystore.properties
+firebase-web.json
+.env
+.env.*
+
+# Test keystores with throwaway passwords used by the desktop tests
+!shared/src/desktopTest/resources/keystores/*.jks
+!shared/src/desktopTest/resources/keystores/*.p12
+
+# JVM crash / replay logs
+*.log
+hs_err_pid*
+replay_pid*
+
+# Local tooling / AI agent state
+.claude/
+node_modules/
+.playwright-mcp/
+
+# Local design scratch, plans and reports
+preview_assets/
+codes-stacks.html
+data-flow.html
+desktop-plan.html
+review-report.html
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vercel
+.env*

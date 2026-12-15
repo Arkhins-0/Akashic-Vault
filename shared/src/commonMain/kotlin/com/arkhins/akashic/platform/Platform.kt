@@ -1,0 +1,179 @@
+package com.arkhins.akashic.platform
+
+import androidx.compose.material3.ColorScheme
+import androidx.compose.runtime.Composable
+
+/** Reads and writes the app's two files. Writes replace the file in one step. */
+interface FileStore {
+    fun read(name: String): String?
+    fun write(name: String, text: String)
+    fun delete(name: String)
+}
+
+/**
+ * A small box outside the vault lock, for what the hourly check needs while the vault is locked.
+ * What is written is sealed by a key the device's secure hardware keeps, so it can't be read off
+ * the device; writing null deletes it.
+ */
+interface DeviceBox {
+    fun read(): String?
+    fun write(text: String?)
+}
+
+interface SecureClipboard {
+    /** Copies [text] marked as sensitive and clears it after [clearAfterMillis] if it's still there. */
+    /** Copies [text] marked as sensitive, and clears it after [clearAfterMillis] if it's still there; 0 or less never clears. */
+    fun copySecret(text: String, clearAfterMillis: Long = 30_000)
+}
+
+/** Fingerprint / face unlock that keeps the vault key behind the Android Keystore. */
+interface Biometrics {
+    /** The device has strong biometrics set up. */
+    fun canUse(): Boolean
+    /** A wrapped vault key is stored. */
+    fun isOn(): Boolean
+    /** Asks for a fingerprint, then stores [vaultKey] wrapped by a key only a fingerprint can release. */
+    suspend fun turnOn(vaultKey: ByteArray): Boolean
+    /** Asks for a fingerprint and returns the vault key, or null if cancelled or no longer valid. */
+    suspend fun unlock(): ByteArray?
+    fun turnOff()
+}
+
+/** Whether Akashic is the device's autofill app: the one Android asks for a login where an app or a site wants a sign-in. */
+interface AutofillSwitch {
+    fun isOn(): Boolean
+    /** Opens Android's own page for choosing the autofill app. False when the device has no such page to open. */
+    fun turnOn(): Boolean
+    fun turnOff()
+}
+
+/** One switch on the device (battery optimisation, a maker's battery saver, autostart) that the hourly check depends on. */
+class BackgroundSwitch(
+    val id: String,
+    val title: String,
+    /** What it means while it is allowed. */
+    val detail: String,
+    /** What goes wrong while it is off, or what to set where the device can't say. */
+    val warning: String,
+    /** True or false where the device can say; null where its page can only be opened. */
+    val allowed: Boolean?,
+    /** Opens the device's own box or page for it. */
+    val open: () -> Unit,
+) {
+    companion object {
+        const val BATTERY = "battery"
+        const val SAVER = "saver"
+        const val AUTOSTART = "autostart"
+    }
+}
+
+/** Everything that differs between Android and the Windows app. */
+interface Platform {
+    val name: String
+    /** A debug build: the vault never auto-locks and remembers its key, so testing isn't blocked by the lock screen. */
+    val debugBuild: Boolean
+    val files: FileStore
+    val clipboard: SecureClipboard
+    val biometrics: Biometrics?
+
+    /** Camera QR scanner shown full screen, or null when there is no camera (desktop). */
+    val qrScanner: (@Composable (onResult: (String) -> Unit, onClose: () -> Unit) -> Unit)?
+
+    /** Finds a QR code on the screen (desktop: a QR shown in a browser), or null where not offered. */
+    val scanScreen: (suspend () -> String?)?
+
+    /** [text] as a QR code to show: its squares row by row, true for a dark one. Null when it can't be made. */
+    fun qrGrid(text: String): List<BooleanArray>? = null
+
+    /** Lets the user choose an image and returns the text of the QR code in it. */
+    fun pickQrImage(onResult: (QrResult) -> Unit)
+
+    /** Lets the user choose a text or JSON file and returns its contents. */
+    fun pickTextFile(onResult: (String?) -> Unit)
+
+    /** Lets the user choose where to save [text] as a file. Reports whether it was saved. */
+    fun saveTextFile(suggestedName: String, text: String, onResult: (Boolean) -> Unit)
+
+    /** Lets the user choose any file (a keystore) and returns its name and bytes. */
+    fun pickFile(onResult: (PickedFile?) -> Unit)
+
+    /** Lets the user choose a picture (PNG, JPEG, WebP, GIF, BMP or SVG) and returns its name and bytes. */
+    fun pickPicture(onResult: (PickedFile?) -> Unit) = pickFile(onResult)
+
+    /** Lets the user choose a config file (.env, local.properties, .xcconfig, JSON) and returns its name and bytes. */
+    fun pickConfigFile(onResult: (PickedFile?) -> Unit) = pickFile(onResult)
+
+    /** Lets the user choose where to save [bytes] as a file. Reports whether it was saved. */
+    fun saveFile(suggestedName: String, bytes: ByteArray, onResult: (Boolean) -> Unit)
+
+    /** Sends [bytes] as a file named [name] to another app (the Android share sheet), or null where there is none. */
+    val shareFile: ((name: String, bytes: ByteArray) -> Unit)? get() = null
+
+    /** The Firebase project and this app's key in it, or null when the build has no Firebase settings. */
+    val firebaseApp: com.arkhins.akashic.sync.FirebaseApp? get() = null
+
+    /**
+     * Asks the GitHub CLI on this computer for its sign-in (`gh auth token`). Null where there is
+     * no CLI to ask (a phone).
+     */
+    val ghCli: (suspend () -> com.arkhins.akashic.sync.CliToken)? get() = null
+
+    /** On a computer: the token the Vercel CLI saved at `vercel login`. Null where there's no CLI. */
+    val vercelCli: (suspend () -> com.arkhins.akashic.sync.CliToken)? get() = null
+
+    /** HTTPS for Firebase, or null where there's no network code (tests). */
+    val http: com.arkhins.akashic.sync.Http? get() = null
+
+    /**
+     * Asks the device for a Google account and returns a Google ID token for [clientId]; null when
+     * the person backs out. Null here when the platform can't sign in with Google.
+     */
+    val googleSignIn: (suspend (clientId: String) -> String?)? get() = null
+
+    /**
+     * A Google access token for [scopes]: quietly when Google already said yes, else with Google's
+     * consent screen when [ask] (null when the person closes it). Null here when the platform can't.
+     */
+    val googleAccess: (suspend (scopes: List<String>, ask: Boolean) -> String?)? get() = null
+
+    /** The app is on screen and in front. Alerts then show inside the app instead of as notifications. */
+    val inFront: Boolean get() = true
+
+    /**
+     * Shows a device notification; tapping it opens the app on [open]. Null where the platform has
+     * none. [id] replaces an earlier notification with the same id.
+     */
+    val notify: ((id: Int, title: String, text: String, open: String) -> Unit)? get() = null
+
+    /** True when the device lets Akashic post notifications (Android 13 asks). */
+    fun canNotify(): Boolean = notify != null
+
+    /** Asks the device to allow notifications; true when they are allowed afterwards. */
+    suspend fun askToNotify(): Boolean = canNotify()
+
+    /** Where the hourly check's sign-ins and watch list are kept; null where the platform has no hourly check. */
+    val deviceBox: DeviceBox? get() = null
+
+    /** Starts or stops the device's hourly wake-up for [com.arkhins.akashic.ui.hourlyCheck]; null where there is none. */
+    val hourly: ((on: Boolean) -> Unit)? get() = null
+
+    /**
+     * The device's own switches that decide whether Akashic may work while it is closed, as they
+     * stand now; null where there are none. Reading them is quick, so a page can ask again and again.
+     */
+    val backgroundSwitches: (() -> List<BackgroundSwitch>)? get() = null
+
+    /** The device's autofill, where Akashic can be it (Android); null elsewhere. */
+    val autofill: AutofillSwitch? get() = null
+
+    /** Material You colours from the wallpaper (Android 12+), or null. */
+    val dynamicColors: (@Composable (dark: Boolean) -> ColorScheme)?
+}
+
+class PickedFile(val name: String, val bytes: ByteArray)
+
+sealed interface QrResult {
+    data class Found(val text: String) : QrResult
+    data object Cancelled : QrResult
+    data object NotFound : QrResult
+}

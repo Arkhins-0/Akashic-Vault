@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ boot screen: the app's own icon (rose, orange for beta, blue for alpha) on the
+         dark page, with the Arkhins Studio mark and name at the bottom, like Nihonjo. -->
+    <style name="Theme.Akashic" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/arkhime_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">@color/arkhime_background</item>
+        <item name="android:windowSplashScreenBrandingImage">@drawable/splash_branding</item>
+        <!-- A rounded square, not the full square some launchers (MIUI) draw. The drawable is set per build. -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon_channel</item>
+    </style>
+</resources>

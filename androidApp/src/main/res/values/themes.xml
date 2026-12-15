@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only shown for the first frame before Compose draws; matches the Arkhime dark page. -->
+    <style name="Theme.Akashic" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/arkhime_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

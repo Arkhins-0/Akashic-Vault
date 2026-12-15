@@ -1,0 +1,624 @@
+package com.arkhins.akashic.ui
+
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.arkhins.akashic.otp.GoogleMigration
+import com.arkhins.akashic.otp.Importer
+import com.arkhins.akashic.otp.OtpDraft
+import com.arkhins.akashic.otp.OtpUri
+import com.arkhins.akashic.platform.PickedFile
+import com.arkhins.akashic.platform.Platform
+import com.arkhins.akashic.platform.nowMillis
+import com.arkhins.akashic.vault.AddResult
+import com.arkhins.akashic.vault.SettingsStore
+import com.arkhins.akashic.vault.Vault
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+enum class Tab(val label: String) { HOME("Home"), CODES("Codes"), VAULT("Vault"), YOU("You") }
+
+sealed interface Screen {
+    /** One category's page; [kind] is a [com.arkhins.akashic.ui.screens.Category] id, [filter] a starting filter. */
+    data class Category(val kind: String, val filter: String = "") : Screen
+    data object Tabs : Screen
+    data object Scanner : Screen
+    data object AddManual : Screen
+    data object Import : Screen
+    /** One 2FA account: its code, big, and its recovery codes. */
+    data class CodeView(val id: String) : Screen
+    data class EditCode(val id: String) : Screen
+    /** The camera, to read a new key for the code [id] that already has one. */
+    data class ScanKey(val id: String) : Screen
+    data object Appearance : Screen
+    data object Security : Screen
+    data object Account : Screen
+    data object ChangePassword : Screen
+    data object RecoveryKit : Screen
+    data class LoginDetail(val id: String) : Screen
+    /** id null = new login. */
+    data class LoginEdit(val id: String?, val url: String = "", val name: String = "") : Screen
+    /** One site's folder: its accounts, passkeys and 2FA codes. */
+    data class Site(val key: String) : Screen
+    data object ImportLogins : Screen
+    data class EnvView(val id: String) : Screen
+    /** A whole place on one page: every app of a Firebase project, every environment of a Vercel project or repo. [ids] are its sets. */
+    data class PlaceView(val ids: List<String>) : Screen
+    /** id null = a new set of [kind] (a Service id), linked to [projectId] when given. */
+    data class EnvEdit(
+        val id: String?, val kind: String = "env", val projectId: String = "", val repo: String = "",
+        /** For a new set under a parent: the Vercel project, Firebase project or app name, and an other service's name. */
+        val name: String = "", val service: String = "",
+        /** For a new set: the environment it starts in ("preview", "staging"…). */
+        val environment: String = "",
+        /** For a new .env set: the type of file it is ("properties", "xcconfig", "json"), "" for a .env. */
+        val format: String = "",
+        /** For a new stage of a file with a name of its own (gradle.properties): that name. */
+        val fileName: String = "",
+    ) : Screen
+    /** A new signing file. [use] says what was asked for ("apple", "windows"), which only changes the words until a file is picked. */
+    data class KeystoreAdd(val projectId: String = "", val repo: String = "", val use: String = "") : Screen
+    /** A new keystore, or with [addTo] new keys inside that keystore. */
+    data class KeystoreCreate(val projectId: String = "", val repo: String = "", val addTo: String = "") : Screen
+    /** Bring keys into keystore [id] from another copy of its file. */
+    data class KeystoreMerge(val id: String) : Screen
+    data class ApiKeyView(val id: String) : Screen
+    data class CardView(val id: String) : Screen
+    /** id null = a new card. */
+    data class CardEdit(val id: String?) : Screen
+    data class BankView(val id: String) : Screen
+    /** id null = a new bank account. */
+    data class BankEdit(val id: String?) : Screen
+    data class UpiView(val id: String) : Screen
+    /** id null = a new payment app. */
+    data class UpiEdit(val id: String?) : Screen
+    data class PasscodeView(val id: String) : Screen
+    /** id null = a new app's passcodes. */
+    data class PasscodeEdit(val id: String?) : Screen
+    data class ApiKeyEdit(val id: String?, val projectId: String = "", val kind: String = "key", val repo: String = "") : Screen
+    data class ProjectView(val id: String) : Screen
+    /** One app of a project, with everything placed under it. [repo] is the app's id, or a repo for its app. */
+    data class RepoView(val projectId: String, val repo: String) : Screen
+    /** id null = new project. */
+    data class ProjectEdit(val id: String?) : Screen
+    data object Backup : Screen
+    data class KeystoreView(val id: String) : Screen
+    /** The GitHub connection: sign in, sign out, import repos. */
+    data object GitHub : Screen
+    data object GitHubImport : Screen
+    /** Every repo the GitHub sign-in can see, in a project or not. */
+    data object GitHubRepos : Screen
+    /** The Vercel connection, and the projects it reaches. */
+    data object Vercel : Screen
+    /** One Vercel project: its domains and deployments. */
+    data class VercelProjectView(val id: String, val name: String) : Screen
+    /** The Neon connection, and the projects it reaches. */
+    data object Neon : Screen
+    /** One Neon project: its branches and connection strings. */
+    data class NeonProjectView(val id: String, val name: String) : Screen
+    /** The Supabase connection, and the projects it reaches. */
+    data object Supabase : Screen
+    /** The Cloudflare connection: accounts, domains, Pages, Workers and storage. */
+    data object Cloudflare : Screen
+    /** The Netlify connection: the sites the token reaches. */
+    data object Netlify : Screen
+    /** One Netlify site and its environment variables for each deploy context. */
+    data class NetlifySite(val id: String, val name: String) : Screen
+    /** One Cloudflare domain and its DNS records. */
+    data class CloudflareZone(val accountId: String, val zoneId: String, val name: String) : Screen
+    /** One Cloudflare Pages project and its values. */
+    data class CloudflarePages(val accountId: String, val name: String) : Screen
+    /** One Cloudflare Worker and its values and bindings. */
+    data class CloudflareWorker(val accountId: String, val name: String) : Screen
+    /** An R2 bucket's files and folders under [prefix]. */
+    data class CloudflareBucket(val accountId: String, val bucket: String, val prefix: String = "") : Screen
+    /** A D1 database and its tables. */
+    data class CloudflareD1(val accountId: String, val id: String, val name: String) : Screen
+    /** One D1 table as a grid. */
+    data class CloudflareD1Table(val accountId: String, val dbId: String, val dbName: String, val table: String) : Screen
+    /** A KV namespace's keys, each value a tap away. */
+    data class CloudflareKv(val accountId: String, val id: String, val title: String) : Screen
+    /** The Firebase connection: the projects the Google account can see. */
+    data object Firebase : Screen
+    /** One Firebase project, its apps and their config. */
+    data class FirebaseProject(val id: String, val name: String) : Screen
+    /** One Supabase project: its address, API keys and database. */
+    data class SupabaseProjectView(val ref: String, val name: String) : Screen
+    /** One table of a connected database, read live: its columns and first rows. [where] names the service and database. */
+    data class DbTableView(val source: com.arkhins.akashic.sync.DbSource, val where: String, val schema: String, val table: String) : Screen
+    /** One Supabase storage bucket, read live: its files. */
+    data class DbBucketView(val ref: String, val bucket: String, val name: String, val public: Boolean) : Screen
+    /** One GitHub repo, owner/name: its branches and the projects it's in. */
+    data class GitHubRepoView(val fullName: String) : Screen
+    /** The GitHub account's SSH, signing and GPG keys. */
+    data object GitHubKeys : Screen
+    /** The whole vault checked: errors and things to look at. */
+    data object Checkup : Screen
+    /** The checkup findings set aside, to bring back. */
+    data object CheckupIgnored : Screen
+    /** The keys of the sets [ids] as a map: names down, places across. [projectId] splits it by repo when it is a whole project's. */
+    data class KeyMapView(val ids: List<String>, val title: String, val projectId: String = "") : Screen
+    /** Where the same value lives, and what's kept apart: good to know, nothing to do. */
+    data object Links : Screen
+    /** What Akashic told you lately, and which alerts it may show. */
+    data object Notifications : Screen
+    /** Akashic as the device's autofill app. */
+    data object Autofill : Screen
+    /** Everything Akashic does, each with a small picture. */
+    data object Guide : Screen
+    /** Questions and their answers. */
+    data object Faq : Screen
+    /** A message to the developer. */
+    data object Feedback : Screen
+    /** Website icons: the choice to ask a login's own site for its icon, and what that shows the site. */
+    data object WebsiteIcons : Screen
+    /** The tokens each signed-in service lists, by name. */
+    data object Tokens : Screen
+}
+
+/**
+ * Holds the vault, the settings and where the user is. Made once per process, so it outlives
+ * screen rotation; the vault key lives in [vault] and is wiped on lock.
+ */
+class AppState(val platform: Platform) {
+    val vault = Vault(platform.files)
+    val settings = SettingsStore(platform.files)
+    /** The optional account (email sign-in with a verification email), for sync. */
+    val account = com.arkhins.akashic.sync.Account(vault, platform.firebaseApp, platform.http)
+    val sync = com.arkhins.akashic.sync.CloudSync(
+        vault, account,
+        platform.firebaseApp?.let { app -> platform.http?.let { com.arkhins.akashic.sync.CloudVault(app, it) } },
+        platform.name,
+    )
+    /** The optional GitHub sign-in, for importing repos and pushing Actions secrets. */
+    val github = com.arkhins.akashic.sync.GitHubAccount(vault, platform.http)
+    val vercel = com.arkhins.akashic.sync.VercelAccount(vault, platform.http)
+    val neon = com.arkhins.akashic.sync.NeonAccount(vault, platform.http)
+    val supabase = com.arkhins.akashic.sync.SupabaseAccount(vault, platform.http)
+    val cloudflare = com.arkhins.akashic.sync.CloudflareAccount(vault, platform.http)
+    val netlify = com.arkhins.akashic.sync.NetlifyAccount(vault, platform.http)
+    val firebase = com.arkhins.akashic.sync.FirebaseAccount(vault, platform.http, platform.googleAccess)
+    /** Live reads of a connected database. Nothing they return is saved. */
+    val db = com.arkhins.akashic.sync.DbLive(neon, supabase)
+    /** Looks at GitHub and Vercel for changes to the sets that sync with them. */
+    val watch = com.arkhins.akashic.ui.screens.RemoteWatch(this)
+    /** The tokens Vercel, Cloudflare and Neon list for the accounts signed in to, by name. */
+    val tokens = com.arkhins.akashic.ui.screens.TokenWatch(this)
+
+    /** The app whose page the user is on, so something added from there is filed into it. */
+    var addingTo: AddTarget? = null
+
+    /** The app a new item of [projectId] and [repo] goes in: the open app's, when they match it. */
+    fun appFor(projectId: String, repo: String): String =
+        addingTo?.takeIf { it.projectId == projectId && it.repo.equals(repo, ignoreCase = true) }?.appId ?: ""
+    val snackbar = SnackbarHostState()
+    /** For messages that must outlive the page that sends them (a sign-in that closes its own page). */
+    val appScope: CoroutineScope by lazy { CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default) }
+
+    /** Debug builds: no auto-lock, and the vault opens by itself with a remembered key. Never in release. */
+    val testingMode = platform.debugBuild
+
+    init {
+        if (testingMode) {
+            vault.onOpened = { k -> platform.files.write(DEBUG_KEY, Vault.b64(k)); k.fill(0) }
+            platform.files.read(DEBUG_KEY)?.let { runCatching { vault.unlockWithKey(Vault.unb64(it)) } }
+        }
+    }
+
+    /** True from "Create vault" until the recovery kit has been saved. */
+    var setupInProgress by mutableStateOf(!vault.exists)
+    private var shownTab by mutableStateOf(Tab.HOME)
+
+    /**
+     * The tab on show. Each tab keeps its own pages: switching saves this tab's pages and brings back the
+     * other tab's, so coming back finds you where you left off.
+     */
+    var tab: Tab
+        get() = shownTab
+        set(t) {
+            if (t == shownTab) return
+            tabStacks[shownTab] = stack.toList() to keys.toList()
+            shownTab = t
+            val (screens, ids) = tabStacks.remove(t) ?: (listOf<Screen>(Screen.Tabs) to listOf(ROOT_KEY))
+            stack.clear(); stack.addAll(screens)
+            keys.clear(); keys.addAll(ids)
+        }
+    /** The set whose compare pull-up is open: its values against its service, with when each changed. Null for none. */
+    var comparing by mutableStateOf<String?>(null)
+    /** A service being added to a project while its pull-up asks how: from its account, from the vault, or typed. Null for none. */
+    var attaching by mutableStateOf<Attach?>(null)
+
+    /**
+     * The project page, or the app's page in it, that the open page was reached from. What is
+     * saved from a service's own page is offered that place first.
+     */
+    fun cameFrom(): AddTarget? = stack.asReversed().firstNotNullOfOrNull { s ->
+        when (s) {
+            is Screen.RepoView -> addingTo?.takeIf { it.projectId == s.projectId } ?: AddTarget(s.projectId, "", "")
+            is Screen.ProjectView -> AddTarget(s.id, "", "")
+            else -> null
+        }
+    }
+    val stack = mutableStateListOf<Screen>(Screen.Tabs)
+    val top: Screen get() = stack.last()
+
+    /** One key per open page, for keeping its scroll and other state while it stays open. */
+    private val keys = mutableStateListOf(ROOT_KEY)
+    private val tabStacks = mutableMapOf<Tab, Pair<List<Screen>, List<String>>>()
+    private var nextKey = 0
+    val topKey: String get() = keys.last()
+
+    /** Keys of every page still open, in any tab. */
+    fun openKeys(): Set<String> = (keys + tabStacks.values.flatMap { it.second }).toSet()
+
+    // ---- navigation ----
+    fun push(s: Screen) {
+        stack.add(s)
+        keys.add("page-${nextKey++}")
+        when (s) {
+            is Screen.LoginDetail -> s.id
+            is Screen.ApiKeyView -> s.id
+            is Screen.CardView -> s.id
+            is Screen.BankView -> s.id
+            is Screen.UpiView -> s.id
+            is Screen.PasscodeView -> s.id
+            is Screen.EnvView -> s.id
+            is Screen.KeystoreView -> s.id
+            is Screen.ProjectView -> s.id
+            else -> null
+        }?.let { settings.used(it) }
+    }
+    /** Swaps the page on show for [s] in place, so Back still leads where it did. */
+    fun replaceTop(s: Screen) { if (stack.size > 1) stack[stack.lastIndex] = s else push(s) }
+    fun pop(): Boolean = if (stack.size > 1) { stack.removeAt(stack.lastIndex); keys.removeAt(keys.lastIndex); true } else false
+
+    /** Back to the first page of the tab on show. */
+    fun toTabRoot() { while (pop()) Unit }
+
+    /** Set by a layout that has no tabs (the Windows sidebar): where a tab's content lives there. */
+    var tabHandler: ((Tab) -> Unit)? = null
+
+    /** Shows [t]'s first page, from anywhere. */
+    fun goTab(t: Tab) {
+        val handler = tabHandler
+        if (handler != null) { handler(t); return }
+        if (t == tab) toTabRoot() else tab = t
+    }
+
+    /**
+     * Goes back only while [s] is still the page on top. A page whose item was just deleted
+     * stays composed during the exit animation; this keeps it from going back a second time.
+     */
+    fun popIf(s: Screen) { if (stack.lastOrNull() == s) pop() }
+    fun resetNavigation() {
+        stack.clear(); stack.add(Screen.Tabs)
+        keys.clear(); keys.add(ROOT_KEY)
+        tabStacks.clear()
+    }
+
+    // ---- auto-lock ----
+    private var lastTouch = nowMillis()
+    private var wentAway: Long? = null
+
+    fun touch() { lastTouch = nowMillis() }
+
+    /** The app left the screen (Android onStop, desktop window lost focus or minimised). */
+    fun onBackground() { if (wentAway == null) wentAway = nowMillis() }
+
+    fun onForeground() {
+        val away = wentAway ?: return
+        wentAway = null
+        if (testingMode) return
+        val limit = settings.state.value.autoLockSeconds * 1000L
+        if (nowMillis() - away >= limit) lock()
+        touch()
+    }
+
+    /**
+     * For a caller with no screen of its own (autofill): the lock that coming back to the app would
+     * apply, applied now. Without it a vault left open stays open for as long as the app isn't looked at.
+     */
+    fun lockIfAway() {
+        val away = wentAway ?: return
+        if (testingMode) return
+        if (nowMillis() - away >= settings.state.value.autoLockSeconds * 1000L) lock()
+    }
+
+    /** Called every second while unlocked. Untouched for the auto-lock time (at least 2 minutes when set to right away). */
+    fun checkIdle() {
+        if (testingMode) return
+        val seconds = settings.state.value.autoLockSeconds.let { if (it == 0) 120 else it }
+        if (vault.unlocked.value && nowMillis() - lastTouch > seconds * 1000L) lock()
+    }
+
+    fun lock() {
+        if (!vault.unlocked.value) return
+        vault.lock()
+        account.forget()
+        github.forget()
+        vercel.forget()
+        neon.forget()
+        supabase.forget()
+        cloudflare.forget()
+        netlify.forget()
+        firebase.forget()
+        db.forget()
+        comparing = null
+        newKey = null
+        watch.reset()
+        alerts.clear(); popup = null; unread = 0
+        restoredFile = null
+        resetNavigation()
+        tab = Tab.HOME
+    }
+
+    // ---- files picked while the app was stopped ----
+    // Android can stop the app while a file picker is open (low memory, or a one-time permission
+    // running out). The picked file then arrives in a fresh process: these put the user back on the
+    // screen they picked from, after unlock if needed, and hand the text over.
+
+    /** Where a pick started, as a string the activity can keep in its saved state. */
+    fun pickKey(): String? = when (val s = top) {
+        Screen.Import -> "import-codes"
+        Screen.ImportLogins -> "import-logins"
+        is Screen.EnvEdit -> if (s.kind == "env") "env-edit:" + (s.id ?: "") + ":" + s.projectId + ":" + s.repo else null
+        is Screen.KeystoreAdd -> "keystore-add:" + s.projectId + ":" + s.repo
+        is Screen.KeystoreMerge -> "keystore-merge:" + s.id
+        Screen.Backup -> "backup"
+        else -> null
+    }
+
+    private var pendingPick: Pair<Screen, PickedFile>? = null
+
+    /** A restored pick, waiting for its screen to take it. */
+    var restoredFile by mutableStateOf<PickedFile?>(null)
+        private set
+
+    fun restorePick(key: String, file: PickedFile) {
+        val screen = when {
+            key == "import-codes" -> Screen.Import
+            key == "import-logins" -> Screen.ImportLogins
+            key.startsWith("env-edit:") -> key.removePrefix("env-edit:").split(':').let { p ->
+                Screen.EnvEdit(p[0].ifEmpty { null }, projectId = p.getOrElse(1) { "" }, repo = p.getOrElse(2) { "" })
+            }
+            key.startsWith("keystore-merge:") -> Screen.KeystoreMerge(key.removePrefix("keystore-merge:"))
+            key.startsWith("keystore-add") -> key.substringAfter(':', "").split(':').let { p -> Screen.KeystoreAdd(p[0], p.getOrElse(1) { "" }) }
+            key == "backup" -> Screen.Backup
+            else -> return
+        }
+        pendingPick = screen to file
+        applyPendingPick()
+    }
+
+    /** Called on restore and again once the vault is unlocked. */
+    fun applyPendingPick() {
+        if (!vault.unlocked.value) return
+        val (screen, file) = pendingPick ?: return
+        pendingPick = null
+        resetNavigation()
+        tab = when (screen) { Screen.Import -> Tab.CODES; Screen.Backup -> Tab.YOU; else -> Tab.VAULT }
+        push(screen)
+        restoredFile = file
+    }
+
+    fun takeRestoredFile(): PickedFile? = restoredFile.also { restoredFile = null }
+
+    /** A restored pick as text, for the import and .env screens. */
+    fun takeRestoredText(): String? = takeRestoredFile()?.bytes?.decodeToString()
+
+    // ---- alerts ----
+
+    /** What Akashic told you since the vault was opened, newest first. Never saved. */
+    val alerts = mutableStateListOf<Alert>()
+    /** The alert showing as a banner on top of the app, or null. */
+    var popup by mutableStateOf<Alert?>(null)
+    /** Alerts not seen on the Notifications page yet. */
+    var unread by mutableStateOf(0)
+    private var nextAlert = 1
+
+    /**
+     * Says that something happened: a banner when the app is in front, a device notification when
+     * it isn't (if turned on). Quiet when its kind is turned off or the same was said lately.
+     */
+    fun alert(kind: AlertKind, title: String, text: String, open: String) {
+        val s = settings.state.value
+        if (kind.name in s.notifyOff) return
+        val a = Alert(nextAlert++, kind, title, text, open)
+        if (repeats(alerts, a)) return
+        alerts.add(0, a)
+        while (alerts.size > ALERTS_KEPT) alerts.removeAt(alerts.lastIndex)
+        unread++
+        val notify = platform.notify
+        if (!platform.inFront && s.deviceNotifications && notify != null) notify(a.id, title, text, open)
+        else popup = a
+    }
+
+    /**
+     * Brings what the hourly check may use up to date: the sign-ins and the places to look at.
+     * With the check off, the box is emptied. Only written while the vault is open.
+     */
+    suspend fun saveWatchList() {
+        val box = platform.deviceBox ?: return
+        if (!settings.state.value.backgroundChecks) { if (box.read() != null) box.write(null); return }
+        if (!vault.unlocked.value) return
+        val old = box.read()?.let(Background::decode)
+        val salt = old?.salt ?: com.arkhins.akashic.platform.Crypto.randomBytes(16).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+        val list = com.arkhins.akashic.ui.screens.watchList(this, salt, old?.told.orEmpty())
+        // Locked while the list was being made: the sign-ins it read may already be gone.
+        if (vault.unlocked.value && settings.state.value.backgroundChecks && list != old) box.write(Background.encode(list))
+    }
+
+    /** Turns the hourly check on or off: the device's wake-up, and the box it reads from. */
+    suspend fun setHourly(on: Boolean) {
+        settings.update { it.copy(backgroundChecks = on, deviceNotifications = it.deviceNotifications || on) }
+        platform.hourly?.invoke(on)
+        saveWatchList()
+    }
+
+    /** A page an alert or a notification asked to open, waiting for the vault to be unlocked. */
+    private var pendingOpen: String? = null
+
+    /** Opens the page an alert leads to; after unlock when the vault is locked. */
+    fun openAlert(open: String) {
+        popup = null
+        if (!vault.unlocked.value) { pendingOpen = open; return }
+        val (t, screen) = when {
+            open.startsWith("set:") -> {
+                val id = open.removePrefix("set:")
+                Tab.VAULT to (if (vault.envFiles.value.any { it.id == id }) Screen.EnvView(id) else null)
+            }
+            open == "checkup" -> Tab.HOME to Screen.Checkup
+            open == "account" -> Tab.YOU to Screen.Account
+            open == "tokens" -> Tab.YOU to Screen.Tokens
+            open == "backup" -> Tab.YOU to Screen.Backup
+            open == "update" -> Tab.YOU to null
+            open == "notifications" -> Tab.YOU to Screen.Notifications
+            else -> return
+        }
+        tab = t
+        toTabRoot()
+        screen?.let { push(it) }
+    }
+
+    /** Called once the vault is unlocked: opens the page a notification asked for. */
+    fun applyPendingOpen() { pendingOpen?.let { pendingOpen = null; openAlert(it) } }
+
+    /** Erase: also forget the debug key. */
+    fun forgetDebugKey() = platform.files.delete(DEBUG_KEY)
+
+    companion object {
+        const val DEBUG_KEY = "debug-key.txt"
+        /** The key of the tabs page; each tab keeps its own state inside it. */
+        const val ROOT_KEY = "root"
+    }
+
+    // ---- adding codes ----
+
+    /** Text read from a QR code: one account, or a Google Authenticator transfer batch. */
+    /** A new key read for a code that has one, shown on that code's page for a yes or no. Gone on lock. */
+    var newKey by mutableStateOf<com.arkhins.akashic.otp.NewKey?>(null)
+
+    /** Takes [text] (a QR code's, or a typed key) as the new key for the code [id], or says why not. */
+    fun keyFromQr(id: String, text: String, scope: CoroutineScope) {
+        val entry = vault.entries.value.firstOrNull { it.id == id } ?: return
+        val draft = com.arkhins.akashic.otp.NewKeys.read(text, entry)
+        when {
+            draft != null -> newKey = com.arkhins.akashic.otp.NewKey(id, draft)
+            GoogleMigration.isMigrationUri(text) -> say(scope, "That QR holds several accounts. Use the one the site shows")
+            else -> say(scope, "That isn't a 2FA key")
+        }
+    }
+
+    fun addFromQr(text: String, scope: CoroutineScope) {
+        val drafts: List<OtpDraft>? = when {
+            GoogleMigration.isMigrationUri(text) -> GoogleMigration.parse(text)?.drafts
+            else -> OtpUri.parse(text)?.let(::listOf)
+        }
+        if (drafts.isNullOrEmpty()) {
+            say(scope, "That QR code isn't a 2FA code.")
+            return
+        }
+        report(vault.add(drafts), scope, source = null)
+    }
+
+    /** Returns a line for the import page. */
+    fun importText(text: String): Pair<Boolean, String> = when (val r = Importer.read(text)) {
+        is Importer.Result.Problem -> false to r.message
+        is Importer.Result.Found -> {
+            val res = vault.add(r.drafts)
+            true to describe(res, r.source)
+        }
+    }
+
+    fun report(res: AddResult, scope: CoroutineScope, source: String?) = say(scope, describe(res, source))
+
+    private fun describe(res: AddResult, source: String?): String {
+        val from = source?.let { " from $it" } ?: ""
+        val added = when (res.added.size) {
+            0 -> "Nothing new to add$from"
+            1 -> "Added ${res.added.single().title}$from"
+            else -> "Added ${res.added.size} codes$from"
+        }
+        val skipped = when (res.skipped) {
+            0 -> ""
+            1 -> ". 1 was already here"
+            else -> ". ${res.skipped} were already here"
+        }
+        return added + skipped
+    }
+
+    /**
+     * Copies [value] and clears it after the time chosen in Security (or leaves it, if that's off),
+     * then says so in a snackbar.
+     */
+    fun copy(scope: CoroutineScope, label: String, value: String) {
+        val seconds = settings.state.value.clipboardClearSeconds
+        platform.clipboard.copySecret(value, seconds * 1000L)
+        say(scope, if (seconds <= 0) "$label copied" else "$label copied · clears in ${clearLabel(seconds)}")
+    }
+
+    private fun clearLabel(seconds: Int) = if (seconds < 60) "$seconds s" else if (seconds % 60 == 0) "${seconds / 60} min" else "$seconds s"
+
+    /** A login that Website icons would ask its site about: no picture of its own, no known brand, a public website. */
+    fun needsSiteIcon(l: com.arkhins.akashic.vault.LoginItem): Boolean =
+        l.iconId.isEmpty() && com.arkhins.akashic.dev.SiteIcons.host(l.url) != null && com.arkhins.akashic.ui.components.Brands.of(l.name) == null
+
+    /** With Website icons on, a login just saved gets its site's icon by itself. A miss changes nothing. */
+    fun fetchSiteIcon(loginId: String) {
+        if (!settings.state.value.siteIcons) return
+        appScope.launch(kotlinx.coroutines.Dispatchers.Main) { runCatching { siteIconFor(loginId) } }
+    }
+
+    /** Asks the login's own site for its icon and keeps it in the vault. True when one was kept. Call on the main thread. */
+    suspend fun siteIconFor(loginId: String): Boolean {
+        if (!settings.state.value.siteIcons) return false
+        val login = vault.logins.value.firstOrNull { it.id == loginId } ?: return false
+        if (!needsSiteIcon(login)) return false
+        val http = platform.http ?: return false
+        val png = com.arkhins.akashic.dev.SiteIcons.fetch(http, login.url) ?: return false
+        // The vault may have locked, or the login changed, while the site answered.
+        if (!vault.unlocked.value) return false
+        val now = vault.logins.value.firstOrNull { it.id == loginId } ?: return false
+        if (now.iconId.isNotEmpty()) return false
+        val icon = vault.saveIcon(png, com.arkhins.akashic.dev.SiteIcons.host(now.url) ?: "website")
+        vault.saveLogin(now.copy(iconId = icon.id))
+        return true
+    }
+
+    fun say(scope: CoroutineScope, message: String) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(message)
+        }
+    }
+
+    /** The What's new sheet is open. */
+    var whatsNew by mutableStateOf(false)
+
+    /** The "How Akashic works" sheet is open. */
+    var tutorial by mutableStateOf(false)
+
+    /**
+     * Once after each update, once the vault is open: "Akashic updated" with a What's new button. A fresh
+     * install has nothing to compare with and only notes the version; so does a vault with nothing in it.
+     */
+    fun offerWhatsNew(scope: CoroutineScope, version: String, hasItems: Boolean) {
+        val seen = settings.state.value.seenVersion
+        if (seen == version) return
+        settings.update { it.copy(seenVersion = version) }
+        if (seen.isEmpty() && !hasItems) return
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val r = snackbar.showSnackbar("Akashic updated to $version", actionLabel = "What's new", duration = androidx.compose.material3.SnackbarDuration.Long)
+            if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) whatsNew = true
+        }
+    }
+}
+
+/** An app page that is open: new items from there go into [appId]. */
+data class AddTarget(val projectId: String, val appId: String, val repo: String)
+
+/** A service ([service], a Service id) on its way into [projectId], under [repo] when one is given. */
+data class Attach(val service: String, val projectId: String, val repo: String)

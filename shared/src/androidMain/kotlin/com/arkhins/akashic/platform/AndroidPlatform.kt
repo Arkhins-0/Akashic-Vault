@@ -1,0 +1,379 @@
+package com.arkhins.akashic.platform
+
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PersistableBundle
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
+import java.io.File
+
+/** What the platform needs from the running activity: pickers and a host for the fingerprint prompt. */
+interface ActivityHost {
+    val activity: FragmentActivity
+    fun pickImage(onResult: (Uri?) -> Unit)
+    /** [anyType]: any file (keystores have no agreed MIME type); otherwise text, CSV and JSON. */
+    fun openDocument(anyType: Boolean, onResult: (Uri?) -> Unit)
+    /** [binary]: saved as application/octet-stream; otherwise text/plain. */
+    fun createDocument(name: String, binary: Boolean, onResult: (Uri?) -> Unit)
+    /** Shows another app's screen (Google's consent) and hands back what it returned; null when closed. */
+    fun startIntentSender(sender: android.content.IntentSender, onResult: (android.content.Intent?) -> Unit)
+    /** Asks for a runtime permission ([name], e.g. POST_NOTIFICATIONS) and says whether it was given. */
+    fun requestPermission(name: String, onResult: (Boolean) -> Unit)
+}
+
+/** The notification channel alerts post to. */
+const val ALERTS_CHANNEL = "alerts"
+
+/** The intent extra a notification's tap carries: the page to open (an [com.arkhins.akashic.ui.Alert]'s open). */
+const val EXTRA_OPEN = "akashic.open"
+
+class AndroidPlatform(private val context: Context) : Platform {
+
+    /** Set by the activity in onCreate, cleared in onDestroy. */
+    var host: ActivityHost? = null
+
+    /** True while a picker or permission screen of another app is in front, so leaving for it doesn't lock the vault. */
+    @Volatile var externalScreenOpen = false
+
+    override val name = "phone"
+
+    override val debugBuild = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    override val files: FileStore = JvmFileStore(File(context.filesDir, "vault"))
+
+    override val http: com.arkhins.akashic.sync.Http = com.arkhins.akashic.sync.JvmHttp
+
+    // Google's account picker through Credential Manager. It shows over the app, so it doesn't count
+    // as leaving it for the auto-lock.
+    override val googleSignIn: (suspend (String) -> String?)? = { clientId ->
+        val act = host?.activity ?: error("No screen to show Google's sign-in on")
+        val option = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption.Builder(clientId).build()
+        val request = androidx.credentials.GetCredentialRequest.Builder().addCredentialOption(option).build()
+        externalScreenOpen = true
+        try {
+            val result = androidx.credentials.CredentialManager.create(act).getCredential(act, request)
+            val c = result.credential
+            if (c is androidx.credentials.CustomCredential &&
+                c.type == com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+            ) com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(c.data).idToken
+            else null
+        } catch (e: androidx.credentials.exceptions.GetCredentialCancellationException) {
+            null
+        } finally {
+            externalScreenOpen = false
+        }
+    }
+
+    // An access token for Google APIs (Firebase, read only) through Google's authorization screen.
+    // Quiet when Google already said yes; [ask] shows the consent screen when it hasn't.
+    override val googleAccess: (suspend (List<String>, Boolean) -> String?)? = access@{ scopes, ask ->
+        val act = host?.activity ?: error("No screen to show Google's sign-in on")
+        val request = com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
+            .setRequestedScopes(scopes.map { com.google.android.gms.common.api.Scope(it) })
+            .build()
+        val client = com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(act)
+        val result = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            client.authorize(request)
+                .addOnSuccessListener { cont.resumeWith(Result.success(it)) }
+                .addOnFailureListener { cont.resumeWith(Result.failure(it)) }
+        }
+        if (!result.hasResolution()) return@access result.accessToken
+        if (!ask) return@access null
+        val sender = result.pendingIntent?.intentSender ?: return@access null
+        val h = host ?: return@access null
+        externalScreenOpen = true
+        try {
+            val data = kotlinx.coroutines.suspendCancellableCoroutine<android.content.Intent?> { cont -> h.startIntentSender(sender) { cont.resumeWith(Result.success(it)) } }
+                ?: return@access null
+            try {
+                client.getAuthorizationResultFromIntent(data).accessToken
+            } catch (e: com.google.android.gms.common.api.ApiException) {
+                when {
+                    e.statusCode == com.google.android.gms.common.api.CommonStatusCodes.CANCELED -> null
+                    // Google doesn't know this package with this signing key: say which, so it can be added.
+                    "UNREGISTERED_ON_API_CONSOLE" in (e.message ?: "") || e.statusCode == com.google.android.gms.common.api.CommonStatusCodes.DEVELOPER_ERROR ->
+                        throw com.arkhins.akashic.sync.GoogleAppUnknown(context.packageName, signingSha1())
+                    else -> throw IllegalStateException("Google said no (${e.statusCode}). Try again in a moment.")
+                }
+            }
+        } finally {
+            externalScreenOpen = false
+        }
+    }
+
+    /** The SHA-1 of the key this copy of the app is signed with, as Google and Firebase show it. */
+    private fun signingSha1(): String = runCatching {
+        val info = context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+        val cert = info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray() ?: return@runCatching ""
+        java.security.MessageDigest.getInstance("SHA-1").digest(cert).joinToString(":") { "%02X".format(it) }
+    }.getOrDefault("")
+
+    // ---- the hourly check ----
+
+    override val deviceBox: DeviceBox = AndroidDeviceBox(context)
+
+    /** Set by the app, which owns the worker: starts or stops the hourly wake-up. */
+    var scheduleHourly: ((Boolean) -> Unit)? = null
+    override val hourly: ((Boolean) -> Unit)? get() = scheduleHourly
+
+    // ---- autofill ----
+
+    override val autofill: AutofillSwitch = object : AutofillSwitch {
+        private val manager get() = context.getSystemService(android.view.autofill.AutofillManager::class.java)
+
+        override fun isOn(): Boolean = runCatching { manager?.hasEnabledAutofillServices() == true }.getOrDefault(false)
+
+        override fun turnOn(): Boolean {
+            val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:${context.packageName}"))
+            val from = host?.activity
+            return runCatching {
+                if (from != null) from.startActivity(intent) else context.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrDefault(false)
+        }
+
+        override fun turnOff() { runCatching { manager?.disableAutofillServices() } }
+    }
+
+    private val background by lazy { AndroidBackground(context) { host as? android.app.Activity } }
+    override val backgroundSwitches: (() -> List<BackgroundSwitch>) = { background.switches() }
+
+    // ---- notifications ----
+
+    /** Set by the activity: started and not stopped. */
+    @Volatile var front = false
+    override val inFront: Boolean get() = front
+
+    /** The small icon notifications carry; set by the app (the shared module can't see its resources). */
+    var notificationIcon: Int = 0
+
+    override fun canNotify(): Boolean {
+        val granted = Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        return granted && context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+    }
+
+    override suspend fun askToNotify(): Boolean {
+        if (canNotify()) return true
+        // Before Android 13 there's nothing to ask: notifications were turned off in the device settings.
+        if (Build.VERSION.SDK_INT < 33) return false
+        val h = host ?: return false
+        externalScreenOpen = true
+        try {
+            kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
+                h.requestPermission(android.Manifest.permission.POST_NOTIFICATIONS) { cont.resumeWith(Result.success(it)) }
+            }
+        } finally { externalScreenOpen = false }
+        return canNotify()
+    }
+
+    override val notify: (Int, String, String, String) -> Unit = notify@{ id, title, text, open ->
+        if (!canNotify()) return@notify
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        nm.createNotificationChannel(
+            android.app.NotificationChannel(ALERTS_CHANNEL, "Alerts", android.app.NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = "Changes on your services, sync, backups and updates" },
+        )
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return@notify
+        launch.putExtra(EXTRA_OPEN, open)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val tap = android.app.PendingIntent.getActivity(
+            context, id, launch, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val icon = notificationIcon.takeIf { it != 0 } ?: context.applicationInfo.icon
+        // On the lock screen only this shows: no names of projects or sets.
+        val hidden = android.app.Notification.Builder(context, ALERTS_CHANNEL).setSmallIcon(icon)
+            .setContentTitle("Akashic").setContentText("Something needs a look").build()
+        val n = android.app.Notification.Builder(context, ALERTS_CHANNEL).setSmallIcon(icon)
+            .setContentTitle(title).setContentText(text)
+            .setStyle(android.app.Notification.BigTextStyle().bigText(text))
+            .setContentIntent(tap).setAutoCancel(true)
+            .setVisibility(android.app.Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden)
+            .build()
+        nm.notify(id, n)
+    }
+
+    /** This package's Firebase app, with the signing certificate an Android-restricted key checks. */
+    override val firebaseApp: com.arkhins.akashic.sync.FirebaseApp? by lazy {
+        val sha1 = runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            val cert = info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray() ?: return@runCatching null
+            java.security.MessageDigest.getInstance("SHA-1").digest(cert).joinToString("") { "%02X".format(it) }
+        }.getOrNull()
+        com.arkhins.akashic.sync.FirebaseApp.android(context.packageName, sha1)
+    }
+
+    override val clipboard: SecureClipboard = object : SecureClipboard {
+        private val handler = Handler(Looper.getMainLooper())
+        override fun copySecret(text: String, clearAfterMillis: Long) {
+            val cm = context.getSystemService(ClipboardManager::class.java)
+            val clip = ClipData.newPlainText("Akashic", text)
+            // Keeps the value out of the clipboard preview and keyboard suggestions.
+            clip.description.extras = PersistableBundle().apply {
+                if (Build.VERSION.SDK_INT >= 33) putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                else putBoolean("android.content.extra.IS_SENSITIVE", true)
+            }
+            cm.setPrimaryClip(clip)
+            if (clearAfterMillis <= 0) return
+            handler.postDelayed({
+                // Android 10+ only lets the app read the clipboard while in front. If it can read it and
+                // something else was copied since, leave it; otherwise clear.
+                val current = runCatching { cm.primaryClip?.getItemAt(0)?.text?.toString() }.getOrNull()
+                if (current == null || current == text) {
+                    if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+                }
+            }, clearAfterMillis)
+        }
+    }
+
+    override val biometrics: Biometrics = AndroidBiometrics(context) { host?.activity }
+
+    override val qrScanner: (@Composable (onResult: (String) -> Unit, onClose: () -> Unit) -> Unit) =
+        { onResult, onClose -> QrScanner(this, onResult, onClose) }
+
+    override val scanScreen: (suspend () -> String?)? = null
+
+    private val barcodeScanner by lazy {
+        BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
+    }
+
+    override fun qrGrid(text: String): List<BooleanArray>? = qrGridOf(text)
+
+    override fun pickQrImage(onResult: (QrResult) -> Unit) {
+        val h = host ?: return onResult(QrResult.Cancelled)
+        externalScreenOpen = true
+        h.pickImage { uri ->
+            externalScreenOpen = false
+            if (uri == null) return@pickImage onResult(QrResult.Cancelled)
+            val image = runCatching { InputImage.fromFilePath(context, uri) }.getOrNull()
+                ?: return@pickImage onResult(QrResult.NotFound)
+            barcodeScanner.process(image)
+                .addOnSuccessListener { codes ->
+                    val text = codes.firstNotNullOfOrNull { it.rawValue }
+                    onResult(if (text != null) QrResult.Found(text) else QrResult.NotFound)
+                }
+                .addOnFailureListener { onResult(QrResult.NotFound) }
+        }
+    }
+
+    override fun pickTextFile(onResult: (String?) -> Unit) {
+        val h = host ?: return onResult(null)
+        externalScreenOpen = true
+        h.openDocument(anyType = false) { uri ->
+            externalScreenOpen = false
+            onResult(uri?.let(::readText))
+        }
+    }
+
+    override fun pickFile(onResult: (PickedFile?) -> Unit) {
+        val h = host ?: return onResult(null)
+        externalScreenOpen = true
+        h.openDocument(anyType = true) { uri ->
+            externalScreenOpen = false
+            onResult(uri?.let(::readFile))
+        }
+    }
+
+    /** A photo from the camera runs to several megabytes, well past what a keystore may be. */
+    override fun pickPicture(onResult: (PickedFile?) -> Unit) {
+        val h = host ?: return onResult(null)
+        externalScreenOpen = true
+        h.openDocument(anyType = true) { uri ->
+            externalScreenOpen = false
+            onResult(uri?.let { readFile(it, maxPicture) })
+        }
+    }
+
+    /** Files larger than this aren't keystores; refusing them keeps a wrong pick from filling memory. */
+    private val maxFile = 1 shl 20
+    private val maxPicture = 24 shl 20
+
+    fun readFile(uri: Uri, max: Int = maxFile): PickedFile? = runCatching {
+        val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "keystore"
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > max) return@runCatching null
+            }
+            out.toByteArray()
+        } ?: return@runCatching null
+        PickedFile(name, bytes)
+    }.getOrNull()
+
+    /** Files handed to another app live here only until the next share or the next app start. */
+    private val shareDir = File(context.cacheDir, "shared").apply { deleteRecursively() }
+
+    override val shareFile: (String, ByteArray) -> Unit = { name, bytes ->
+        shareDir.deleteRecursively()
+        shareDir.mkdirs()
+        val safe = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "file" }
+        val file = File(shareDir, safe).apply { writeBytes(bytes) }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/octet-stream"
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            clipData = android.content.ClipData.newRawUri(safe, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = android.content.Intent.createChooser(send, safe)
+        val activity = host?.activity
+        // The share sheet is our own screen; leaving for it doesn't lock the vault. The activity clears this on resume.
+        sharing = true
+        if (activity != null) activity.startActivity(chooser)
+        else context.startActivity(chooser.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** True from opening the share sheet until the app is back in front. */
+    @Volatile var sharing = false
+
+    override fun saveFile(suggestedName: String, bytes: ByteArray, onResult: (Boolean) -> Unit) {
+        val h = host ?: return onResult(false)
+        externalScreenOpen = true
+        h.createDocument(suggestedName, binary = true) { uri ->
+            externalScreenOpen = false
+            onResult(uri != null && runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } != null
+            }.getOrDefault(false))
+        }
+    }
+
+    fun readText(uri: Uri): String? =
+        runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }.getOrNull()
+
+    override fun saveTextFile(suggestedName: String, text: String, onResult: (Boolean) -> Unit) {
+        val h = host ?: return onResult(false)
+        externalScreenOpen = true
+        // Saved as binary: as text/plain, Android adds ".txt" to names like ".env.staging".
+        h.createDocument(suggestedName, binary = true) { uri ->
+            externalScreenOpen = false
+            onResult(uri != null && runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.encodeToByteArray()) } != null
+            }.getOrDefault(false))
+        }
+    }
+
+    override val dynamicColors: (@Composable (dark: Boolean) -> ColorScheme)? =
+        if (Build.VERSION.SDK_INT >= 31) { dark ->
+            val ctx = LocalContext.current
+            if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        } else null
+}

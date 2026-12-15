@@ -1,0 +1,157 @@
+# Builds the Android app and publishes it on GitHub Releases, where the in-app updater and the
+# website's download page find it.
+#
+#   Push a tag v1.0.0     -> the main app: a normal release with akashic-release.apk
+#   Push a tag beta-1.0.0 -> the beta app: a pre-release with akashic-beta.apk
+#   Or run it by hand (Actions > Release > Run workflow) and pick main or beta and the version.
+#
+# Before tagging, raise versionCode and versionName in androidApp/build.gradle.kts: the updater
+# only offers a build whose VERSION_CODE is higher than the one installed.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   AKASHIC_KEYSTORE_BASE64    the release keystore (akashic-release.jks) as base64
+#   AKASHIC_KEYSTORE_PASSWORD  its store password
+#   AKASHIC_KEY_ALIAS          the key alias
+#   AKASHIC_KEY_PASSWORD       the key password
+#   GOOGLE_SERVICES_JSON       androidApp/google-services.json, as is or as base64
+# Without the keystore the build would be signed with a throwaway debug key, which phones refuse
+# as an update, so the job stops instead.
+name: Release
+
+on:
+  push:
+    tags: ["v*", "beta-*"]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Which app
+        type: choice
+        options: [beta, main]
+        default: beta
+      version:
+        description: Version, like 1.0.0 (must match versionName in androidApp/build.gradle.kts)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Work out main or beta
+        id: what
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            channel="$IN_CHANNEL"; version="$IN_VERSION"
+          elif [[ "$REF_NAME" == beta-* ]]; then
+            channel=beta; version="${REF_NAME#beta-}"
+          else
+            channel=main; version="${REF_NAME#v}"
+          fi
+          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then echo "Not a version: $version"; exit 1; fi
+          if [ "$channel" = beta ]; then
+            echo "task=assembleBeta" >> "$GITHUB_OUTPUT"
+            echo "dir=beta" >> "$GITHUB_OUTPUT"
+            echo "apk=akashic-beta.apk" >> "$GITHUB_OUTPUT"
+            echo "tag=beta-$version" >> "$GITHUB_OUTPUT"
+            echo "title=Akashic Vault beta $version" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "task=assembleRelease" >> "$GITHUB_OUTPUT"
+            echo "dir=release" >> "$GITHUB_OUTPUT"
+            echo "apk=akashic-release.apk" >> "$GITHUB_OUTPUT"
+            echo "tag=v$version" >> "$GITHUB_OUTPUT"
+            echo "title=Akashic Vault $version" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+
+      - name: Check the version in the build file
+        env:
+          VERSION: ${{ steps.what.outputs.version }}
+        run: |
+          name=$(grep -oE 'versionName = "[^"]+"' androidApp/build.gradle.kts | head -1 | cut -d'"' -f2)
+          if [ "$name" != "$VERSION" ]; then
+            echo "androidApp/build.gradle.kts says versionName $name, the tag says $VERSION. Raise the version first."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Write the signing key and Firebase settings
+        env:
+          KEYSTORE_BASE64: ${{ secrets.AKASHIC_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.AKASHIC_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AKASHIC_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.AKASHIC_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "The signing secrets are missing: phones would refuse the build as an update."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > akashic-release.jks
+          {
+            echo "storeFile=akashic-release.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } >> local.properties
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | head -c 1 | grep -q '{'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > androidApp/google-services.json
+            else
+              echo "$GOOGLE_SERVICES_JSON" | base64 -d > androidApp/google-services.json
+            fi
+          fi
+
+      # R8 needs a bigger heap than the default: it ran out of memory with less than about 2 GB.
+      - name: Build the APK
+        run: ./gradlew "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC" :androidApp:${{ steps.what.outputs.task }}
+
+      - name: Check the signature, add checksums and the build number
+        env:
+          DIR: ${{ steps.what.outputs.dir }}
+          APK: ${{ steps.what.outputs.apk }}
+        run: |
+          mkdir out
+          cp "androidApp/build/outputs/apk/$DIR/$APK" out/
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "out/$APK" | grep -i "SHA-256 digest"
+          cd out
+          sha256sum "$APK" > SHA256SUMS
+          grep -oE 'versionCode = [0-9]+' ../androidApp/build.gradle.kts | grep -oE '[0-9]+' > VERSION_CODE
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.what.outputs.tag }}
+          name: ${{ steps.what.outputs.title }}
+          prerelease: ${{ steps.what.outputs.prerelease }}
+          make_latest: ${{ steps.what.outputs.prerelease == 'false' }}
+          generate_release_notes: true
+          files: |
+            out/*.apk
+            out/SHA256SUMS
+            out/VERSION_CODE
+
+      - name: Remove the key
+        if: always()
+        run: rm -f akashic-release.jks local.properties androidApp/google-services.json

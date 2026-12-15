@@ -1,0 +1,692 @@
+package com.arkhins.akashic.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Category as KindIcon
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mail
+import androidx.compose.material.icons.rounded.Numbers
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.arkhins.akashic.platform.nowMillis
+import com.arkhins.akashic.ui.AppState
+import com.arkhins.akashic.ui.Screen
+import com.arkhins.akashic.ui.components.BrandCatalog
+import com.arkhins.akashic.ui.components.BrandLogo
+import com.arkhins.akashic.ui.components.Chip
+import com.arkhins.akashic.ui.components.DetailHeader
+import com.arkhins.akashic.ui.components.EmptyState
+import com.arkhins.akashic.ui.components.FieldRow
+import com.arkhins.akashic.ui.components.Group
+import com.arkhins.akashic.ui.components.IconSheet
+import com.arkhins.akashic.ui.components.LinkRow
+import com.arkhins.akashic.ui.components.MainButton
+import com.arkhins.akashic.ui.components.PillAction
+import com.arkhins.akashic.ui.components.Section
+import com.arkhins.akashic.ui.components.SoftNote
+import com.arkhins.akashic.ui.components.Tint
+import com.arkhins.akashic.ui.components.ToolbarAction
+import com.arkhins.akashic.ui.components.TopBar
+import com.arkhins.akashic.ui.components.brandFill
+import com.arkhins.akashic.ui.components.contentOn
+import com.arkhins.akashic.ui.components.rememberLogo
+import com.arkhins.akashic.vault.AccountKinds
+import com.arkhins.akashic.vault.Bank
+import com.arkhins.akashic.vault.BankAccountItem
+import com.arkhins.akashic.vault.Banks
+import com.arkhins.akashic.vault.CardItem
+import com.arkhins.akashic.vault.CardKinds
+import com.arkhins.akashic.vault.CardNetwork
+import com.arkhins.akashic.vault.Cards
+import com.arkhins.akashic.vault.Ifsc
+
+// ---- a bank's picture and colour ----
+
+/**
+ * The name the logo catalog knows a bank by: the bank's own logo when the app carries it, nothing
+ * for a bank it knows without one (so a look-alike service name can't lend its logo), and the
+ * typed name for anything else, which may be a card company the catalog has (a wallet, a fintech).
+ */
+private fun logoName(bank: String, known: Bank?): String = when {
+    known == null -> bank
+    known.brand.isNotEmpty() -> known.brand
+    else -> ""
+}
+
+/** A bank's colour as a fill: your picture's own colour, the bank's, a known company's, else the kind's. */
+@Composable
+fun bankFill(state: AppState, iconId: String, bank: String, tint: Tint): Color {
+    val known = remember(bank) { Banks.find(bank) }
+    val logo = rememberLogo(state, iconId, logoName(bank, known))
+    val color = when {
+        logo.bitmap != null && logo.color != null -> logo.color
+        known != null && known.hex != 0L -> Color(known.hex)
+        logo.color != null -> logo.color
+        else -> tint.solid
+    }
+    return brandFill(color)
+}
+
+/**
+ * A bank's picture: the uploaded one, its logo on a white disc, or for a bank the app has no logo
+ * for, its short name in the bank's colour. With [on] (the colour it sits on, as on a card's face)
+ * the disc is white and the letters take that colour, so it never melts into the card.
+ */
+@Composable
+fun BankLogo(state: AppState, iconId: String, bank: String, size: Dp, tint: Tint, fallback: ImageVector, shape: Shape = CircleShape, on: Color? = null) {
+    val known = remember(bank) { Banks.find(bank) }
+    val logo = rememberLogo(state, iconId, logoName(bank, known))
+    val fill = if (known != null && known.hex != 0L) Color(known.hex) else tint.solid
+    when {
+        // In a list a bank's logo goes white on the bank's colour, like the banks with letters, so
+        // a row of banks reads as one set and none is a white disc lost on a white card.
+        logo.bitmap == null && logo.brand != null && on == null && known != null && known.hex != 0L -> {
+            Box(Modifier.size(size).clip(shape).background(fill), contentAlignment = Alignment.Center) {
+                Icon(logo.brand.icon, null, Modifier.size(size * 0.54f), tint = fill.contentOn())
+            }
+        }
+        logo.bitmap != null || logo.brand != null -> BrandLogo(logo, bank, size, tint, shape)
+        known != null || bank.isNotBlank() -> {
+            val letters = known?.mark ?: bank.trim().take(1).uppercase()
+            val back = if (on != null) Color.White else fill
+            val ink = if (on != null) on.takeIf { it.contentOn() == Color.White } ?: Color(0xFF1A1418) else fill.contentOn()
+            Box(Modifier.size(size).clip(shape).background(back), contentAlignment = Alignment.Center) {
+                val scale = when (letters.length) { 1 -> 0.46f; 2 -> 0.38f; 3 -> 0.31f; else -> 0.25f }
+                Text(
+                    letters, color = ink, maxLines = 1, softWrap = false,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = (size.value * scale).sp, lineHeight = (size.value * 0.5f).sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.sp),
+                )
+            }
+        }
+        else -> {
+            val back = if (on != null) on.contentOn().copy(alpha = 0.18f) else tint.soft
+            Box(Modifier.size(size).clip(shape).background(back), contentAlignment = Alignment.Center) {
+                Icon(fallback, null, Modifier.size(size * 0.52f), tint = if (on != null) on.contentOn() else tint.ink)
+            }
+        }
+    }
+}
+
+/** The card scheme's mark in [color]: its logo when the app carries it, else its name as lettering. */
+@Composable
+fun NetworkMark(network: CardNetwork?, color: Color, size: Dp = 40.dp) {
+    if (network == null) return
+    val brand = remember(network) { network.brand.takeIf { it.isNotEmpty() }?.let(BrandCatalog::bySlug) }
+    if (brand != null) Icon(brand.icon, network.label, Modifier.size(size), tint = color)
+    else Text(network.label, color = color, maxLines = 1, style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic))
+}
+
+// ---- the card itself ----
+
+/** "Expired" or "Expires soon" for a card whose date has passed or is within two months; null otherwise. */
+internal fun CardItem.expiryWarning(now: Long): String? {
+    val left = monthsLeft(now) ?: return null
+    return when { left < 0 -> "Expired"; left <= 1 -> "Expires soon"; else -> null }
+}
+
+/**
+ * A card drawn as the card: its bank's colour and logo, the number (all but the last four digits
+ * as dots until [shown]), the name on it, its expiry and its scheme.
+ */
+@Composable
+fun CardFace(state: AppState, card: CardItem, modifier: Modifier = Modifier, shown: Boolean = false, now: Long = remember { nowMillis() }, onClick: (() -> Unit)? = null) {
+    val fill = bankFill(state, card.iconId, card.bank, Tint.CARD)
+    val on = fill.contentOn()
+    val quiet = on.copy(alpha = 0.72f)
+    val haptics = LocalHapticFeedback.current
+    Box(
+        modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1.586f).clip(RoundedCornerShape(24.dp)).background(fill)
+            .then(if (onClick != null) Modifier.clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() } else Modifier),
+    ) {
+        // Two faint discs, as a printed card has: flat, in the card's own text colour.
+        Box(Modifier.align(Alignment.TopEnd).offset(x = 70.dp, y = (-80).dp).size(230.dp).clip(CircleShape).background(on.copy(alpha = 0.07f)))
+        Box(Modifier.align(Alignment.BottomStart).offset(x = (-60).dp, y = 90.dp).size(190.dp).clip(CircleShape).background(on.copy(alpha = 0.05f)))
+        Column(Modifier.fillMaxSize().padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BankLogo(state, card.iconId, card.bank, 38.dp, Tint.CARD, Icons.Rounded.CreditCard, on = fill)
+                Column(Modifier.weight(1f).padding(start = 10.dp, end = 8.dp)) {
+                    Text(card.title, style = MaterialTheme.typography.titleMedium, color = on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (card.name.isNotBlank() && card.bank.isNotBlank() && !card.bank.equals(card.name, true)) {
+                        Text(card.bank, style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                val warn = card.expiryWarning(now)
+                Text(
+                    warn ?: card.kindLabel, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = if (warn != null) Color.White else on, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(if (warn != null) Tint.DANGER.solid else on.copy(alpha = 0.16f)).padding(horizontal = 9.dp, vertical = 4.dp),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                when { card.number.isEmpty() -> "•••• •••• •••• ••••"; shown -> Cards.grouped(card.number); else -> Cards.masked(card.number) },
+                style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, fontSize = 20.sp, letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold),
+                color = on, maxLines = 1, softWrap = false,
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text("Name", style = MaterialTheme.typography.labelSmall, color = quiet, maxLines = 1)
+                    Text(card.holder.ifBlank { "—" }.uppercase(), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Column(Modifier.padding(end = 14.dp)) {
+                    Text("Valid thru", style = MaterialTheme.typography.labelSmall, color = quiet, maxLines = 1)
+                    Text(card.expiry.ifBlank { "—" }, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace), color = on, maxLines = 1)
+                }
+                NetworkMark(card.scheme, on)
+            }
+        }
+    }
+}
+
+// ---- lists ----
+
+@OptIn(ExperimentalLayoutApi::class)
+internal fun LazyListScope.cardList(state: AppState, query: String, rows: Boolean) {
+    item {
+        val cards by state.vault.cards.collectAsState()
+        val now = remember { nowMillis() }
+        val q = query.trim()
+        // Found by what a list shows: the bank, your name for it, the name on it, its kind, or its last digits. Never the whole number.
+        val shown = remember(cards, q) {
+            cards.filter { c ->
+                q.isEmpty() || c.title.contains(q, true) || c.bank.contains(q, true) || c.holder.contains(q, true) || c.kindLabel.contains(q, true) ||
+                    c.scheme?.label?.contains(q, true) == true || (q.all(Char::isDigit) && c.last4.contains(q))
+            }
+        }
+        when {
+            cards.isEmpty() -> EmptyState(Category.CARDS.icon, "No cards yet", "Keep a card's number, expiry and who to call if it is lost.")
+            shown.isEmpty() -> EmptyState(Icons.Rounded.Search, "Nothing found", "No card matches \"$q\".")
+            rows -> VaultEntries(shown.map { c ->
+                VaultEntry(
+                    title = c.title, line = c.line(), warn = c.expiryWarning(now),
+                    logo = { BankLogo(state, c.iconId, c.bank, it, Tint.CARD, Icons.Rounded.CreditCard) },
+                    onClick = { state.push(Screen.CardView(c.id)) },
+                )
+            }, rows = true)
+            // A wallet: each card as itself. Side by side where a window is wide enough.
+            else -> FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) { shown.forEach { c -> CardFace(state, c, now = now) { state.push(Screen.CardView(c.id)) } } }
+        }
+    }
+}
+
+internal fun LazyListScope.bankList(state: AppState, query: String, rows: Boolean) {
+    item {
+        val accounts by state.vault.bankAccounts.collectAsState()
+        val q = query.trim()
+        val shown = remember(accounts, q) {
+            accounts.filter { a ->
+                q.isEmpty() || a.title.contains(q, true) || a.bank.contains(q, true) || a.holder.contains(q, true) || a.kindLabel.contains(q, true) ||
+                    a.ifsc.contains(q, true) || a.branch.contains(q, true) || (q.all(Char::isDigit) && a.number.takeLast(4).contains(q))
+            }
+        }
+        when {
+            accounts.isEmpty() -> EmptyState(Category.BANKS.icon, "No bank accounts yet", "Keep an account's number, IFSC and contacts, ready to copy when someone has to pay you.")
+            shown.isEmpty() -> EmptyState(Icons.Rounded.Search, "Nothing found", "No account matches \"$q\".")
+            else -> VaultEntries(shown.map { a ->
+                VaultEntry(
+                    title = a.title,
+                    line = listOf(a.bank.takeIf { !it.equals(a.title, true) }.orEmpty(), a.line()).filter { it.isNotBlank() }.joinToString(" · "),
+                    tags = listOfNotNull(EntryTag(a.ifsc, Tint.BANK).takeIf { a.ifsc.isNotBlank() }, EntryTag("UPI", Tint.CODE).takeIf { a.upi.isNotBlank() }),
+                    logo = { BankLogo(state, a.iconId, a.bank, it, Tint.BANK, Icons.Rounded.AccountBalance) },
+                    onClick = { state.push(Screen.BankView(a.id)) },
+                )
+            }, rows)
+        }
+    }
+}
+
+// ---- a card's page ----
+
+@Composable
+fun CardViewScreen(state: AppState, id: String) {
+    val cards by state.vault.cards.collectAsState()
+    val card = cards.firstOrNull { it.id == id }
+    if (card == null) { LaunchedEffect(Unit) { state.popIf(Screen.CardView(id)) }; return }
+    var showNumber by remember { mutableStateOf(false) }
+    var showCvv by remember { mutableStateOf(false) }
+    var showPin by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val now = remember { nowMillis() }
+
+    fun copy(label: String, value: String) {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        state.copy(scope, label, value)
+    }
+
+    Page {
+        TopBar({ state.pop() }) {
+            ToolbarAction(Icons.Rounded.Edit, "Edit card") { state.push(Screen.CardEdit(id)) }
+            ToolbarAction(Icons.Rounded.DeleteOutline, "Delete card", danger = true) { confirmDelete = true }
+        }
+        // The card itself is the header. A tap shows or hides its number.
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
+            CardFace(state, card, shown = showNumber, now = now, onClick = if (card.number.isNotEmpty()) ({ showNumber = !showNumber }) else null)
+        }
+        card.monthsLeft(now)?.let { left ->
+            when {
+                left < 0 -> SoftNote("This card expired in ${card.expiry}.", Tint.DANGER, Icons.Rounded.ErrorOutline)
+                left == 0 -> SoftNote("This card expires this month.", Tint.API, Icons.Rounded.WarningAmber)
+                left == 1 -> SoftNote("This card expires next month.", Tint.API, Icons.Rounded.WarningAmber)
+            }
+        }
+        Section("On the card")
+        Group {
+            if (card.number.isNotEmpty()) row {
+                FieldRow(
+                    "Card number", Cards.grouped(card.number), secret = true, shown = showNumber, masked = Cards.masked(card.number),
+                    onToggle = { showNumber = !showNumber }, icon = Icons.Rounded.CreditCard, tint = Tint.CARD,
+                ) { copy("Card number", card.number) }
+            }
+            if (card.holder.isNotEmpty()) row { FieldRow("Name on card", card.holder, icon = Icons.Rounded.Person, tint = Tint.CARD) { copy("Name", card.holder) } }
+            if (card.expiry.isNotEmpty()) row { FieldRow("Valid thru", card.expiry, mono = true, icon = Icons.Rounded.Event, tint = Tint.CARD) { copy("Expiry", card.expiry) } }
+            if (card.cvv.isNotEmpty()) row {
+                FieldRow("CVV", card.cvv, secret = true, shown = showCvv, masked = "•••", onToggle = { showCvv = !showCvv }, icon = Icons.Rounded.Lock, tint = Tint.CARD) { copy("CVV", card.cvv) }
+            }
+            if (card.pin.isNotEmpty()) row {
+                FieldRow("PIN", card.pin, secret = true, shown = showPin, masked = "••••", onToggle = { showPin = !showPin }, icon = Icons.Rounded.Pin, tint = Tint.CARD) { copy("PIN", card.pin) }
+            }
+        }
+        Section("About")
+        Group {
+            if (card.bank.isNotEmpty()) row { FieldRow("Bank or issuer", card.bank, icon = Icons.Rounded.AccountBalance, tint = Tint.BANK) }
+            row { FieldRow("Type", listOfNotNull(card.kindLabel, card.scheme?.label).joinToString(" · "), icon = Icons.Rounded.KindIcon, tint = Tint.NEUTRAL) }
+            if (card.contact.isNotEmpty()) row { FieldRow("If lost, call", card.contact, icon = Icons.Rounded.Call, tint = Tint.DANGER) { copy("Number", card.contact) } }
+        }
+        if (card.notes.isNotEmpty()) { Section("Notes"); NotesCard(card.notes) }
+    }
+
+    if (confirmDelete) {
+        ConfirmDelete(
+            title = "Delete ${card.title}?",
+            body = "The card's details are removed from the vault. The card itself isn't changed.",
+            onCancel = { confirmDelete = false },
+        ) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            state.vault.delete(id)
+            confirmDelete = false
+            state.pop()
+            state.say(scope, "Deleted ${card.title}")
+        }
+    }
+}
+
+/** Shows what is typed with a [gap] before each of the positions in [cuts], while the value stays the plain digits. */
+private class Gaps(private val cuts: List<Int>, private val gap: Char = ' ') : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        val at = cuts.filter { it < raw.length }.sorted()
+        val out = buildString { raw.forEachIndexed { i, ch -> if (i in at) append(gap); append(ch) } }
+        val map = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int = offset + at.count { it < offset }
+            override fun transformedToOriginal(offset: Int): Int = (offset - at.withIndex().count { (k, cut) -> cut + k < offset }).coerceIn(0, raw.length)
+        }
+        return TransformedText(AnnotatedString(out), map)
+    }
+}
+
+/** A row of digits shown with gaps: a card number in fours, an expiry as month/year. */
+@Composable
+private fun DigitsField(icon: ImageVector, tint: Tint, label: String, value: String, onChange: (String) -> Unit, placeholder: String, cuts: List<Int>, gap: Char = ' ', error: String? = null, trailing: (@Composable () -> Unit)? = null) {
+    val style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace)
+    FormRow(icon, tint, label, error = error, trailing = trailing) {
+        BareField(value, onChange, placeholder, style = style, visualTransformation = remember(cuts, gap) { Gaps(cuts, gap) }, keyboardType = KeyboardType.Number)
+    }
+}
+
+/**
+ * The bank's name as it is typed, with banks to pick under it until one is chosen: one line of
+ * them, each with its picture, that slides sideways.
+ */
+@Composable
+internal fun BankField(
+    state: AppState, tint: Tint, bank: String, label: String = "Bank or issuer",
+    /** False where the bank is a small part of the form: banks are offered only once a name is begun. */
+    offerAtOnce: Boolean = true,
+    onChange: (String) -> Unit,
+) {
+    val matches = remember(bank) { if ((bank.isBlank() && !offerAtOnce) || Banks.find(bank)?.name.equals(bank.trim(), true)) emptyList() else Banks.search(bank, 10) }
+    val haptics = LocalHapticFeedback.current
+    FormRow(Icons.Rounded.AccountBalance, tint, label) {
+        BareField(bank, onChange, "HDFC Bank", capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words)
+        if (matches.isNotEmpty()) Row(
+            Modifier.padding(top = 8.dp).fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            matches.forEach { b ->
+                Row(
+                    Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onChange(b.name) }
+                        .padding(start = 5.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BankLogo(state, "", b.name, 26.dp, tint, Icons.Rounded.AccountBalance)
+                    Text(b.short.ifBlank { b.name }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, modifier = Modifier.padding(start = 7.dp))
+                }
+            }
+        }
+    }
+}
+
+/** The picture row of a card's or an account's form: the bank's own logo unless another is chosen. */
+@Composable
+private fun PictureRow(state: AppState, iconId: String, bank: String, tint: Tint, fallback: ImageVector, onChange: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    LinkRow(
+        Icons.Rounded.Image, Tint.NEUTRAL, "Picture", if (iconId.isEmpty()) "The bank's own. Tap to use another" else "Your own. Tap to change it",
+        trailing = { BankLogo(state, iconId, bank, 34.dp, tint, fallback) },
+    ) { open = true }
+    if (open) IconSheet(state, iconId, bank.ifBlank { "?" }, fallback, onChange) { open = false }
+}
+
+@Composable
+fun CardEditScreen(state: AppState, id: String?) {
+    val existing = id?.let { i -> state.vault.cards.value.firstOrNull { it.id == i } }
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var bank by remember { mutableStateOf(existing?.bank ?: "") }
+    var kind by remember { mutableStateOf(existing?.kind ?: "credit") }
+    var number by remember { mutableStateOf(existing?.number ?: "") }
+    var holder by remember { mutableStateOf(existing?.holder ?: "") }
+    // Month and two-digit year as four digits; the slash is only drawn.
+    var expiry by remember { mutableStateOf(existing?.expiry?.filter(Char::isDigit) ?: "") }
+    var cvv by remember { mutableStateOf(existing?.cvv ?: "") }
+    var pin by remember { mutableStateOf(existing?.pin ?: "") }
+    var network by remember { mutableStateOf(existing?.network ?: "") }
+    var contact by remember { mutableStateOf(existing?.contact ?: "") }
+    var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var iconId by remember { mutableStateOf(existing?.iconId ?: "") }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+
+    val parsed = Cards.parseExpiry(expiry)
+    val expiryError = if (expiry.length == 4 && parsed == null) "The month is 01 to 12" else null
+    val draft = (existing ?: CardItem()).copy(
+        name = name.trim(), bank = bank.trim(), kind = kind, number = number, holder = holder.trim(), expMonth = parsed?.first ?: 0, expYear = parsed?.second ?: 0,
+        cvv = cvv, pin = pin, network = network, contact = contact.trim(), notes = notes.trim(), iconId = iconId,
+    )
+    val canSave = (bank.isNotBlank() || name.isNotBlank() || number.isNotEmpty()) && (expiry.isEmpty() || parsed != null)
+
+    fun save() {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        val saved = state.vault.saveCard(draft)
+        state.pop()
+        if (existing == null) state.push(Screen.CardView(saved.id))
+        state.say(scope, "Saved")
+    }
+
+    Page(bottomBar = { MainButton("Save", Modifier.fillMaxWidth(), enabled = canSave) { save() } }) {
+        TopBar({ state.pop() })
+        Text(
+            if (existing == null) "New card" else "Edit card", style = MaterialTheme.typography.labelLarge, color = Tint.CARD.ink,
+            modifier = Modifier.padding(start = 22.dp, bottom = 8.dp),
+        )
+        // The card as it will look, filling in as you type.
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) { CardFace(state, draft, shown = true) }
+        Group {
+            row { BankField(state, Tint.CARD, bank) { bank = it } }
+            row { FormChoice(Icons.Rounded.KindIcon, Tint.CARD, "Type", CardKinds.all, kind) { kind = it } }
+            row { FormField(Icons.AutoMirrored.Rounded.Label, Tint.CARD, "Your name for it", name, { name = it }, "Optional, like Travel card", capitalize = true) }
+        }
+        Section("On the card")
+        Group {
+            row {
+                DigitsField(
+                    Icons.Rounded.CreditCard, Tint.CARD, "Card number", number, { number = Cards.digits(it) }, "0000 0000 0000 0000",
+                    cuts = Cards.cuts(number), error = Cards.problem(number),
+                )
+            }
+            row { FormField(Icons.Rounded.Person, Tint.CARD, "Name on card", holder, { holder = it }, capitalize = true) }
+            row {
+                DigitsField(Icons.Rounded.Event, Tint.CARD, "Valid thru", expiry, { v -> expiry = v.filter(Char::isDigit).take(4) }, "MM/YY", cuts = listOf(2), gap = '/', error = expiryError)
+            }
+            row { FormSecret(Icons.Rounded.Lock, Tint.CARD, "CVV", cvv, { v -> cvv = v.filter(Char::isDigit).take(4) }) }
+            row { FormSecret(Icons.Rounded.Pin, Tint.CARD, "PIN", pin, { v -> pin = v.filter(Char::isDigit).take(6) }) }
+            row {
+                val auto = Cards.network(number)?.let { "Auto · ${it.label}" } ?: "Auto"
+                FormChoice(Icons.Rounded.Language, Tint.CARD, "Network", listOf("" to auto) + CardNetwork.entries.map { it.id to it.label }, network) { network = it }
+            }
+        }
+        Section("More")
+        Group {
+            row { FormField(Icons.Rounded.Call, Tint.DANGER, "If lost, call", contact, { contact = it }, "The number on the back of the card", keyboardType = KeyboardType.Phone) }
+            row { PictureRow(state, iconId, bank, Tint.CARD, Icons.Rounded.CreditCard) { iconId = it } }
+            row { FormField(Icons.AutoMirrored.Rounded.Notes, Tint.NEUTRAL, "Notes", notes, { notes = it }, singleLine = false) }
+        }
+    }
+}
+
+// ---- a bank account's page ----
+
+@Composable
+fun BankViewScreen(state: AppState, id: String) {
+    val accounts by state.vault.bankAccounts.collectAsState()
+    val a = accounts.firstOrNull { it.id == id }
+    if (a == null) { LaunchedEffect(Unit) { state.popIf(Screen.BankView(id)) }; return }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+
+    fun copy(label: String, value: String) {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        state.copy(scope, label, value)
+    }
+
+    Page {
+        TopBar({ state.pop() }) {
+            ToolbarAction(Icons.Rounded.Edit, "Edit account") { state.push(Screen.BankEdit(id)) }
+            ToolbarAction(Icons.Rounded.DeleteOutline, "Delete account", danger = true) { confirmDelete = true }
+        }
+        DetailHeader("Bank account", a.title, listOf(a.bank.takeIf { !it.equals(a.title, true) }.orEmpty(), a.kindLabel).filter { it.isNotBlank() }.joinToString(" · "), Tint.BANK) {
+            BankLogo(state, a.iconId, a.bank, 84.dp, Tint.BANK, Icons.Rounded.AccountBalance, RoundedCornerShape(24.dp))
+        }
+        // Everything a payer asks for, in one copy.
+        if (a.number.isNotEmpty()) Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+            PillAction(Icons.Rounded.ContentCopy, "Copy details to share", Tint.BANK, Modifier.fillMaxWidth()) { copy("Details", a.details()) }
+        }
+        Section("Account")
+        Group {
+            if (a.holder.isNotEmpty()) row { FieldRow("Account holder", a.holder, icon = Icons.Rounded.Person, tint = Tint.BANK) { copy("Name", a.holder) } }
+            if (a.number.isNotEmpty()) row { FieldRow("Account number", a.number, mono = true, icon = Icons.Rounded.Numbers, tint = Tint.BANK) { copy("Account number", a.number) } }
+            if (a.ifsc.isNotEmpty()) row { FieldRow("IFSC", a.ifsc, mono = true, icon = Icons.Rounded.AccountBalance, tint = Tint.BANK) { copy("IFSC", a.ifsc) } }
+            if (a.branch.isNotEmpty()) row { FieldRow("Branch", a.branch, icon = Icons.Rounded.Place, tint = Tint.BANK) { copy("Branch", a.branch) } }
+            if (a.upi.isNotEmpty()) row { FieldRow("UPI ID", a.upi, icon = Icons.Rounded.AlternateEmail, tint = Tint.CODE) { copy("UPI ID", a.upi) } }
+            row { FieldRow("Type", a.kindLabel, icon = Icons.Rounded.KindIcon, tint = Tint.NEUTRAL) }
+        }
+        if (a.customerId.isNotEmpty() || a.micr.isNotEmpty() || a.swift.isNotEmpty()) {
+            Section("Codes")
+            Group {
+                if (a.customerId.isNotEmpty()) row { FieldRow("Customer ID", a.customerId, mono = true, icon = Icons.Rounded.Badge, tint = Tint.BANK) { copy("Customer ID", a.customerId) } }
+                if (a.micr.isNotEmpty()) row { FieldRow("MICR", a.micr, mono = true, icon = Icons.Rounded.Tag, tint = Tint.BANK) { copy("MICR", a.micr) } }
+                if (a.swift.isNotEmpty()) row { FieldRow("SWIFT code", a.swift, mono = true, icon = Icons.Rounded.Language, tint = Tint.BANK) { copy("SWIFT code", a.swift) } }
+            }
+        }
+        if (a.phone.isNotEmpty() || a.email.isNotEmpty() || a.contact.isNotEmpty()) {
+            Section("Contact")
+            Group {
+                if (a.phone.isNotEmpty()) row { FieldRow("Registered mobile", a.phone, icon = Icons.Rounded.Smartphone, tint = Tint.LOGIN) { copy("Mobile", a.phone) } }
+                if (a.email.isNotEmpty()) row { FieldRow("Registered email", a.email, icon = Icons.Rounded.Mail, tint = Tint.LOGIN) { copy("Email", a.email) } }
+                if (a.contact.isNotEmpty()) row { FieldRow("Who to call", a.contact, icon = Icons.Rounded.Call, tint = Tint.DANGER) { copy("Contact", a.contact) } }
+            }
+        }
+        if (a.notes.isNotEmpty()) { Section("Notes"); NotesCard(a.notes) }
+    }
+
+    if (confirmDelete) {
+        ConfirmDelete(
+            title = "Delete ${a.title}?",
+            body = "The account's details are removed from the vault. The account itself isn't changed.",
+            onCancel = { confirmDelete = false },
+        ) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            state.vault.delete(id)
+            confirmDelete = false
+            state.pop()
+            state.say(scope, "Deleted ${a.title}")
+        }
+    }
+}
+
+@Composable
+fun BankEditScreen(state: AppState, id: String?) {
+    val existing = id?.let { i -> state.vault.bankAccounts.value.firstOrNull { it.id == i } }
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var bank by remember { mutableStateOf(existing?.bank ?: "") }
+    // The bank was filled in from the IFSC, so a corrected IFSC may change it again.
+    var bankFromIfsc by remember { mutableStateOf(false) }
+    var kind by remember { mutableStateOf(existing?.kind ?: "savings") }
+    var holder by remember { mutableStateOf(existing?.holder ?: "") }
+    var number by remember { mutableStateOf(existing?.number ?: "") }
+    var ifsc by remember { mutableStateOf(existing?.ifsc ?: "") }
+    var branch by remember { mutableStateOf(existing?.branch ?: "") }
+    var upi by remember { mutableStateOf(existing?.upi ?: "") }
+    var customerId by remember { mutableStateOf(existing?.customerId ?: "") }
+    var micr by remember { mutableStateOf(existing?.micr ?: "") }
+    var swift by remember { mutableStateOf(existing?.swift ?: "") }
+    var phone by remember { mutableStateOf(existing?.phone ?: "") }
+    var email by remember { mutableStateOf(existing?.email ?: "") }
+    var contact by remember { mutableStateOf(existing?.contact ?: "") }
+    var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var iconId by remember { mutableStateOf(existing?.iconId ?: "") }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+
+    val ifscBank = Ifsc.bank(ifsc)
+    val canSave = (bank.isNotBlank() || name.isNotBlank() || number.isNotBlank()) && Ifsc.problem(ifsc) == null
+
+    fun save() {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        val saved = state.vault.saveBankAccount(
+            (existing ?: BankAccountItem()).copy(
+                name = name.trim(), bank = bank.trim(), kind = kind, holder = holder.trim(), number = number.trim(), ifsc = ifsc, branch = branch.trim(),
+                upi = upi.trim(), customerId = customerId.trim(), micr = micr.trim(), swift = swift.trim(), phone = phone.trim(), email = email.trim(),
+                contact = contact.trim(), notes = notes.trim(), iconId = iconId,
+            ),
+        )
+        state.pop()
+        if (existing == null) state.push(Screen.BankView(saved.id))
+        state.say(scope, "Saved")
+    }
+
+    Page(bottomBar = { MainButton("Save", Modifier.fillMaxWidth(), enabled = canSave) { save() } }) {
+        TopBar({ state.pop() })
+        DetailHeader(if (existing == null) "New bank account" else "Edit bank account", name.trim().ifBlank { bank.trim() }.ifBlank { "Bank account" }, AccountKinds.label(kind), Tint.BANK) {
+            BankLogo(state, iconId, bank, 84.dp, Tint.BANK, Icons.Rounded.AccountBalance, RoundedCornerShape(24.dp))
+        }
+        Group {
+            row { BankField(state, Tint.BANK, bank) { bank = it; bankFromIfsc = false } }
+            row { FormChoice(Icons.Rounded.KindIcon, Tint.BANK, "Type", AccountKinds.all, kind) { kind = it } }
+            row { FormField(Icons.AutoMirrored.Rounded.Label, Tint.BANK, "Your name for it", name, { name = it }, "Optional, like Salary account", capitalize = true) }
+        }
+        Section("Account")
+        Group {
+            row { FormField(Icons.Rounded.Person, Tint.BANK, "Account holder", holder, { holder = it }, capitalize = true) }
+            row { FormField(Icons.Rounded.Numbers, Tint.BANK, "Account number", number, { v -> number = v.filter { it.isLetterOrDigit() }.take(34) }, keyboardType = KeyboardType.Number, mono = true) }
+            row {
+                FormField(
+                    Icons.Rounded.AccountBalance, Tint.BANK, if (ifscBank != null) "IFSC · ${ifscBank.name}" else "IFSC", ifsc,
+                    { v ->
+                        ifsc = Ifsc.clean(v)
+                        // The first four letters name the bank: fill it in when it is empty or was filled this way.
+                        if (bank.isBlank() || bankFromIfsc) Ifsc.bank(ifsc)?.let { bank = it.name; bankFromIfsc = true }
+                    },
+                    "HDFC0001234", error = Ifsc.problem(ifsc), mono = true,
+                )
+            }
+            row { FormField(Icons.Rounded.Place, Tint.BANK, "Branch", branch, { branch = it }, capitalize = true) }
+            row { FormField(Icons.Rounded.AlternateEmail, Tint.CODE, "UPI ID", upi, { upi = it.trim() }, "name@bank", keyboardType = KeyboardType.Email) }
+        }
+        Section("Codes")
+        Group {
+            row { FormField(Icons.Rounded.Badge, Tint.BANK, "Customer ID", customerId, { customerId = it }, mono = true) }
+            row { FormField(Icons.Rounded.Tag, Tint.BANK, "MICR", micr, { v -> micr = v.filter(Char::isDigit).take(9) }, "9 digits, from a cheque", keyboardType = KeyboardType.Number, mono = true) }
+            row { FormField(Icons.Rounded.Language, Tint.BANK, "SWIFT code", swift, { v -> swift = v.uppercase().filter { it.isLetterOrDigit() }.take(11) }, "For money from abroad", mono = true) }
+        }
+        Section("Contact")
+        Group {
+            row { FormField(Icons.Rounded.Smartphone, Tint.LOGIN, "Registered mobile", phone, { phone = it }, keyboardType = KeyboardType.Phone) }
+            row { FormField(Icons.Rounded.Mail, Tint.LOGIN, "Registered email", email, { email = it.trim() }, keyboardType = KeyboardType.Email) }
+            row { FormField(Icons.Rounded.Call, Tint.DANGER, "Who to call", contact, { contact = it }, "The branch, your manager or the helpline") }
+        }
+        Section("More")
+        Group {
+            row { PictureRow(state, iconId, bank, Tint.BANK, Icons.Rounded.AccountBalance) { iconId = it } }
+            row { FormField(Icons.AutoMirrored.Rounded.Notes, Tint.NEUTRAL, "Notes", notes, { notes = it }, singleLine = false) }
+        }
+    }
+}
