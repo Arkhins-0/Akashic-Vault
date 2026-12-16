@@ -17,8 +17,11 @@ class TokenNamesTest {
 
     @Test
     fun aRefusalSaysWhatWouldLetIt() {
-        assertTrue("Full Account" in tokenHint("Vercel", "Vercel refused: Not authorized."))
-        assertTrue("API Tokens Read" in tokenHint("Cloudflare", "This token isn't allowed to read this."))
-        assertEquals("No connection to Neon.", tokenHint("Neon", "No connection to Neon."))
+        val vercel = com.arkhins.akashic.sync.httpFail("Vercel", 403, "Not authorized", "The token isn't allowed to do this")
+        // The hint says what would let it, and still carries what Vercel actually answered.
+        assertTrue("Full Account" in tokenHint("Vercel", vercel) && "403 (forbidden): Not authorized" in tokenHint("Vercel", vercel))
+        assertTrue("API Tokens Read" in tokenHint("Cloudflare", com.arkhins.akashic.sync.httpFail("Cloudflare", 403, null, "The token isn't allowed to read this")))
+        val dns = "Couldn't reach Neon. Looking up console.neon.tech failed (DNS): the device is offline, or its network can't resolve the name."
+        assertEquals(dns, tokenHint("Neon", dns))
     }
 }

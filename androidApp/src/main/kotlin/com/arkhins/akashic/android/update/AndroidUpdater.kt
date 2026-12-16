@@ -60,13 +60,25 @@ class AndroidUpdater(private val context: Context) : AppUpdater {
     /** The quiet check when the app starts. */
     fun check() { if (enabled) checkNow {} }
 
+    override var checkError: String? = null
+        private set
+
     override fun checkNow(onResult: (UpdateCheckResult) -> Unit) {
         if (!enabled) { onResult(UpdateCheckResult.Disabled); return }
         scope.launch {
             val r = runCatching { withContext(Dispatchers.IO) { GitHubReleases.latest(beta) } }
             val found = r.getOrNull()
+            if (r.isSuccess) checkError = null
             when {
-                r.isFailure -> onResult(UpdateCheckResult.Failed)
+                r.isFailure -> {
+                    val e = r.exceptionOrNull()
+                    checkError = when (e) {
+                        is com.arkhins.akashic.sync.NetworkException -> "Couldn't reach GitHub. ${e.message}"
+                        is IllegalStateException -> e.message
+                        else -> "Reading the releases failed: ${e?.let { it::class.simpleName + (it.message?.let { m -> ": $m" } ?: "") }}."
+                    }
+                    onResult(UpdateCheckResult.Failed)
+                }
                 found != null && isNewer(found) -> {
                     release = found
                     downloaded = null

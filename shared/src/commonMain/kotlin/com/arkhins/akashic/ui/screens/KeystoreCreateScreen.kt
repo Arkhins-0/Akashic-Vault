@@ -120,7 +120,7 @@ fun KeystoreCreateScreen(state: AppState, projectId: String = "", repo: String =
     var locality by remember { mutableStateOf(dnRaw(subject, "L")) }
     var region by remember { mutableStateOf(dnRaw(subject, "ST")) }
     var country by remember { mutableStateOf(dnRaw(subject, "C")) }
-    var busy by remember { mutableStateOf(false) }
+    val busy = state.isRunning("keystore-create")
     var iconId by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -148,27 +148,26 @@ fun KeystoreCreateScreen(state: AppState, projectId: String = "", repo: String =
     val fileName = customFileName ?: (alias.ifBlank { "upload" }.lowercase() + "-keystore.$ext")
 
     fun create() {
-        busy = true
         failed = null
+        val me = state.top
         val spec = NewKeystore(
             format, alias.trim(), storePassword, if (format == "JKS" && ownKeyPassword) keyPassword else "",
             type, yearsN ?: 25, commonName.trim(), unit.trim(), organization.trim(), locality.trim(), region.trim(), country.trim(),
             moreAliases = extra.map { it.trim() },
         )
         if (target != null) {
-            scope.launch {
+            state.run("keystore-create") {
                 val newKeys = listOf(spec.copy(moreAliases = emptyList())) + spec.moreAliases.map { spec.copy(alias = it, moreAliases = emptyList()) }
                 val updated = rebuildKeystore(target, listOf(target.source()), listOf(target.aliases), target.aliases.map { KeepAlias(0, it.alias) }, newKeys)
-                busy = false
-                if (updated == null) { failed = "Couldn't add the key. Nothing was changed."; return@launch }
+                if (updated == null) { failed = "Couldn't add the key. Nothing was changed."; state.say(state.appScope, failed!!); return@run }
                 state.vault.saveKeystore(updated)
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                state.pop()
-                state.say(scope, "Added ${newKeys.joinToString { it.alias }} · save the file to your computer too")
+                if (state.top == me) state.pop()
+                state.say(state.appScope, "Added ${newKeys.joinToString { it.alias }} · save the file to your computer too")
             }
             return
         }
-        scope.launch {
+        state.run("keystore-create") {
             // Key generation (RSA 4096 above all) takes a moment; keep the UI responsive.
             val result = withContext(Dispatchers.Default) {
                 runCatching {
@@ -178,9 +177,8 @@ fun KeystoreCreateScreen(state: AppState, projectId: String = "", repo: String =
                     bytes to KeystoreReader.read(bytes, spec.storePassword, names.flatMap { listOf(it.lowercase() to spec.keyPassword, it to spec.keyPassword) }.toMap())
                 }
             }
-            busy = false
-            val (bytes, read) = result.getOrElse { failed = "Couldn't make the key: ${it.message ?: it::class.simpleName}"; return@launch }
-            if (read !is KeystoreRead.Opened || read.needKeyPassword.isNotEmpty()) { failed = "The new keystore didn't open again, so it wasn't saved."; return@launch }
+            val (bytes, read) = result.getOrElse { failed = "Couldn't make the key: ${it.message ?: it::class.simpleName}"; state.say(state.appScope, failed!!); return@run }
+            if (read !is KeystoreRead.Opened || read.needKeyPassword.isNotEmpty()) { failed = "The new keystore didn't open again, so it wasn't saved."; state.say(state.appScope, failed!!); return@run }
             val saved = state.vault.saveKeystore(
                 KeystoreItem(
                     name = name.trim(), fileName = fileName.trim(), format = read.format, file = Vault.b64(bytes),
@@ -190,9 +188,8 @@ fun KeystoreCreateScreen(state: AppState, projectId: String = "", repo: String =
                 )
             )
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            state.pop()
-            state.push(Screen.KeystoreView(saved.id))
-            state.say(scope, "Made ${saved.name}")
+            if (state.top == me) { state.pop(); state.push(Screen.KeystoreView(saved.id)) }
+            state.say(state.appScope, "Made ${saved.name}")
         }
     }
 

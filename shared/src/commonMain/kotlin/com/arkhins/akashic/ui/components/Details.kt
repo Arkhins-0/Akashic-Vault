@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.components
 
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.AnimatedVisibility
@@ -89,8 +90,13 @@ fun AllDetails(json: JsonElement, tint: Tint, title: String = "All details", onC
         SectionAction(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Hide the details" else "Show the details", tint) { open = !open }
     }
     AnimatedVisibility(open) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).softCard(Tint.NEUTRAL).padding(vertical = 8.dp)) {
-            lines.forEach { l ->
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).growIn().softCard(Tint.NEUTRAL).padding(vertical = 8.dp)) {
+            // Line numbers down the side, as a code editor shows them; a wrapped value keeps one number.
+            val gutter = (lines.size.toString().length * 7.8f + 2f).dp
+            val quiet = c.onSurfaceVariant.copy(alpha = 0.55f)
+            lines.forEachIndexed { n, l ->
+                Row(Modifier.fillMaxWidth()) {
+                Text("${n + 1}", style = mono.copy(textAlign = TextAlign.End), color = quiet, maxLines = 1, modifier = Modifier.padding(start = 10.dp, top = 1.dp).width(gutter))
                 Text(
                     buildAnnotatedString {
                         if (l.key != null) {
@@ -102,10 +108,11 @@ fun AllDetails(json: JsonElement, tint: Tint, title: String = "All details", onC
                     },
                     style = mono,
                     // The step in is padding, so a long value that wraps stays under its own line.
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.weight(1f)
                         .then(if (l.value == null) Modifier else Modifier.clickable { onCopy(l.key ?: "Value", l.value) })
-                        .padding(start = (12 + l.depth * 12).dp, end = 12.dp, top = 1.dp, bottom = 1.dp),
+                        .padding(start = (10 + l.depth * 12).dp, end = 12.dp, top = 1.dp, bottom = 1.dp),
                 )
+                }
             }
         }
     }

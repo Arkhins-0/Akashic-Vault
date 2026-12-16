@@ -1,5 +1,21 @@
 package com.arkhins.akashic.ui.screens
 
+import kotlin.math.roundToInt
+import com.arkhins.akashic.ui.components.growIn
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.key
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -162,6 +178,80 @@ private fun AlertCard(a: Alert, modifier: Modifier, onClose: () -> Unit, onClick
     }
 }
 
+/**
+ * One recent alert on its own card. Swiped left it slides aside and a green tick comes out from
+ * behind it: tapping the tick marks it sorted and closes it. Swiped most of the way, it closes by
+ * itself. Let go short of halfway and it slides back.
+ */
+@Composable
+private fun SwipeAlert(a: Alert, onOpen: () -> Unit, onDone: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val reveal = with(density) { 76.dp.toPx() }
+    val off = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    var width by remember { mutableStateOf(1f) }
+    var closing by remember { mutableStateOf(false) }
+    var ticked by remember { mutableStateOf(false) }
+    fun done() {
+        if (closing) return
+        closing = true
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch {
+            off.animateTo(-width * 1.1f, tween(220))
+            onDone()
+        }
+    }
+    val shape = RoundedCornerShape(18.dp)
+    Box(Modifier.fillMaxWidth().onSizeChanged { width = it.width.toFloat() }) {
+        // The tick behind the card, growing in as the card moves aside.
+        val shown = (-off.value / reveal).coerceIn(0f, 1f)
+        Box(
+            Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(56.dp)
+                .graphicsLayer { scaleX = 0.6f + 0.4f * shown; scaleY = 0.6f + 0.4f * shown; alpha = shown }
+                .clip(CircleShape).background(Tint.ENV.color).clickable(enabled = shown > 0.5f) { done() },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.Check, "Mark sorted", Modifier.size(28.dp), tint = Color.White) }
+
+        Row(
+            Modifier.offset { IntOffset(off.value.roundToInt(), 0) }.fillMaxWidth().growIn().clip(shape).background(cardColor())
+                .border(1.dp, a.kind.tint().color.copy(alpha = 0.22f), shape)
+                .pointerInput(a.id) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                when {
+                                    off.value < -width * 0.55f -> done()
+                                    off.value < -reveal * 0.5f -> off.animateTo(-reveal - 8.dp.toPx(), spring(dampingRatio = 0.8f))
+                                    else -> off.animateTo(0f, spring(dampingRatio = 0.8f))
+                                }
+                            }
+                        },
+                        onDragCancel = { scope.launch { off.animateTo(0f) } },
+                    ) { change, drag ->
+                        change.consume()
+                        val next = (off.value + drag).coerceIn(-width, 0f)
+                        // One tick as the tick comes fully out.
+                        if (!ticked && next < -reveal) { ticked = true; haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                        if (next > -reveal) ticked = false
+                        scope.launch { off.snapTo(next) }
+                    }
+                }
+                .clickable { if (off.value < -4f) scope.launch { off.animateTo(0f) } else onOpen() }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TintTile(a.kind.icon(), a.kind.tint(), 40.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(a.title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${a.text} · ${ago(a.at)}", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 /** What Akashic told you lately, which alerts it may show, and whether they reach the device's notifications. */
 @Composable
 fun NotificationsScreen(state: AppState) {
@@ -178,8 +268,15 @@ fun NotificationsScreen(state: AppState) {
 
         Section("Recent")
         if (state.alerts.isEmpty()) QuietLine("Nothing new")
-        else Group {
-            state.alerts.forEach { a -> row { LinkRow(a.kind.icon(), a.kind.tint(), a.title, "${a.text} · ${ago(a.at)}") { state.openAlert(a.open) } } }
+        else Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            state.alerts.toList().forEach { a ->
+                key(a.id) { SwipeAlert(a, onOpen = { state.openAlert(a.open) }) { state.alerts.remove(a); if (state.popup?.id == a.id) state.popup = null } }
+            }
+            Text(
+                "Swipe left and tap the tick once it's sorted",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+            )
         }
 
         Section("Tell me when")

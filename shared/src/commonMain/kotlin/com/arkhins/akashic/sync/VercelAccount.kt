@@ -53,6 +53,14 @@ class VercelAccount(private val vault: Vault, http: Http?) {
     private val _state = MutableStateFlow<VercelState>(if (client == null) VercelState.NotSetUp else VercelState.SignedOut)
     val state: StateFlow<VercelState> = _state.asStateFlow()
 
+    /** Ids and "name:" keys of deleted projects the user settled; see Settings.vercelSettled. */
+    var settled: () -> Set<String> = { emptySet() }
+    /** Called with a project's keys when the user settles it. */
+    var onSettle: (List<String>) -> Unit = {}
+
+    private fun keysOf(g: SeenProject): List<String> = listOf(g.id, "name:" + g.name.lowercase()).distinct()
+    private fun isSettled(g: SeenProject, set: Set<String> = settled()): Boolean = keysOf(g).any { it in set }
+
     private val _gone = MutableStateFlow<List<SeenProject>>(emptyList())
     /** Projects of the account in use that were there once and have since been deleted on Vercel. */
     val gone: StateFlow<List<SeenProject>> = _gone.asStateFlow()
@@ -117,7 +125,7 @@ class VercelAccount(private val vault: Vault, http: Http?) {
         val complete = list.size < VercelClient.PAGE && !(list.isEmpty() && mine.count { it.goneAt == 0L } > 1)
         val found = mutableListOf<SeenProject>()
         val missing = mine.filter { it.id !in ids }.map { old ->
-            if (old.goneAt == 0L && complete) old.copy(goneAt = now).also { found += it } else old
+            if (old.goneAt == 0L && complete) old.copy(goneAt = now).also { if (!isSettled(it)) found += it } else old
         }
         val here = list.map { p -> SeenProject(p.id, p.name, p.repo, team, mine.firstOrNull { it.id == p.id }?.seenAt ?: now, 0) }
         val next = others + here + missing
@@ -151,8 +159,9 @@ class VercelAccount(private val vault: Vault, http: Http?) {
         val before = session ?: return emptyList()
         val knownIds = before.seen.map { it.id }.toSet()
         val knownNames = before.seen.map { it.name.lowercase() }.toSet()
-        val ids = linked.filterKeys { it !in knownIds }
-        val lostNames = names.filter { it.isNotBlank() && it.lowercase() !in knownNames && ("name:" + it.lowercase()) !in knownIds }
+        val done = settled()
+        val ids = linked.filterKeys { it !in knownIds && it !in done }
+        val lostNames = names.filter { it.isNotBlank() && it.lowercase() !in knownNames && ("name:" + it.lowercase()) !in knownIds && ("name:" + it.lowercase()) !in done }
         if (ids.isEmpty() && lostNames.isEmpty()) return emptyList()
         val found = mutableListOf<SeenProject>()
         val all = mutableListOf<VercelProject>()
@@ -186,12 +195,14 @@ class VercelAccount(private val vault: Vault, http: Http?) {
     /** Drops the record of a deleted project. */
     fun forgetGone(id: String) {
         val s = session ?: return
+        s.seen.filter { it.id == id && it.goneAt > 0 }.forEach { onSettle(keysOf(it)) }
         save(s.copy(seen = s.seen.filterNot { it.id == id && it.goneAt > 0 }))
     }
 
     /** Keeps a deleted project on record, marked as deleted, without bringing it up again. */
     fun quietGone(id: String) {
         val s = session ?: return
+        s.seen.filter { it.id == id && it.goneAt > 0 }.forEach { onSettle(keysOf(it)) }
         save(s.copy(seen = s.seen.map { if (it.id == id && it.goneAt > 0) it.copy(quiet = true) else it }))
     }
 
@@ -224,10 +235,11 @@ class VercelAccount(private val vault: Vault, http: Http?) {
         val s = session
         // A project made again under the same name isn't gone any more.
         val seen = s?.seen.orEmpty()
+        val done = settled()
         _gone.value = seen.filter { g ->
             (g.team == s?.teamId || g.team == ANY_TEAM) && g.goneAt > 0 &&
                 seen.none { it.goneAt == 0L && it.name.equals(g.name, true) && (g.team == ANY_TEAM || it.team == g.team) }
-        }
+        }.map { if (!it.quiet && isSettled(it, done)) it.copy(quiet = true) else it }
         _state.value = when {
             client == null -> VercelState.NotSetUp
             s == null -> VercelState.SignedOut

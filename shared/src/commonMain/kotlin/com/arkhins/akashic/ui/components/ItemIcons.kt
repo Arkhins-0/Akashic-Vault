@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.components
 
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -58,6 +59,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -284,7 +287,9 @@ fun BrandDisc(brand: Brand, size: Dp, shape: Shape = CircleShape) {
     val full = rememberColorLogo(brand)
     val mark = brand.color.let { if (it.luminance() > 0.75f) androidx.compose.ui.graphics.lerp(it, Color.Black, 0.35f) else it }
     Box(Modifier.size(size).clip(shape).background(Color.White), contentAlignment = Alignment.Center) {
-        if (full != null) Image(full.image, null, Modifier.size(size * 0.58f))
+        // A wide logo (a bank's name beside its mark) gets the disc's width, or it would be too small to read.
+        if (full != null && full.ratio > 1.3f) Image(full.image, null, Modifier.width(size * 0.8f).height(size * 0.8f / full.ratio))
+        else if (full != null) Image(full.image, null, Modifier.size(size * 0.58f))
         else Icon(brand.icon, null, Modifier.size(size * 0.52f), tint = mark)
     }
 }
@@ -353,13 +358,19 @@ fun IconChooserRow(state: AppState, iconId: String, name: String, fallback: Imag
     if (open) IconSheet(state, iconId, name, fallback, onChange) { open = false }
 }
 
-/** Upload a picture, reuse one already in the vault, or go back to the letter. Long-press an unused icon to delete it. */
+/**
+ * Upload a picture, reuse one you uploaded, or go back to the letter. Pictures fetched from websites
+ * stay on their logins but aren't listed here. Long-press a picture to delete it.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun IconSheet(state: AppState, current: String, name: String, fallback: ImageVector?, onChange: (String) -> Unit, onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val icons by state.vault.icons.collectAsState()
+    val uploaded = remember(icons) { icons.filter { !it.fromSite } }
+    var deleting by remember { mutableStateOf<com.arkhins.akashic.vault.IconItem?>(null) }
+    val haptics = LocalHapticFeedback.current
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     fun choose(id: String) { onChange(id); scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() } }
@@ -437,10 +448,10 @@ fun IconSheet(state: AppState, current: String, name: String, fallback: ImageVec
             SettingsRow(Icons.Rounded.FontDownload, if (fallback != null) "Use the symbol" else "Use the letter", "No picture", onClick = { choose("") }, trailing = {
                 if (fallback != null) SymbolTile(fallback, 32.dp) else InitialTile(name.ifBlank { "?" }, 32.dp)
             })
-            if (icons.isNotEmpty()) {
+            if (uploaded.isNotEmpty()) {
                 SectionLabel("Uploaded")
                 FlowRow(Modifier.padding(horizontal = 28.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    icons.forEach { icon ->
+                    uploaded.forEach { icon ->
                         val bitmap = remember(icon.id, icon.png.length) { bitmapOf(icon) } ?: return@forEach
                         val selected = icon.id == current
                         Image(
@@ -449,22 +460,36 @@ fun IconSheet(state: AppState, current: String, name: String, fallback: ImageVec
                                 .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(15.dp)) else Modifier)
                                 .combinedClickable(
                                     onClick = { choose(icon.id) },
-                                    onLongClick = {
-                                        if (state.vault.iconUses(icon.id) == 0) { state.vault.deleteIcon(icon.id); state.say(scope, "Icon deleted") }
-                                        else state.say(scope, "In use by ${state.vault.iconUses(icon.id)}, so it stays")
-                                    },
+                                    onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); deleting = icon },
                                 ),
                             contentScale = ContentScale.Crop,
                         )
                     }
                 }
                 Text(
-                    "Long-press an icon nothing uses to delete it.",
+                    "Long-press a picture to delete it.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
                 )
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+    deleting?.let { icon ->
+        val uses = state.vault.iconUses(icon.id)
+        ConfirmSheet(
+            "Delete this picture?",
+            when (uses) {
+                0 -> "Nothing uses it."
+                1 -> "One item uses it. It goes back to its logo or letter."
+                else -> "$uses items use it. They go back to their logo or letter."
+            },
+            "Delete", Icons.Rounded.Image,
+            onCancel = { deleting = null },
+        ) {
+            state.vault.deleteIcon(icon.id)
+            if (icon.id == current) onChange("")
+            deleting = null
         }
     }
 }
@@ -489,4 +514,30 @@ private fun BrandChoice(brand: Brand, selected: Boolean, onClick: () -> Unit) {
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
         )
     }
+}
+
+/** An account's own picture, large, in a sheet: what a tap on the picture opens. */
+@Composable
+fun PictureSheet(picture: ImageBitmap, name: String, onDismiss: () -> Unit) {
+    KitSheet(name, Tint.CODE, Icons.Rounded.Image, onDismiss) {
+        Image(
+            picture, name,
+            Modifier.fillMaxWidth().aspectRatio(picture.width.toFloat() / picture.height.coerceAtLeast(1)).clip(RoundedCornerShape(24.dp)),
+            contentScale = ContentScale.Fit,
+        )
+    }
+}
+
+/**
+ * [BrandLogo], and when it is the account's own picture a tap opens it large ([PictureSheet]);
+ * a platform's logo leaves the tap to what is under it.
+ */
+@Composable
+fun OpenableLogo(logo: Logo, name: String, size: Dp, tint: Tint, ring: Color? = null) {
+    val picture = logo.bitmap
+    if (picture == null) { BrandLogo(logo, name, size, tint, ring = ring); return }
+    var open by remember { mutableStateOf(false) }
+    // No clip: the platform's small disc sits past the circle's edge.
+    Box(Modifier.clickable(onClickLabel = "Open the picture") { open = true }) { BrandLogo(logo, name, size, tint, ring = ring) }
+    if (open) PictureSheet(picture, name) { open = false }
 }

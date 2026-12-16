@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.TileGrid
+import com.arkhins.akashic.ui.components.sinkAway
 import com.arkhins.akashic.ui.components.GridTile
 import androidx.compose.material.icons.rounded.Lock
 import com.arkhins.akashic.ui.components.Group
@@ -112,11 +113,13 @@ private fun BackupOpener(
         }
     }
     if (p != null) {
-        MainButton(if (busy) busyLabel else action, FormPadding.fillMaxWidth().padding(top = 8.dp), enabled = !busy && secret.isNotBlank()) {
-            busy = true
-            scope.launch {
-                problem = onOpen(p.second, secret.trim())
-                busy = false
+        MainButton(if (busy) busyLabel else action, FormPadding.sinkAway().fillMaxWidth().padding(top = 8.dp), enabled = !busy && secret.isNotBlank()) {
+            val file = p.second
+            val typed = secret.trim()
+            problem = null
+            state.run("backup-import") {
+                problem = onOpen(file, typed)
+                problem?.let { state.say(state.appScope, it) }
                 if (problem == null) { secret = ""; picked = null }
             }
         }

@@ -1,5 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -199,7 +201,7 @@ internal fun KeyGridCard(grid: KeyGrid, rows: List<KeyRow>, sets: List<EnvFile>,
     val byId = remember(sets) { sets.associateBy { it.id } }
     val columns = grid.columns
 
-    BoxWithConstraints(FormPadding.padding(vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cardColor())) {
+    BoxWithConstraints(FormPadding.padding(vertical = 4.dp).fillMaxWidth().growIn().clip(RoundedCornerShape(20.dp)).background(cardColor())) {
         val nameWidth = if (maxWidth < 340.dp) 128.dp else 150.dp
         val room = maxWidth - nameWidth
         val width = if (columns.isNotEmpty() && MAP_COL * columns.size < room) room / columns.size else MAP_COL
@@ -261,7 +263,7 @@ internal fun KeyGridCard(grid: KeyGrid, rows: List<KeyRow>, sets: List<EnvFile>,
 @Composable
 internal fun KeyLegend(states: Set<CellState>) {
     FlowRow(
-        FormPadding.padding(start = 8.dp, end = 8.dp, top = 12.dp).fillMaxWidth(),
+        FormPadding.padding(start = 8.dp, end = 8.dp, top = 12.dp).sinkAway().fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         CellState.entries.filter { it in states && it != CellState.NONE }.forEach { s ->

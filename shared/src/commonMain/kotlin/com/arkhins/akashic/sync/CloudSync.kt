@@ -52,7 +52,7 @@ class CloudSync(private val vault: Vault, private val account: Account, private 
         } catch (e: CloudException) {
             SyncState.Failed(e.message ?: "Sync failed.")
         } catch (e: AuthException) {
-            SyncState.Failed(e.error.text)
+            SyncState.Failed(e.text)
         }
     }
 

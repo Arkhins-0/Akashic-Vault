@@ -1,5 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
+import com.arkhins.akashic.ui.components.sinkAway
 import com.arkhins.akashic.ui.components.RefreshAction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -129,7 +131,7 @@ internal fun LiveTables(state: AppState, source: DbSource?, where: String, round
                 schemas.forEach { s -> Chip("$s · ${list.count { it.schema == s }}", if (s in own) Tint.NEUTRAL else Tint.ENV, selected = s == picked, onClick = { schema = s; filter = "" }) }
             }
             val inSchema = list.filter { it.schema == picked }
-            if (inSchema.size > 12) VaultTextField(filter, { filter = it }, "Search tables", FormPadding.padding(bottom = 8.dp))
+            if (inSchema.size > 12) VaultTextField(filter, { filter = it }, "Search tables", FormPadding.padding(bottom = 8.dp).sinkAway())
             val shown = inSchema.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
             Group {
                 shown.forEach { t ->
@@ -268,7 +270,7 @@ internal fun DataGrid(cols: List<DbColumn>, names: List<String>, rows: List<List
     val line = c.outlineVariant.copy(alpha = 0.6f)
     val scroll = rememberScrollState()
 
-    BoxWithConstraints(FormPadding.padding(vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cardColor())) {
+    BoxWithConstraints(FormPadding.padding(vertical = 4.dp).fillMaxWidth().growIn().clip(RoundedCornerShape(20.dp)).background(cardColor())) {
         // A narrow table keeps its columns their own size; the last one takes what's left, so no gap opens between them.
         val room = maxWidth - GRID_NUMBER
         val spare = room - natural.fold(0.dp) { sum, w -> sum + w }

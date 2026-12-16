@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.dev.family
+import com.arkhins.akashic.ui.components.sinkAway
 
 import com.arkhins.akashic.ui.components.SoftNote
 import com.arkhins.akashic.ui.components.LinkRow
@@ -48,6 +49,8 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
@@ -456,19 +459,20 @@ fun HomeTab(state: AppState) {
     PullRefresh(Modifier.fillMaxSize()) {
     LazyColumn(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars),
-        contentPadding = PaddingValues(bottom = 32.dp),
+        contentPadding = PaddingValues(bottom = 112.dp),
     ) {
         item {
-            PageHeader("Your vault", subtitle = if (total == 1) "1 item, encrypted" else "$total items, encrypted") {
-                // On a computer the sidebar already holds these.
-                if (!com.arkhins.akashic.ui.LocalSideBar.current) {
-                    BellAction(state)
-                    ToolbarAction(Icons.Rounded.FactCheck, "Checkup") { state.push(Screen.Checkup) }
-                    ToolbarAction(Icons.Rounded.Lock, "Lock now") { state.lock() }
-                }
+            PageHeader("Your vault", subtitle = if (total == 1) "1 item, encrypted" else "$total items, encrypted") {}
+        }
+        item {
+            // Alerts, checkup and lock sit beside the search; on a computer the sidebar already holds them.
+            if (com.arkhins.akashic.ui.LocalSideBar.current) SearchBox(query, "Search everything", { query = it })
+            else SearchRow(query, "Search", { query = it }) {
+                SearchSquare(Icons.Rounded.Notifications, "Notifications", dot = state.unread > 0) { state.push(Screen.Notifications) }
+                SearchSquare(Icons.Rounded.FactCheck, "Checkup") { state.push(Screen.Checkup) }
+                SearchSquare(Icons.Rounded.Lock, "Lock now") { state.lockNow() }
             }
         }
-        item { SearchBox(query, "Search everything", { query = it }) }
         if (query.isNotBlank()) {
             if (results.isEmpty()) item { EmptyState(Icons.Rounded.Search, "Nothing found", "Nothing in the vault matches \"${query.trim()}\".") }
             else {
@@ -547,6 +551,7 @@ fun WarnTag(text: String) {
 @Composable
 private fun StatusCard(state: AppState, problems: Int) {
     val sync by state.sync.state.collectAsState()
+    val theme = state.settings.state.collectAsState().value.theme
     val account by state.account.state.collectAsState()
     val (head, tail) = when (val s = sync) {
         // The day and the time, in this device's own clock.
@@ -559,7 +564,7 @@ private fun StatusCard(state: AppState, problems: Int) {
     val good = problems == 0
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(22.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF5B5FEF), Color(0xFF8B7CF6), Color(0xFFA78BFA))))
+            .background(Brush.linearGradient(com.arkhins.akashic.ui.theme.heroGradient(theme)))
             .clickable { state.push(Screen.Account) }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -591,9 +596,14 @@ fun VaultTab(state: AppState) {
             contentPadding = PaddingValues(bottom = 112.dp),
         ) {
             item {
-                PageHeader("Vault", subtitle = "Everything, by kind") { BigIcon(Icons.Rounded.GridView) }
+                PageHeader("Vault", subtitle = "Everything, by kind") {}
             }
-            item { SearchBox(query, "Search everything", { query = it }) }
+            item {
+                SearchRow(query, "Search everything", { query = it }) {
+                    SearchSquare(Icons.Rounded.SwapHoriz, "Encode and decode", tint = Tint.API) { state.push(Screen.Codec) }
+                    SearchSquare(Icons.Rounded.Add, "Add", main = true) { showAdd = true }
+                }
+            }
             if (query.isNotBlank()) {
                 if (results.isEmpty()) item { EmptyState(Icons.Rounded.Search, "Nothing found", "Nothing in the vault matches \"${query.trim()}\".") }
                 else foundByKind(state, results)
@@ -616,7 +626,6 @@ fun VaultTab(state: AppState) {
                 }
             }
         }
-        AddFab("Add", Modifier.align(Alignment.BottomEnd)) { showAdd = true }
     }
     if (showAdd) AddAnythingSheet(state) { showAdd = false }
     recoveryFor?.let { id -> RecoveryCodesSheet(state, id) { recoveryFor = null } }
@@ -655,6 +664,8 @@ fun CategoryScreen(state: AppState, kind: String, startFilter: String) {
     val n = counts[cat] ?: 0
     val settings by state.settings.state.collectAsState()
     val rows = cat.id in settings.listRows
+    // Worked out here, once, so the list itself can be lazy.
+    val passwords = if (cat == Category.PASSWORDS) rememberPasswordPage(state, query, filter) else null
 
     PullRefresh(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars), contentPadding = PaddingValues(bottom = 112.dp)) {
@@ -670,7 +681,7 @@ fun CategoryScreen(state: AppState, kind: String, startFilter: String) {
                 }
             }
             when (cat) {
-                Category.PASSWORDS -> passwordList(state, query, filter, rows) { filter = it }
+                Category.PASSWORDS -> passwordList(state, passwords!!, filter, rows) { filter = it }
                 Category.RECOVERY -> recoveryList(state, query, rows) { recoveryFor = it }
                 Category.CARDS -> cardList(state, query, rows)
                 Category.BANKS -> bankList(state, query, rows)
@@ -781,27 +792,35 @@ private fun LazyListScope.empty(cat: Category, query: String, body: String) {
     }
 }
 
-private fun LazyListScope.passwordList(state: AppState, query: String, filter: String, rows: Boolean, onFilter: (String) -> Unit) {
-    item {
-        val logins by state.vault.logins.collectAsState()
-        val settings by state.settings.state.collectAsState()
-        val sort = LoginSort.of(settings.loginsSort)
-        var showSort by remember { mutableStateOf(false) }
-        val reused = remember(logins) { PasswordHealth.reused(logins) }
-        val shown = remember(logins, query, filter, reused) {
-            logins.filter { l ->
-                (query.isBlank() || l.title.contains(query.trim(), true) || l.username.contains(query.trim(), true) || l.host().contains(query.trim(), true)) &&
-                    when (filter) {
-                        "2fa" -> l.totp.isNotBlank()
-                        "weak" -> PasswordHealth.isWeak(l.password)
-                        "reused" -> l.id in reused
-                        else -> true
-                    }
-            }
+/** The Passwords page's list, worked out once per change; [passwordList] draws it lazily. */
+private class PasswordPage(
+    val any: Boolean,
+    val empty: String?,
+    /** Groups in order: a heading (a letter, or "Today") and its entries. */
+    val groups: List<Pair<String?, List<VaultEntry>>>,
+    val sortShort: String,
+)
+
+@Composable
+private fun rememberPasswordPage(state: AppState, query: String, filter: String): PasswordPage {
+    val logins by state.vault.logins.collectAsState()
+    val settings by state.settings.state.collectAsState()
+    val rows = Category.PASSWORDS.id in settings.listRows
+    val sort = LoginSort.of(settings.loginsSort)
+    return remember(logins, query, filter, sort, rows) {
+        val reused = PasswordHealth.reused(logins)
+        val weak = logins.filter { PasswordHealth.isWeak(it.password) }.map { it.id }.toSet()
+        val q = query.trim()
+        val shown = logins.filter { l ->
+            (q.isEmpty() || l.title.contains(q, true) || l.username.contains(q, true) || l.host().contains(q, true)) &&
+                when (filter) {
+                    "2fa" -> l.totp.isNotBlank()
+                    "weak" -> l.id in weak
+                    "reused" -> l.id in reused
+                    else -> true
+                }
         }
-        // One entry per site, like a folder: amazon.in, amazon.com and the app are all "Amazon".
-        val sites = remember(shown, sort) { Sites.groups(shown).let { g -> if (sort == LoginSort.ZA) g.sortedByDescending { it.title.lowercase() } else g } }
-        fun warnOf(l: LoginItem) = when { PasswordHealth.isWeak(l.password) -> "Weak"; l.id in reused -> "Reused"; else -> null }
+        fun warnOf(l: LoginItem) = when { l.id in weak -> "Weak"; l.id in reused -> "Reused"; else -> null }
         fun entry(s: Site): VaultEntry {
             val one = s.logins.singleOrNull()
             val shownIcon = s.logins.firstOrNull { it.iconId.isNotBlank() } ?: s.logins.first()
@@ -828,30 +847,49 @@ private fun LazyListScope.passwordList(state: AppState, query: String, filter: S
             logo = { ItemLogo(state, l.iconId, l.host().ifBlank { l.title }, Category.PASSWORDS, it.value.toInt()) },
             onClick = { state.push(Screen.LoginDetail(l.id)) },
         )
+        val groups: List<Pair<String?, List<VaultEntry>>> = when {
+            shown.isEmpty() -> emptyList()
+            sort.byTime -> {
+                val now = nowMillis()
+                shown.sortedByDescending { sort.at(it) }.groupBy { LoginSort.bucket(sort.at(it), now) }.map { (label, list) -> label to list.map { alone(it, now) } }
+            }
+            else -> {
+                // One entry per site, like a folder: amazon.in, amazon.com and the app are all "Amazon".
+                val sites = Sites.groups(shown).let { g -> if (sort == LoginSort.ZA) g.sortedByDescending { it.title.lowercase() } else g }
+                // Rows read like a phone book, by letter; tiles are one calm grid.
+                if (rows) sites.groupBy { it.title.firstOrNull()?.uppercaseChar()?.takeIf(Char::isLetter) ?: '#' }.map { (letter, list) -> "$letter" to list.map(::entry) }
+                else listOf(null to sites.map(::entry))
+            }
+        }
+        val empty = when {
+            logins.isEmpty() -> null
+            shown.isEmpty() -> when (filter) { "weak" -> "No weak passwords."; "reused" -> "No password is used on two sites."; else -> "No login matches." }
+            else -> null
+        }
+        PasswordPage(logins.isNotEmpty(), empty, groups, sort.short)
+    }
+}
+
+private fun LazyListScope.passwordList(state: AppState, page: PasswordPage, filter: String, rows: Boolean, onFilter: (String) -> Unit) {
+    item(key = "pw-head") {
+        var showSort by remember { mutableStateOf(false) }
         Column {
-            if (logins.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+            if (page.any) Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { FilterChips(listOf("" to "All", "2fa" to "With 2FA", "weak" to "Weak", "reused" to "Reused"), filter, onFilter) }
-                Box(Modifier.padding(end = 16.dp, bottom = 10.dp)) { SortButton(sort.short) { showSort = true } }
+                Box(Modifier.padding(end = 16.dp, bottom = 10.dp)) { SortButton(page.sortShort) { showSort = true } }
             }
             when {
-                logins.isEmpty() -> EmptyState(Category.PASSWORDS.icon, "No logins yet", "Add one, or import from a browser.")
-                shown.isEmpty() -> EmptyState(Icons.Rounded.CheckCircle, "Nothing here", when (filter) { "weak" -> "No weak passwords."; "reused" -> "No password is used on two sites."; else -> "No login matches." })
-                sort.byTime -> {
-                    val now = remember(shown, sort) { nowMillis() }
-                    shown.sortedByDescending { sort.at(it) }.groupBy { LoginSort.bucket(sort.at(it), now) }.forEach { (label, list) ->
-                        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 26.dp, top = 12.dp, bottom = 6.dp))
-                        VaultEntries(list.map { alone(it, now) }, rows)
-                    }
-                }
-                // Rows read like a phone book, by letter; tiles are one calm grid.
-                rows -> sites.groupBy { it.title.firstOrNull()?.uppercaseChar()?.takeIf(Char::isLetter) ?: '#' }.forEach { (letter, list) ->
-                    Text("$letter", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 26.dp, top = 12.dp, bottom = 6.dp))
-                    VaultEntries(list.map(::entry), rows = true)
-                }
-                else -> VaultEntries(sites.map(::entry), rows = false)
+                !page.any -> EmptyState(Category.PASSWORDS.icon, "No logins yet", "Add one, or import from a browser.")
+                page.empty != null -> EmptyState(Icons.Rounded.CheckCircle, "Nothing here", page.empty)
             }
         }
         if (showSort) LoginSortSheet(state) { showSort = false }
+    }
+    page.groups.forEachIndexed { g, (label, entries) ->
+        if (label != null) item(key = "pw-label-$g-$label") {
+            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 26.dp, top = 12.dp, bottom = 6.dp).sinkAway())
+        }
+        vaultEntries(entries, rows, "pw-$g-${label.orEmpty()}")
     }
 }
 

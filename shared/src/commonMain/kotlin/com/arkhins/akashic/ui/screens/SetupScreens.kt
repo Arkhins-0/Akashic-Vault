@@ -1,5 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
@@ -227,9 +229,9 @@ private fun FromAccount(state: AppState, onBack: () -> Unit) {
                     }
                 }
             } catch (e: com.arkhins.akashic.sync.AuthException) {
-                e.error.text
+                e.text
             } catch (e: Exception) {
-                e.message ?: "That didn't work. Try again."
+                e.message?.takeIf { it.isNotBlank() } ?: "${e::class.simpleName ?: "Error"} with no message."
             }
             busy = false
         }
@@ -252,7 +254,7 @@ private fun FromAccount(state: AppState, onBack: () -> Unit) {
                     }
                 },
                 enabled = master.isNotEmpty() && !busy,
-                modifier = FormPadding.padding(top = 12.dp).fillMaxWidth().heightIn(min = 52.dp),
+                modifier = FormPadding.padding(top = 12.dp).sinkAway().fillMaxWidth().heightIn(min = 52.dp),
                 shape = CircleShape,
             ) {
                 Icon(com.arkhins.akashic.ui.components.Brands.Google, null, Modifier.size(20.dp))
@@ -339,7 +341,7 @@ fun RecoveryCodeShown(
     }) {
         PageTop(onBack, "Recovery code", title, intro, Tint.RECOVERY, Icons.Rounded.Key)
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).softCard(Tint.RECOVERY).padding(start = 18.dp, end = 12.dp, top = 22.dp, bottom = 22.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().softCard(Tint.RECOVERY).padding(start = 18.dp, end = 12.dp, top = 22.dp, bottom = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SelectionContainer(Modifier.weight(1f)) {

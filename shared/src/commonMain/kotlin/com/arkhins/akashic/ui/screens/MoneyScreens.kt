@@ -63,7 +63,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -149,10 +151,12 @@ fun BankLogo(state: AppState, iconId: String, bank: String, size: Dp, tint: Tint
     val known = remember(bank) { Banks.find(bank) }
     val logo = rememberLogo(state, iconId, logoName(bank, known))
     val fill = if (known != null && known.hex != 0L) Color(known.hex) else tint.solid
+    val coloured = com.arkhins.akashic.ui.components.rememberColorLogo(logo.brand)
     when {
         // In a list a bank's logo goes white on the bank's colour, like the banks with letters, so
-        // a row of banks reads as one set and none is a white disc lost on a white card.
-        logo.bitmap == null && logo.brand != null && on == null && known != null && known.hex != 0L -> {
+        // a row of banks reads as one set and none is a white disc lost on a white card. A bank whose
+        // logo the app has in its own colours shows that instead.
+        logo.bitmap == null && logo.brand != null && coloured == null && on == null && known != null && known.hex != 0L -> {
             Box(Modifier.size(size).clip(shape).background(fill), contentAlignment = Alignment.Center) {
                 Icon(logo.brand.icon, null, Modifier.size(size * 0.54f), tint = fill.contentOn())
             }
@@ -197,54 +201,63 @@ internal fun CardItem.expiryWarning(now: Long): String? {
 }
 
 /**
- * A card drawn as the card: its bank's colour and logo, the number (all but the last four digits
- * as dots until [shown]), the name on it, its expiry and its scheme.
+ * A card drawn as the card: its bank's colour as a gradient, the bank's logo on a white disc and
+ * its name, a white tag when it expires soon, the gold chip, the number (all but the last four
+ * digits as dots until [shown]), the name on it, its expiry and its scheme.
  */
 @Composable
 fun CardFace(state: AppState, card: CardItem, modifier: Modifier = Modifier, shown: Boolean = false, now: Long = remember { nowMillis() }, onClick: (() -> Unit)? = null) {
     val fill = bankFill(state, card.iconId, card.bank, Tint.CARD)
     val on = fill.contentOn()
-    val quiet = on.copy(alpha = 0.72f)
+    val quiet = on.copy(alpha = 0.75f)
     val haptics = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(22.dp)
     Box(
-        modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1.586f).clip(RoundedCornerShape(24.dp)).background(fill)
+        modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1.586f)
+            .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.35f))
+            .clip(shape)
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(lerp(fill, Color.Black, 0.3f), fill, lerp(fill, Color.White, 0.18f))))
             .then(if (onClick != null) Modifier.clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() } else Modifier),
     ) {
-        // Two faint discs, as a printed card has: flat, in the card's own text colour.
-        Box(Modifier.align(Alignment.TopEnd).offset(x = 70.dp, y = (-80).dp).size(230.dp).clip(CircleShape).background(on.copy(alpha = 0.07f)))
-        Box(Modifier.align(Alignment.BottomStart).offset(x = (-60).dp, y = 90.dp).size(190.dp).clip(CircleShape).background(on.copy(alpha = 0.05f)))
-        Column(Modifier.fillMaxSize().padding(18.dp)) {
+        // Two soft white discs, as a printed card has.
+        Box(Modifier.align(Alignment.TopEnd).offset(x = 80.dp, y = (-100).dp).size(230.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f)))
+        Box(Modifier.align(Alignment.BottomStart).offset(x = (-70).dp, y = 120.dp).size(190.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)))
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BankLogo(state, card.iconId, card.bank, 38.dp, Tint.CARD, Icons.Rounded.CreditCard, on = fill)
-                Column(Modifier.weight(1f).padding(start = 10.dp, end = 8.dp)) {
-                    Text(card.title, style = MaterialTheme.typography.titleMedium, color = on, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (card.name.isNotBlank() && card.bank.isNotBlank() && !card.bank.equals(card.name, true)) {
-                        Text(card.bank, style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+                BankLogo(state, card.iconId, card.bank, 30.dp, Tint.CARD, Icons.Rounded.CreditCard, on = fill)
+                Text(
+                    card.bank.ifBlank { card.title }, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                    color = on, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp, end = 8.dp),
+                )
                 val warn = card.expiryWarning(now)
                 Text(
-                    warn ?: card.kindLabel, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = if (warn != null) Color.White else on, maxLines = 1,
-                    modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(if (warn != null) Tint.DANGER.solid else on.copy(alpha = 0.16f)).padding(horizontal = 9.dp, vertical = 4.dp),
+                    warn ?: card.kindLabel, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold),
+                    color = if (warn != null) Color(0xFFBE123C) else on, maxLines = 1,
+                    modifier = Modifier.clip(CircleShape).background(if (warn != null) Color.White else on.copy(alpha = 0.16f)).padding(horizontal = 9.dp, vertical = 4.dp),
                 )
             }
+            // The chip, in gold, as on the plastic.
+            Box(
+                Modifier.padding(top = 14.dp).size(width = 36.dp, height = 27.dp).clip(RoundedCornerShape(6.dp))
+                    .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFFDE68A), Color(0xFFD4A017)))),
+            )
             Spacer(Modifier.weight(1f))
             Text(
                 when { card.number.isEmpty() -> "•••• •••• •••• ••••"; shown -> Cards.grouped(card.number); else -> Cards.masked(card.number) },
-                style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, fontSize = 20.sp, letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
                 color = on, maxLines = 1, softWrap = false,
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text("Name", style = MaterialTheme.typography.labelSmall, color = quiet, maxLines = 1)
-                    Text(card.holder.ifBlank { "—" }.uppercase(), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Name", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = quiet, maxLines = 1)
+                    Text(card.holder.ifBlank { "—" }.uppercase(), style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold), color = on, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Column(Modifier.padding(end = 14.dp)) {
-                    Text("Valid thru", style = MaterialTheme.typography.labelSmall, color = quiet, maxLines = 1)
-                    Text(card.expiry.ifBlank { "—" }, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace), color = on, maxLines = 1)
+                    Text("Valid thru", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = quiet, maxLines = 1)
+                    Text(card.expiry.ifBlank { "—" }, style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"), color = on, maxLines = 1)
                 }
-                NetworkMark(card.scheme, on)
+                NetworkMark(card.scheme, on, 32.dp)
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -204,7 +205,7 @@ fun KindTiles(state: AppState, kinds: List<Category>, counts: Map<Category, Int>
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { cat ->
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(22.dp)).background(cardColor())
+                        Modifier.weight(1f).fillMaxHeight().growIn().clip(RoundedCornerShape(22.dp)).background(cardColor())
                             .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); state.open(cat) }
                             .padding(if (perRow > 2) 12.dp else 14.dp),
                     ) {
@@ -229,7 +230,7 @@ fun ProjectsTile(state: AppState, count: Int) {
     val haptics = LocalHapticFeedback.current
     val cat = Category.PROJECTS
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp).clip(RoundedCornerShape(22.dp)).background(cardColor())
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp).growIn().clip(RoundedCornerShape(22.dp)).background(cardColor())
             .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); state.open(cat) }
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,

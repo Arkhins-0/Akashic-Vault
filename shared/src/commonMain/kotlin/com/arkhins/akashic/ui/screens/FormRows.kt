@@ -48,6 +48,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.arkhins.akashic.dev.GITHUB_REPO_SCOPE
 import com.arkhins.akashic.dev.vercelBranch
@@ -76,19 +81,46 @@ fun BareField(
     imeAction: ImeAction = if (singleLine) ImeAction.Next else ImeAction.Default,
     onDone: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
+    /**
+     * Line numbers down the side of a value of more than one line, as a code editor shows them,
+     * each at the top of its line. The field then grows with its value: put it in a scrolling box.
+     */
+    numbered: Boolean = false,
 ) {
     val c = MaterialTheme.colorScheme
+    val lineCount = if (numbered && !singleLine && visualTransformation == VisualTransformation.None) value.count { it == '\n' } + 1 else 1
+    val numbers = lineCount > 1
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val measurer = rememberTextMeasurer()
+    val numberStyle = style.copy(fontFamily = FontFamily.Monospace, color = c.onSurfaceVariant.copy(alpha = 0.55f))
+    val gutter = if (numbers) (lineCount.toString().length * 0.62f * style.fontSize.value.coerceAtLeast(10f) + 2f).dp else 0.dp
     BasicTextField(
         value, onChange,
         modifier = modifier.fillMaxWidth().padding(vertical = 3.dp).then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
         keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }, onGo = { onDone?.invoke() }),
         textStyle = style.copy(color = color),
-        singleLine = singleLine, maxLines = maxLines,
+        singleLine = singleLine, maxLines = if (numbers) Int.MAX_VALUE else maxLines,
         visualTransformation = visualTransformation,
         cursorBrush = SolidColor(c.primary),
         keyboardOptions = KeyboardOptions(capitalization = capitalization, autoCorrectEnabled = false, keyboardType = keyboardType, imeAction = imeAction),
+        onTextLayout = { layout = it },
         decorationBox = { inner ->
-            Box {
+            Box(
+                if (!numbers) Modifier else Modifier.drawBehind {
+                    val l = layout ?: return@drawBehind
+                    val text = l.layoutInput.text.text
+                    var start = 0
+                    var n = 1
+                    while (start <= text.length) {
+                        val top = l.getLineTop(l.getLineForOffset(start))
+                        val drawn = measurer.measure(n.toString(), numberStyle)
+                        drawText(drawn, topLeft = Offset(gutter.toPx() - drawn.size.width, top))
+                        val next = text.indexOf('\n', start)
+                        if (next < 0) break
+                        start = next + 1; n++
+                    }
+                }.padding(start = gutter + 10.dp),
+            ) {
                 if (value.isEmpty()) Text(placeholder, style = style, color = c.outline, maxLines = 1)
                 inner()
             }

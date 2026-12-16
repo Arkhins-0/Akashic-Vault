@@ -71,7 +71,7 @@ fun checkForUpdates(state: AppState, scope: CoroutineScope, openUri: (String) ->
         when (result) {
             UpdateCheckResult.UpdateAvailable -> {} // the sheet opens by itself
             UpdateCheckResult.UpToDate -> state.say(scope, "You have the latest version of Akashic")
-            UpdateCheckResult.Failed -> state.say(scope, "Couldn't check for updates. Check your connection and try again.")
+            UpdateCheckResult.Failed -> state.say(scope, "Update check failed. " + (updater.checkError ?: "No reason was given."))
             UpdateCheckResult.Disabled -> state.say(scope, "This is a test build, so it doesn't check for updates")
         }
     }

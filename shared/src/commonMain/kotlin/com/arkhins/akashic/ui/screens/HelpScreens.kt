@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -212,7 +213,7 @@ fun FeedbackScreen(state: AppState) {
     var text by rememberSaveable { mutableStateOf("") }
     var about by rememberSaveable { mutableStateOf(true) }
     var opened by remember { mutableStateOf(false) }
-    var sending by remember { mutableStateOf(false) }
+    val sending = state.isRunning("feedback-send")
     var sent by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf<String?>(null) }
     val uri = LocalUriHandler.current
@@ -233,15 +234,15 @@ fun FeedbackScreen(state: AppState) {
         val http = state.platform.http
         if (http == null) { onGitHub(); return }
         val body = FeedbackInbox.body(kind.label, text, if (about) aboutLine else "")
-        sending = true
         failed = null
-        scope.launch {
-            val status = runCatching { http.post(FeedbackInbox.URL, body, headers = FeedbackInbox.HEADERS).status }.getOrDefault(0)
-            sending = false
+        state.run("feedback-send") {
+            val res = try { Result.success(http.post(FeedbackInbox.URL, body, headers = FeedbackInbox.HEADERS)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+            val r = res.getOrNull()
             when {
-                status in 200..299 -> { sent = true; text = "" }
-                status == 429 -> failed = "Too many messages today. Try again tomorrow."
-                else -> failed = "Couldn't send it. Check the connection and try again."
+                r == null -> failed = com.arkhins.akashic.sync.requestFailed("the feedback inbox", res.exceptionOrNull()!!)
+                r.status in 200..299 -> { sent = true; text = ""; state.say(state.appScope, "Feedback sent. Thank you") }
+                r.status == 429 -> failed = com.arkhins.akashic.sync.httpFail("The feedback inbox", 429, null, "Too many messages today. Try again tomorrow")
+                else -> failed = com.arkhins.akashic.sync.httpFail("The feedback inbox", r.status, r.body.take(200).ifBlank { null })
             }
         }
     }
@@ -254,7 +255,7 @@ fun FeedbackScreen(state: AppState) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FeedbackKind.entries.forEach { k -> KindTile(k, k == kind) { kind = k } }
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(horizontal = 16.dp, vertical = 12.dp)) {
             BareField(
                 text, { text = it; opened = false; sent = false; failed = null }, kind.hint, Modifier.heightIn(min = 150.dp),
                 singleLine = false, maxLines = 14, capitalization = KeyboardCapitalization.Sentences,

@@ -68,12 +68,13 @@ fun OtpEntry.backupSummary(): String? =
  * They stay as dots until [shown].
  */
 @Composable
-fun RecoveryCodeList(state: AppState, entry: OtpEntry, shown: Boolean, modifier: Modifier = Modifier) {
+fun RecoveryCodeList(state: AppState, entry: OtpEntry, shown: Boolean, modifier: Modifier = Modifier, card: Boolean = true) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val c = MaterialTheme.colorScheme
     val mono = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-    Column(modifier.fillMaxWidth().softCard(Tint.CODE).padding(vertical = 6.dp)) {
+    // Inside a card already (the code's page) the list sits on it, with no second layer.
+    Column(modifier.fillMaxWidth().then(if (card) Modifier.softCard(Tint.CODE) else Modifier).padding(vertical = 6.dp)) {
         entry.backupCodes.forEachIndexed { i, b ->
             val used = b.usedAt != 0L
             Row(

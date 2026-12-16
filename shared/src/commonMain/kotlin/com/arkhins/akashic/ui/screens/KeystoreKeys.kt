@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import androidx.compose.foundation.layout.Column
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -157,17 +158,18 @@ fun KeystoreMergeScreen(state: AppState, id: String) {
     var password by remember { mutableStateOf(ks.storePassword) }
     val keyPasswords = remember { mutableStateMapOf<String, String>() }
     var read by remember { mutableStateOf<KeystoreRead?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf(false) }
+    val busy = opening || state.isRunning("keystore-merge:${ks.id}")
     var failed by remember { mutableStateOf(false) }
     val choices = remember { mutableStateMapOf<String, MergeChoice>() }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
 
     fun open(file: PickedFile) {
-        busy = true; failed = false
+        opening = true; failed = false
         scope.launch {
             val r = withContext(Dispatchers.Default) { KeystoreReader.read(file.bytes, password, keyPasswords.toMap()) }
-            read = r; busy = false
+            read = r; opening = false
             if (r is KeystoreRead.Opened && r.needKeyPassword.isEmpty()) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }
@@ -186,17 +188,17 @@ fun KeystoreMergeScreen(state: AppState, id: String) {
     fun apply() {
         val o = opened ?: return
         val file = picked ?: return
-        busy = true; failed = false
-        scope.launch {
-            val plan = mergePlan(rows, rows.associate { it.name to choiceOf(it) })
-            val there = KeystoreSource(file.bytes, password, keyPasswords.toMap())
+        failed = false
+        val me = state.top
+        val plan = mergePlan(rows, rows.associate { it.name to choiceOf(it) })
+        val there = KeystoreSource(file.bytes, password, keyPasswords.toMap())
+        state.run("keystore-merge:${ks.id}") {
             val updated = rebuildKeystore(ks, listOf(ks.source(), there), listOf(ks.aliases, o.aliases), plan, emptyList())
-            busy = false
-            if (updated == null || plan.isEmpty()) { failed = true; return@launch }
+            if (updated == null || plan.isEmpty()) { failed = true; state.say(state.appScope, "Couldn't bring the keys into ${ks.name}"); return@run }
             state.vault.saveKeystore(updated)
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            state.pop()
-            state.say(scope, "Updated ${ks.name} · save the file to your computer too")
+            if (state.top == me) state.pop()
+            state.say(state.appScope, "Updated ${ks.name} · save the file to your computer too")
         }
     }
 
@@ -234,7 +236,7 @@ fun KeystoreMergeScreen(state: AppState, id: String) {
                 }
             }
             if (r is KeystoreRead.Unreadable) SoftNote(r.message, Tint.DANGER, Icons.Rounded.ErrorOutline)
-            MainButton(if (busy) "Opening…" else "Open", FormPadding.fillMaxWidth().padding(top = 8.dp), enabled = !busy && password.isNotEmpty()) { open(file) }
+            MainButton(if (busy) "Opening…" else "Open", FormPadding.sinkAway().fillMaxWidth().padding(top = 8.dp), enabled = !busy && password.isNotEmpty()) { open(file) }
         }
 
         if (opened != null) {

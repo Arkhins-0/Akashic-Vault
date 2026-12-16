@@ -144,20 +144,18 @@ internal fun KeySignIn(
     }
     if (sheet) {
         var token by remember { mutableStateOf("") }
-        var busy by remember { mutableStateOf(false) }
+        val busy = state.isRunning("connect:$name")
         var error by remember { mutableStateOf<String?>(null) }
-        val scope = rememberCoroutineScope()
         fun go() {
             if (busy || token.isBlank()) return
-            busy = true; error = null
-            scope.launch {
-                try {
-                    when (val r = signIn(token)) {
-                        is SignInResult.Done -> { state.say(state.appScope, "Connected $name as ${r.login}"); sheet = false }
-                        is SignInResult.Failed -> error = r.message
-                        else -> {}
-                    }
-                } finally { busy = false }
+            error = null
+            val typed = token
+            state.run("connect:$name") {
+                when (val r = signIn(typed)) {
+                    is SignInResult.Done -> { state.say(state.appScope, "Connected $name as ${r.login}"); sheet = false }
+                    is SignInResult.Failed -> { error = r.message; state.say(state.appScope, r.message) }
+                    else -> {}
+                }
             }
         }
         KitSheet("$name $word", DBT, Icons.Rounded.Key, { sheet = false }) { _ ->

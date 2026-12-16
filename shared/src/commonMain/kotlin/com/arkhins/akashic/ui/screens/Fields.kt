@@ -54,16 +54,19 @@ import androidx.compose.ui.unit.dp
 /** A scrolling page, kept to a readable width on desktop, clear of system bars and the keyboard. */
 @Composable
 fun Page(bottomBar: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val bar = com.arkhins.akashic.ui.components.LocalBar.current
+    // A page with its own button at the foot (a form's Save) sends the floating tab bar away.
+    if (bottomBar != null && bar != null) androidx.compose.runtime.DisposableEffect(bar) { bar.forms++; onDispose { bar.forms-- } }
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(), contentAlignment = Alignment.TopCenter) {
         // Beside the sidebar on a computer a page may be wider; on a phone it is the screen's width.
         Column(Modifier.widthIn(max = if (com.arkhins.akashic.ui.LocalSideBar.current) 780.dp else 640.dp).fillMaxWidth()) {
             // Pulling a page down runs its Reload, or syncs the vault. A form with a Save bar has
             // nothing to fetch, so there a pull does nothing unless the page has a reload of its own.
             com.arkhins.akashic.ui.components.PullRefresh(Modifier.weight(1f).fillMaxWidth(), syncs = bottomBar == null) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp), content = content)
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = if (bar != null && bottomBar == null) 112.dp else 32.dp), content = content)
             }
             if (bottomBar != null) {
-                Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)) { bottomBar() }
+                Box(Modifier.fillMaxWidth().background(if (com.arkhins.akashic.ui.LocalSkyOn.current) Color.Transparent else MaterialTheme.colorScheme.background).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)) { bottomBar() }
             }
         }
     }

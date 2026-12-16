@@ -262,7 +262,10 @@ class Vault(private val files: FileStore) {
 
     // ---- env files ----
 
-    fun saveEnv(env: EnvFile): EnvFile {
+    fun saveEnv(given: EnvFile): EnvFile {
+        // Blank lines above and below a value are dropped: they came with a paste, and would make
+        // the same JSON look different from the service's copy.
+        val env = given.copy(entries = given.entries.map { if (it.value == withoutBlankLines(it.value)) it else it.copy(value = withoutBlankLines(it.value)) })
         val now = nowMillis()
         val old = if (env.id.isBlank()) null else _envFiles.value.firstOrNull { it.id == env.id }
         val stamped = env.copy(changedAt = changeTimes(old, env, now), synced = typedIn(old, env))
@@ -271,6 +274,12 @@ class Vault(private val files: FileStore) {
         _envFiles.value = upsert(_envFiles.value, listOf(e)) { it.id }
         return e
     }
+
+    private val blankTop = Regex("""^(?:[ \t]*\r?\n)+""")
+    private val blankEnd = Regex("""(?:\r?\n[ \t]*)+$""")
+
+    /** [value] without the empty lines above and below it; the first line keeps its indent. */
+    private fun withoutBlankLines(value: String): String = value.replace(blankTop, "").replace(blankEnd, "")
 
     /**
      * The copy from the last sync, once a value is typed into a name that came alone. The service
@@ -382,10 +391,19 @@ class Vault(private val files: FileStore) {
     // ---- icons ----
 
     /** Stores a prepared icon (a small PNG). The same picture twice gives back the one already here. */
-    fun saveIcon(png: ByteArray, label: String): IconItem {
+    fun saveIcon(png: ByteArray, label: String, fetched: Boolean = false): IconItem {
         val b = b64(png)
-        _icons.value.firstOrNull { it.png == b }?.let { return it }
-        val icon = IconItem(newId(), b, label, nowMillis())
+        _icons.value.firstOrNull { it.png == b }?.let { old ->
+            // Uploading a picture the app had fetched makes it one of yours.
+            if (!fetched && old.fromSite) {
+                val mine = old.copy(label = label, fetched = false)
+                sealAll(TYPE_ICON, listOf(mine.id to json.encodeToString(mine)))
+                _icons.value = _icons.value.map { if (it.id == mine.id) mine else it }
+                return mine
+            }
+            return old
+        }
+        val icon = IconItem(newId(), b, label, nowMillis(), fetched)
         sealAll(TYPE_ICON, listOf(icon.id to json.encodeToString(icon)))
         _icons.value = _icons.value + icon
         return icon
@@ -442,6 +460,7 @@ class Vault(private val files: FileStore) {
         files.delete(CLOUDFLARE_FILE)
         files.delete(NETLIFY_FILE)
         files.delete(FIREBASE_FILE)
+        files.delete(CODEC_FILE)
         file = null
     }
 
@@ -788,6 +807,8 @@ class Vault(private val files: FileStore) {
         const val CLOUDFLARE_FILE = "cloudflare.json"
         const val NETLIFY_FILE = "netlify.json"
         const val FIREBASE_FILE = "firebase-access.json"
+        /** The Encode and decode page's history, sealed with the vault key: this device only, never in a backup or sync. */
+        const val CODEC_FILE = "codec-history.json"
         const val TYPE_OTP = "otp"
         const val TYPE_LOGIN = "login"
         const val TYPE_ENV = "env"

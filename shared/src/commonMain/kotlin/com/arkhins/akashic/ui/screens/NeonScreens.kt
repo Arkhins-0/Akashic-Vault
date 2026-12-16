@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.RefreshAction
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
@@ -78,7 +79,7 @@ fun NeonScreen(state: AppState) {
 /** Signed in: the organization, then its projects. */
 @Composable
 private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
-    var projects by remember(s.orgId) { mutableStateOf<List<NeonProject>?>(null) }
+    var projects by state.fetchedState<List<NeonProject>>("neon-projects:${s.orgId}")
     var orgs by remember { mutableStateOf<List<NeonOrg>>(state.neon.orgs) }
     var error by remember(s.orgId) { mutableStateOf<String?>(null) }
     var round by remember { mutableStateOf(0) }
@@ -87,14 +88,16 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
     val sets by state.vault.envFiles.collectAsState()
 
     LaunchedEffect(s.orgId, round) {
-        val c = state.neon.client ?: return@LaunchedEffect
-        val t = state.neon.token() ?: return@LaunchedEffect
-        error = null
-        val done = withTimeoutOrNull(45_000) {
-            try { projects = c.projects(t, state.neon.orgId()) } catch (e: NeonException) { error = e.message }
-            true
+        state.run("neon-projects:${s.orgId}") {
+            val c = state.neon.client ?: return@run
+            val t = state.neon.token() ?: return@run
+            error = null
+            val done = withTimeoutOrNull(45_000) {
+                try { projects = c.projects(t, state.neon.orgId()) } catch (e: NeonException) { error = e.message }
+                true
+            }
+            if (done == null) error = "Neon is taking too long to answer. Tap Reload to try again."
         }
-        if (done == null) error = "Neon is taking too long to answer. Tap Reload to try again."
     }
     LaunchedEffect(Unit) { orgs = state.neon.readOrgs() }
 
@@ -113,7 +116,7 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
             list == null -> Busy()
             list.isEmpty() -> SoftNote("No projects here.", Tint.NEUTRAL, Icons.Rounded.Info)
             else -> {
-                if (list.size > 8) VaultTextField(filter, { filter = it }, "Search projects", FormPadding.padding(top = 8.dp, bottom = 8.dp))
+                if (list.size > 8) VaultTextField(filter, { filter = it }, "Search projects", FormPadding.padding(top = 8.dp, bottom = 8.dp).sinkAway())
                 LayerHeader(Icons.Rounded.Storage, DBT, "Projects", "${list.size}")
                 val shown = list.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
                 Group {
@@ -129,7 +132,7 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
             }
         }
     }
-    if (confirmSignOut) SignOutSheet("Neon", "API key", NEON_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.neon.signOut() }
+    if (confirmSignOut) SignOutSheet("Neon", "API key", NEON_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.neon.signOut(); state.signedOutOf("neon") }
 }
 
 /** The role an app would sign in as: the owner of [database] when it's listed, else the first that isn't Neon's own. */

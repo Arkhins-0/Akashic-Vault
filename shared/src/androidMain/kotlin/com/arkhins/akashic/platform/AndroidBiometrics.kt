@@ -1,5 +1,6 @@
 package com.arkhins.akashic.platform
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -11,7 +12,10 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
@@ -92,6 +96,7 @@ class AndroidBiometrics(
 
     private suspend fun prompt(cipher: Cipher, title: String): Cipher? = withContext(Dispatchers.Main) {
         val act = activity() ?: return@withContext null
+        if (!awaitFront(act)) return@withContext null
         suspendCancellableCoroutine { cont ->
             val prompt = BiometricPrompt(act, ContextCompat.getMainExecutor(act), object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
@@ -109,6 +114,37 @@ class AndroidBiometrics(
                 .build()
             prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
             cont.invokeOnCancellation { prompt.cancelAuthentication() }
+        }
+    }
+
+    /**
+     * Waits until the app is really in front: resumed and past the phone's lock screen. A prompt
+     * asked for earlier (the app still opening, or the phone just woken) is cancelled by the system
+     * without showing. False when the screen closes first.
+     */
+    private suspend fun awaitFront(act: FragmentActivity): Boolean {
+        val keyguard = act.getSystemService(KeyguardManager::class.java)
+        while (true) {
+            val lc = act.lifecycle
+            if (lc.currentState == Lifecycle.State.DESTROYED) return false
+            if (!lc.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                val resumed = suspendCancellableCoroutine { cont ->
+                    val watch = object : LifecycleEventObserver {
+                        override fun onStateChanged(source: androidx.lifecycle.LifecycleOwner, event: Lifecycle.Event) {
+                            if (event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_DESTROY) {
+                                lc.removeObserver(this)
+                                if (cont.isActive) cont.resume(event == Lifecycle.Event.ON_RESUME)
+                            }
+                        }
+                    }
+                    lc.addObserver(watch)
+                    cont.invokeOnCancellation { act.runOnUiThread { lc.removeObserver(watch) } }
+                }
+                if (!resumed) return false
+            }
+            // A moment for the window to settle after the lock screen goes.
+            delay(250)
+            if (lc.currentState.isAtLeast(Lifecycle.State.RESUMED) && keyguard?.isKeyguardLocked != true) return true
         }
     }
 

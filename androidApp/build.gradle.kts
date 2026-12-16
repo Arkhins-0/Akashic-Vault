@@ -23,8 +23,8 @@ android {
         targetSdk = 35
         // Three numbers; each build adds the commit it came from: 1.0.0+a347d5f, 1.0.0-beta+a347d5f.
         // Raise versionCode with every build you publish: the updater compares it.
-        versionCode = 8
-        versionName = "1.0.0"
+        versionCode = 10
+        versionName = "1.1.0"
     }
     // The release signing key, from local.properties next to settings.gradle.kts (never committed),
     // beside sdk.dir and github.clientId, so one file holds everything that is this computer's own:
@@ -62,6 +62,8 @@ android {
             manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher_alpha"
             resValue("drawable", "splash_icon_channel", "@drawable/splash_icon_alpha")
             resValue("drawable", "launcher_background_channel", "@drawable/ic_launcher_alpha_background")
+            // Screenshots and screen recording allowed, to check screens while testing.
+            buildConfigField("boolean", "BLOCK_SCREENSHOTS", "false")
         }
         getByName("release") {
             versionNameSuffix = "+a$commit"
@@ -73,6 +75,8 @@ android {
             manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher"
             resValue("drawable", "splash_icon_channel", "@drawable/splash_icon")
             resValue("drawable", "launcher_background_channel", "@drawable/ic_launcher_background")
+            // No screenshots, screen recording or recent-apps preview of the vault.
+            buildConfigField("boolean", "BLOCK_SCREENSHOTS", "true")
         }
         create("beta") {
             initWith(getByName("release"))
@@ -84,6 +88,8 @@ android {
             manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher_beta"
             resValue("drawable", "splash_icon_channel", "@drawable/splash_icon_beta")
             resValue("drawable", "launcher_background_channel", "@drawable/ic_launcher_beta_background")
+            // The beta allows screenshots, like the alpha, so testers can show what they see.
+            buildConfigField("boolean", "BLOCK_SCREENSHOTS", "false")
         }
     }
     buildFeatures {

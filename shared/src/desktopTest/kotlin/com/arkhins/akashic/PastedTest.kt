@@ -58,19 +58,19 @@ class PastedTest {
     @Test fun aServiceAccountKeyIsAlwaysASecret() {
         val key = "{\n  \"type\": \"service_account\",\n  \"project_id\": \"zz-test\",\n  \"private_key\": \"zz\"\n}"
         val inFirebase = Pasted.read(Service.FIREBASE, false, key).entries.single()
-        assertEquals("zz_test_FIREBASE_SERVICE_ACCOUNT.json", inFirebase.key)
+        assertEquals("zz_test_service_account.json", inFirebase.key)
         assertTrue(inFirebase.secret)
         // As base64 it is decoded and kept as the same file, whichever box it lands in.
         val b64 = com.arkhins.akashic.vault.Vault.b64(key.encodeToByteArray())
         listOf(true, false).forEach { box ->
             val decoded = Pasted.read(Service.FIREBASE, box, b64).entries.single()
-            assertEquals("zz_test_FIREBASE_SERVICE_ACCOUNT.json", decoded.key)
+            assertEquals("zz_test_service_account.json", decoded.key)
             assertEquals(key, decoded.value)
             assertTrue(decoded.secret)
         }
         // The name survives the edit box: it reads back as one entry with the whole file.
         val back = com.arkhins.akashic.dev.EnvParser.parse(com.arkhins.akashic.dev.EnvParser.format(listOf(inFirebase))).entries.single()
-        assertEquals("zz_test_FIREBASE_SERVICE_ACCOUNT.json", back.key)
+        assertEquals("zz_test_service_account.json", back.key)
         // Elsewhere base64 stays base64, under a name the service accepts.
         assertEquals("SERVICE_ACCOUNT_BASE64", Pasted.read(Service.GITHUB, true, b64).entries.single().key)
         assertEquals("FIREBASE_SERVICE_ACCOUNT_ZZ_TEST", Pasted.read(Service.GITHUB, true, key).entries.single().key)

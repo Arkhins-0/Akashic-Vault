@@ -40,11 +40,21 @@ enum class AuthError(val text: String) {
     SIGNED_OUT("You were signed out. Sign in again."),
     SIGN_IN_AGAIN("For safety, sign in again first."),
     BAD_SETUP("This build's Firebase settings don't match the project."),
-    NETWORK("No connection. Check the internet and try again."),
-    OTHER("Something went wrong. Try again."),
+    NETWORK("Couldn't reach Firebase."),
+    OTHER("Firebase refused the request."),
 }
 
-class AuthException(val error: AuthError, val code: String = error.name) : Exception("$code: ${error.text}")
+/**
+ * A failed sign-in step. [detail] is the real reason when there is one: why the request got no
+ * answer, or what Firebase answered. [text] is what the app shows.
+ */
+class AuthException(val error: AuthError, val code: String = error.name, val detail: String? = null) : Exception("$code: ${error.text}") {
+    val text: String get() = when (error) {
+        AuthError.NETWORK -> detail ?: error.text
+        AuthError.OTHER -> detail ?: "${error.text} Firebase said $code."
+        else -> error.text
+    }
+}
 
 /**
  * Firebase Authentication over its REST API, the same on Android and Windows: email and
@@ -132,14 +142,16 @@ class AuthClient(private val app: FirebaseApp, private val http: Http, private v
     private suspend fun send(url: String, body: String, type: String): JsonObject {
         val res = try {
             http.post(url, body, type, app.headers + ("X-Firebase-Locale" to "en"))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            throw AuthException(AuthError.NETWORK, "NETWORK")
+            throw AuthException(AuthError.NETWORK, "NETWORK", requestFailed("Firebase", e))
         }
         val obj = runCatching { json.parseToJsonElement(res.body).jsonObject }.getOrNull() ?: JsonObject(emptyMap())
         if (res.status in 200..299) return obj
         val message = (obj["error"] as? JsonObject)?.let { it["message"] as? JsonPrimitive }?.contentOrNull ?: "HTTP_${res.status}"
         val code = message.substringBefore(" ").substringBefore(":").trim()
-        throw AuthException(errorFor(code, message), code)
+        throw AuthException(errorFor(code, message), code, httpFail("Firebase", res.status, message))
     }
 
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull

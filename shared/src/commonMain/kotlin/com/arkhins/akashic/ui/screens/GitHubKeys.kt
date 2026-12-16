@@ -186,10 +186,10 @@ fun GitHubKeysScreen(state: AppState) {
             "Remove", Icons.Rounded.DeleteOutline, danger = true, onCancel = { removing = null },
         ) {
             removing = null
-            scope.launch {
-                val c = state.github.client ?: return@launch
-                val t = state.github.token() ?: return@launch
-                try { c.removeKey(t, k); state.say(scope, "Removed from GitHub"); keys = null; round++ } catch (e: GitHubException) { state.say(scope, e.message ?: "GitHub refused") }
+            state.run("github-key-remove:${k.id}") {
+                val c = state.github.client ?: return@run
+                val t = state.github.token() ?: return@run
+                try { c.removeKey(t, k); state.say(state.appScope, "Removed from GitHub"); keys = null; round++ } catch (e: GitHubException) { state.say(state.appScope, e.message ?: "GitHub refused") }
             }
         }
     }
@@ -204,9 +204,8 @@ private fun AddKeySheet(state: AppState, onDismiss: () -> Unit, onAdded: () -> U
     var kind by remember { mutableStateOf(AccountKeyKind.SSH) }
     var title by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    val busy = state.isRunning("github-key-add")
     var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     // Public keys the vault holds, to pick instead of pasting.
     val fromVault = remember(sets, apiKeys) {
         (apiKeys.flatMap { a -> listOf(a.key, a.keyId).filter { GitHubChecks.isSshPublicKey(it) }.map { a.title to it.trim() } } +
@@ -240,14 +239,15 @@ private fun AddKeySheet(state: AppState, onDismiss: () -> Unit, onAdded: () -> U
         ) {
             val c = state.github.client ?: return@MainButton
             val t = state.github.token() ?: return@MainButton
-            busy = true
-            scope.launch {
+            val (name, pub, which) = Triple(title.trim().ifBlank { "Akashic" }, key, kind)
+            state.run("github-key-add") {
                 try {
-                    c.addKey(t, kind, title.trim().ifBlank { "Akashic" }, key)
-                    close { onAdded(); state.say(scope, "Added to GitHub") }
+                    c.addKey(t, which, name, pub)
+                    close { onAdded(); state.say(state.appScope, "Added to GitHub") }
                 } catch (e: GitHubException) {
                     error = if (e.status == 403 || e.status == 404) "This token can't add keys. It needs the key scopes; change it on the GitHub page." else e.message
-                } finally { busy = false }
+                    state.say(state.appScope, error ?: "GitHub refused")
+                }
             }
         }
         Spacer(Modifier.height(8.dp))

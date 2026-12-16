@@ -63,6 +63,19 @@ class AlertsTest {
         return state to device
     }
 
+    @Test fun aValueReadOnceAndHiddenNextIsNoChange() {
+        // Vercel reads each encrypted value on its own; when one read fails the value comes back hidden.
+        val read = listOf(RemoteValue("ZZ_KEY", "zz-secret", stamp = "5"), RemoteValue("ZZ_URL", "https://zz.example", stamp = "6"))
+        val hidden = listOf(RemoteValue("ZZ_KEY", null, stamp = "5"), RemoteValue("ZZ_URL", "https://zz.example", stamp = "6"))
+        assertEquals(emptyList(), changedNames(read, hidden))
+        assertEquals(emptyList(), changedNames(hidden, read))
+        // A new date is a change, read or not.
+        assertEquals(listOf("ZZ_KEY"), changedNames(hidden, listOf(RemoteValue("ZZ_KEY", null, stamp = "7"), hidden[1])))
+        // Without dates, two readable values that differ are a change; hidden on one side says nothing.
+        assertEquals(listOf("ZZ_A"), changedNames(listOf(RemoteValue("ZZ_A", "1")), listOf(RemoteValue("ZZ_A", "2"))))
+        assertEquals(emptyList(), changedNames(listOf(RemoteValue("ZZ_A", "1")), listOf(RemoteValue("ZZ_A", null))))
+    }
+
     @Test fun changesAreNamedByKey() {
         val before = listOf(RemoteValue("ZZ_ONE", "a"), RemoteValue("ZZ_TWO", null, stamp = "1"), RemoteValue("ZZ_GONE", "x"))
         val after = listOf(RemoteValue("ZZ_ONE", "a"), RemoteValue("ZZ_TWO", null, stamp = "2"), RemoteValue("ZZ_NEW", "y"))

@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.RefreshAction
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -99,7 +100,7 @@ fun FirebaseScreen(state: AppState) {
 /** Not connected yet: one Google sign-in, read only. Nothing secret is kept. */
 @Composable
 private fun FirebaseConnect(state: AppState) {
-    var busy by remember { mutableStateOf(false) }
+    val busy = state.isRunning("firebase-connect")
     var error by remember { mutableStateOf<String?>(null) }
     var unknown by remember { mutableStateOf<GoogleAppUnknown?>(null) }
     val scope = rememberCoroutineScope()
@@ -115,9 +116,9 @@ private fun FirebaseConnect(state: AppState) {
         if (u != null) GoogleAppSetup(state, u)
         else SoftNote("Google asks once which account to use and lets Akashic read your Firebase projects. It can't change anything, and no key is stored: the app asks Google again each time.", Tint.NEUTRAL, Icons.Rounded.Info)
         error?.let { SoftNote(it, Tint.DANGER, Icons.Rounded.WarningAmber) }
-        androidx.compose.foundation.layout.Box(FormPadding.padding(top = 12.dp)) { BusyButton(if (u != null) "Try again" else "Sign in with Google", busy) {
-            busy = true; error = null
-            scope.launch {
+        androidx.compose.foundation.layout.Box(FormPadding.padding(top = 12.dp).sinkAway()) { BusyButton(if (u != null) "Try again" else "Sign in with Google", busy) {
+            error = null
+            state.run("firebase-connect") {
                 try {
                     when (val r = state.firebase.connect()) {
                         is SignInResult.Done -> Unit
@@ -126,7 +127,6 @@ private fun FirebaseConnect(state: AppState) {
                     }
                     unknown = null
                 } catch (e: GoogleAppUnknown) { unknown = e }
-                busy = false
             }
         } }
     }
@@ -150,7 +150,7 @@ private fun GoogleAppSetup(state: AppState, u: GoogleAppUnknown) {
 /** Signed in: every Firebase project the account can see. */
 @Composable
 private fun FirebaseHome(state: AppState) {
-    var projects by remember { mutableStateOf<List<FbProject>?>(null) }
+    var projects by state.fetchedState<List<FbProject>>("firebase-projects")
     var error by remember { mutableStateOf<String?>(null) }
     var needsGoogle by remember { mutableStateOf(false) }
     var round by remember { mutableStateOf(0) }
@@ -158,15 +158,18 @@ private fun FirebaseHome(state: AppState) {
     val uri = LocalUriHandler.current
     val sets by state.vault.envFiles.collectAsState()
     LaunchedEffect(round) {
-        val c = state.firebase.client ?: return@LaunchedEffect
-        error = null; needsGoogle = false
-        val t = runCatching { state.firebase.accessToken(ask = round > 0) }.getOrNull()
-        if (t == null) { needsGoogle = true; return@LaunchedEffect }
-        val done = withTimeoutOrNull(45_000) {
-            try { projects = c.projects(t) } catch (e: FirebaseException) { if (e.status == 401) needsGoogle = true else error = e.message }
-            true
+        val ask = round > 0
+        state.run("firebase-projects") {
+            val c = state.firebase.client ?: return@run
+            error = null; needsGoogle = false
+            val t = runCatching { state.firebase.accessToken(ask = ask) }.getOrNull()
+            if (t == null) { needsGoogle = true; return@run }
+            val done = withTimeoutOrNull(45_000) {
+                try { projects = c.projects(t) } catch (e: FirebaseException) { if (e.status == 401) needsGoogle = true else error = e.message }
+                true
+            }
+            if (done == null) error = "Firebase is taking too long to answer. Tap Reload to try again."
         }
-        if (done == null) error = "Firebase is taking too long to answer. Tap Reload to try again."
     }
     Page {
         TopBar({ state.pop() }) {
@@ -179,7 +182,7 @@ private fun FirebaseHome(state: AppState) {
         when {
             needsGoogle -> {
                 SoftNote("Google needs you to say yes again before Firebase can be read.", FB, Icons.Rounded.Info)
-                MainButton("Continue with Google", FormPadding.padding(top = 8.dp)) { round++ }
+                MainButton("Continue with Google", FormPadding.padding(top = 8.dp).sinkAway()) { round++ }
             }
             error != null -> SoftNote(error!!, Tint.DANGER, Icons.Rounded.WarningAmber)
             list == null -> Busy()
@@ -205,7 +208,7 @@ private fun FirebaseHome(state: AppState) {
             }
         }
     }
-    if (confirmSignOut) SignOutSheet("Firebase", "Google access", "Google", { confirmSignOut = false }) { confirmSignOut = false; state.firebase.signOut() }
+    if (confirmSignOut) SignOutSheet("Firebase", "Google access", "Google", { confirmSignOut = false }) { confirmSignOut = false; state.firebase.signOut(); state.signedOutOf("firebase") }
 }
 
 /** "2026-12-10T08:15:00.123Z" as "10 Dec 2026"; null when it isn't a date. */

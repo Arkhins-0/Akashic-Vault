@@ -146,7 +146,7 @@ fun SkeletonRows(rows: Int = 4, modifier: Modifier = Modifier, after: Long = 250
     val pulse by rememberInfiniteTransition().animateFloat(0.45f, 1f, infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse))
     val bar = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(22.dp)).background(cardColor()).padding(vertical = 4.dp).alpha(pulse),
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).growIn().clip(RoundedCornerShape(22.dp)).background(cardColor()).padding(vertical = 4.dp).alpha(pulse),
     ) {
         repeat(rows) { i ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

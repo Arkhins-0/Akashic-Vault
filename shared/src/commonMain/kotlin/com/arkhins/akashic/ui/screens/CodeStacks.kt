@@ -13,6 +13,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -187,9 +190,10 @@ internal fun AccountText(text: String, style: TextStyle, color: Color, modifier:
 
 /**
  * The accounts of a stack as a wheel: the one in use in the middle, its neighbours small above and
- * below. [index] is the one in use; a tap on a neighbour asks for it with [onStep] (+1 the one
- * below, -1 the one above). Three or more go round, so one direction reaches them all. On a card
- * it is [centred]; under a page's name it starts at the left, and a tap on the middle one is [onMiddle].
+ * below. [index] is the one in use. Only a swipe changes it: a tap on a name, the middle one or a
+ * neighbour, falls through to the card, which copies the code. Three or more go round, so one
+ * direction reaches them all. On a card it is [centred]; under a page's name it starts at the left,
+ * and a tap on the middle one is [onMiddle] there. [onStep] stays for screen readers.
  */
 @Composable
 internal fun AccountWheel(
@@ -230,9 +234,9 @@ internal fun AccountWheel(
                         alpha = if (far <= 1f) 1f - 0.5f * far else (0.5f * (1.5f - far) * 2f).coerceAtLeast(0f)
                     }
                     .then(
-                        if (near != 0 || onMiddle != null) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                            if (near != 0) onStep(near) else onMiddle?.invoke()
-                        } else Modifier,
+                        if (near == 0 && onMiddle != null) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onMiddle() }
+                        else if (near != 0) Modifier.semantics { customActions = listOf(CustomAccessibilityAction("Show ${accountLabel(e, stack)}") { onStep(near); true }) }
+                        else Modifier,
                     ),
             ) {
                 AccountText(accountLabel(e, stack), style.copy(fontWeight = if (far < 0.5f) FontWeight.Bold else FontWeight.Medium), on, Modifier.fillMaxWidth(), if (centred) TextAlign.Center else TextAlign.Start)
@@ -244,7 +248,8 @@ internal fun AccountWheel(
 /**
  * The mark that a card has more accounts to swipe to: a chevron alone, which lifts once every couple
  * of seconds and then rests. It points the way there is something to bring: up, or down when [down]
- * (the last of two). A tap does what the swipe does.
+ * (the last of two). It only shows the way: a tap falls through to the card and copies. Screen
+ * readers get "Next account" as an action.
  */
 @Composable
 internal fun SwipeChevron(on: Color, down: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -263,11 +268,11 @@ internal fun SwipeChevron(on: Color, down: Boolean, modifier: Modifier = Modifie
         ),
     )
     Box(
-        modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = "Next account", onClick = onClick),
+        modifier.size(40.dp).semantics { customActions = listOf(CustomAccessibilityAction("Next account") { onClick(); true }) },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            if (down) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp, "Next account",
+            if (down) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp, null,
             Modifier.size(30.dp).offset { IntOffset(0, ((if (down) -lift else lift).dp.toPx()).roundToInt()) }, tint = on.copy(alpha = 0.85f),
         )
     }
@@ -294,8 +299,10 @@ internal fun StackCard(
     onOpen: (OtpEntry) -> Unit,
     onNextCounter: (OtpEntry) -> Unit,
 ) {
-    val first = stack.accounts.first()
-    val logo = rememberLogo(state, first.iconId, stack.name)
+    // A picture set on one account (a profile photo) belongs to that account, not the platform:
+    // the card shows the platform's own logo unless every account carries the same icon.
+    val shared = stack.accounts.map { it.iconId }.distinct().singleOrNull().orEmpty()
+    val logo = rememberLogo(state, shared, stack.name)
     val fill = brandFill(logo.color ?: logo.brand?.color ?: MaterialTheme.colorScheme.primary)
     val on = fill.contentOn()
     val quiet = on.copy(alpha = 0.78f)

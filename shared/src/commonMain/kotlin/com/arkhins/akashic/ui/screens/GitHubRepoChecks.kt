@@ -116,7 +116,7 @@ fun RepoChecksSection(state: AppState, fullName: String, holders: List<ProjectIt
     var showUsage by remember(fullName) { mutableStateOf(false) }
     val uri = LocalUriHandler.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var turningOn by remember(fullName) { mutableStateOf(false) }
+    val turningOn = state.isRunning("github-scanning:$fullName")
     val owner = fullName.substringBefore('/')
     val repo = fullName.substringAfter('/')
 
@@ -263,14 +263,12 @@ fun RepoChecksSection(state: AppState, fullName: String, holders: List<ProjectIt
                     LinkRow(Icons.Rounded.Info, Tint.NEUTRAL, "Secret scanning is off", "Turn it on to hear when a key is pushed to this repo", value = if (turningOn) "Turning on" else "Turn on") {
                         val client = state.github.client
                         if (!turningOn) {
-                            turningOn = true
-                            scope.launch {
+                            state.run("github-scanning:$fullName") {
                                 val token = state.github.token()
                                 val done = client != null && token != null && runCatching { client.turnOnScanning(token, owner, repo) }.isSuccess &&
                                     runCatching { client.scanning(token, owner, repo)?.scanning == true }.getOrDefault(false)
-                                turningOn = false
-                                if (done) { state.say(scope, "Secret scanning is on"); leaks = null; round++ }
-                                else { state.say(scope, "Turn it on at GitHub"); runCatching { uri.openUri("https://github.com/$fullName/settings/security_analysis") } }
+                                if (done) { state.say(state.appScope, "Secret scanning is on"); leaks = null; round++ }
+                                else { state.say(state.appScope, "Turn it on at GitHub"); runCatching { uri.openUri("https://github.com/$fullName/settings/security_analysis") } }
                             }
                         }
                     }

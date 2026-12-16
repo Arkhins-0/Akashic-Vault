@@ -37,13 +37,24 @@ internal const val ALERTS_KEPT = 30
 internal fun repeats(recent: List<Alert>, next: Alert): Boolean =
     recent.any { it.kind == next.kind && it.open == next.open && it.title == next.title && next.at - it.at < ALERT_QUIET_MS }
 
-/** The values that changed between two looks at a service, by name: added, removed or with another value or date. */
+/**
+ * The values that changed between two looks at a service, by name: added, removed, given a new
+ * date, or holding another value. A value the service showed one time and kept hidden the next
+ * (Vercel reads each encrypted value on its own, and one of those reads can fail) didn't change:
+ * only whether it could be read did. With a date on both sides, the date alone decides.
+ */
 internal fun changedNames(before: List<RemoteValue>, after: List<RemoteValue>): List<String> {
     val a = before.associateBy { it.key.uppercase() }
     val b = after.associateBy { it.key.uppercase() }
     return (a.keys + b.keys).filter { k ->
         val x = a[k]; val y = b[k]
-        x == null || y == null || x.value != y.value || x.stamp != y.stamp
+        when {
+            x == null || y == null -> true
+            x.stamp.isNotEmpty() && y.stamp.isNotEmpty() -> x.stamp != y.stamp
+            x.stamp != y.stamp -> true
+            x.value == null || y.value == null -> false
+            else -> x.value != y.value
+        }
     }.map { k -> (b[k] ?: a[k])!!.key }.sorted()
 }
 

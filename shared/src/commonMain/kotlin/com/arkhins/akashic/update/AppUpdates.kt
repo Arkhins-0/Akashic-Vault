@@ -58,6 +58,9 @@ interface AppUpdater {
     /** Checks now, for the "Check for updates" button and the long press on the app icon. */
     fun checkNow(onResult: (UpdateCheckResult) -> Unit)
 
+    /** Why the last check failed, in words (DNS, timeout, what GitHub answered); null after one that worked. */
+    val checkError: String? get() = null
+
     /** Downloads the offered update and asks Android to install it. */
     fun update()
 

@@ -31,7 +31,7 @@ class AutofillActivity : FragmentActivity(), ActivityHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.DEBUG) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        if (BuildConfig.BLOCK_SCREENSHOTS) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         // The fingerprint prompt needs a screen of Akashic's to show on: this one, while it is up.
         before = app.platform.host
         app.platform.host = this

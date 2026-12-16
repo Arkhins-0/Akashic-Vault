@@ -1,5 +1,10 @@
 package com.arkhins.akashic.ui.screens
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
@@ -151,7 +156,7 @@ fun KeyValueSection(
     note?.let { SoftNote(it, tint, Icons.Rounded.CheckCircle, Modifier.padding(bottom = 4.dp)) }
     if (showPaste) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             VaultTextField(
@@ -220,7 +225,7 @@ private fun KeyValueRow(row: KeyValue, secret: Boolean, tint: Tint, focus: Boole
                 "NAME", style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = tint.color,
                 capitalization = KeyboardCapitalization.Characters, focusRequester = nameFocus,
             )
-            BareField(
+            Box(Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState())) { BareField(
                 row.value,
                 { typed ->
                     // A whole file pasted before any name: it names itself, or becomes several values.
@@ -229,9 +234,9 @@ private fun KeyValueRow(row: KeyValue, secret: Boolean, tint: Tint, focus: Boole
                 },
                 "Value",
                 // Shown values can span lines, like a JSON key or a PEM certificate; hidden ones stay one masked line.
-                singleLine = !shown,
+                singleLine = !shown, numbered = true,
                 visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
-            )
+            ) }
             row.value.count { it == '\n' }.takeIf { it > 0 }?.let { Text("${it + 1} lines", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant) }
         }
         if (secret) {

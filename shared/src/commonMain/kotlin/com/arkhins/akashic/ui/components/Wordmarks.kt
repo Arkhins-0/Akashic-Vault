@@ -26,14 +26,18 @@ class Wordmark(val width: Float, val height: Float, val background: Color, inter
     val image: ImageVector by lazy { draw { it } }
 
     /**
-     * The logo for a dark tile: its black parts in white, the way GitHub and Vercel show theirs on
-     * a dark page. A logo that already has white in it (a white letter on a black square) is left
+     * The logo for a dark tile: its black and grey parts in white, the way GitHub and Vercel show
+     * theirs on a dark page. Coloured parts keep their colour, however dark (Firebase's deep orange,
+     * PayPal's navy). A logo that already has white in it (a white letter on a black square) is left
      * alone, or the two would run together.
      */
     val onDark: ImageVector by lazy {
         val hasLight = paths.any { it.color.luminance() > 0.8f }
-        if (hasLight || paths.none { it.color.luminance() < 0.2f }) image else draw { if (it.luminance() < 0.2f) Color.White else it }
+        if (hasLight || paths.none { it.color.nearBlack() }) image else draw { if (it.nearBlack()) Color.White else it }
     }
+
+    /** Black or a dark grey, with no colour to speak of. */
+    private fun Color.nearBlack(): Boolean = luminance() < 0.2f && maxOf(red, green, blue) - minOf(red, green, blue) < 0.15f
 
     /** True when every part is white or near it: nothing of it would show on a light tile. */
     val allLight: Boolean by lazy { paths.all { it.color.luminance() > 0.85f } }

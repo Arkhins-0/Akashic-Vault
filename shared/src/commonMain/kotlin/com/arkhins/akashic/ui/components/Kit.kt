@@ -126,14 +126,31 @@ enum class Tint(private val light: Long, private val dark: Long) {
 @Composable
 internal fun isDark() = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-/** A card's fill: white on the light grey page, a lifted grey on the dark one. */
-@Composable
-fun cardColor(): Color = if (isDark()) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerLowest
+/** True inside a sheet: its cards stand out from the sheet more than a page's do from the sky. */
+val LocalInSheet = androidx.compose.runtime.staticCompositionLocalOf { false }
 
-/** A card: the card fill, rounded, clipped. [tint] is kept for callers; cards are quiet, the tile carries the colour. */
+/**
+ * A card's fill: white on the light grey page, a lifted grey on the dark one. In a sheet the
+ * page's see-through fill would all but vanish, so there it is a firmer, solid step off the sheet.
+ */
+@Composable
+fun cardColor(): Color {
+    val c = MaterialTheme.colorScheme
+    return when {
+        LocalInSheet.current -> lerp(c.background, c.onSurface, if (isDark()) 0.09f else 0.055f)
+        isDark() -> c.surfaceContainerLow
+        else -> c.surfaceContainerLowest
+    }
+}
+
+/**
+ * A card: the card fill, rounded, clipped. [tint] is kept for callers; cards are quiet, the tile
+ * carries the colour. In a sheet it also gets a hairline edge.
+ */
 @Composable
 fun Modifier.softCard(tint: Tint, shape: Shape = RoundedCornerShape(20.dp)): Modifier =
     this.clip(shape).background(cardColor())
+        .then(if (LocalInSheet.current) Modifier.border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), shape) else Modifier)
 
 /** A tinted block, for notes and highlights: the tint's soft fill. */
 @Composable
@@ -236,7 +253,7 @@ fun PageTop(onBack: (() -> Unit)?, eyebrow: String, title: String, subtitle: Str
 /** A section title: small rose caps with a hairline running to the edge. */
 @Composable
 fun Section(text: String, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().padding(start = 24.dp, end = 18.dp, top = 22.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(start = 24.dp, end = 18.dp, top = 22.dp, bottom = 8.dp).sinkAway(), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
     }
@@ -275,7 +292,7 @@ fun ItemCard(
 ) {
     val haptics = LocalHapticFeedback.current
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).softCard(tint)
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().softCard(tint)
             .then(if (onClick != null) Modifier.clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() } else Modifier)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
@@ -296,23 +313,21 @@ fun ItemCard(
     }
 }
 
-/** Builds the rows of a [Group]; the group draws the hairlines between them. */
+/** Builds the rows of a [Group]; each row floats on its own card. */
 class GroupScope {
     internal val rows = mutableListOf<@Composable () -> Unit>()
     fun row(content: @Composable () -> Unit) { rows += content }
 }
 
-/** A card of rows with hairlines between them, like a settings group. */
+/** Rows as separate floating cards, like a settings group. */
 @Composable
 fun Group(modifier: Modifier = Modifier, build: GroupScope.() -> Unit) {
     val rows = GroupScope().apply(build).rows
     if (rows.isEmpty()) return
-    val c = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(20.dp)
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(shape).background(cardColor())) {
-        rows.forEachIndexed { i, row ->
-            if (i > 0) Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(c.outlineVariant))
-            row()
+    // Each row floats on its own card, a little apart, with no lines between.
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        rows.forEach { row ->
+            Box(Modifier.fillMaxWidth().growIn().clip(RoundedCornerShape(18.dp)).background(cardColor())) { row() }
         }
     }
 }
@@ -355,10 +370,10 @@ fun FieldRow(
                 else -> value
             }
             val base = if (monoText && value.length > 24) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge
-            Text(
+            LinedText(
                 text,
-                style = base.copy(fontFamily = if (monoText) FontFamily.Monospace else base.fontFamily),
-                color = c.onSurface, maxLines = when { hidden -> 1; secret -> 6; else -> 12 }, overflow = TextOverflow.Ellipsis,
+                base.copy(fontFamily = if (monoText) FontFamily.Monospace else base.fontFamily),
+                c.onSurface, maxLines = when { hidden -> 1; secret -> 6; else -> 12 },
             )
         }
         if (secret && onToggle != null) {
@@ -442,7 +457,7 @@ fun QuickActions(tint: Tint, actions: List<QuickAction>, modifier: Modifier = Mo
     val columns = when (actions.size) { 1 -> 1; 2, 4 -> 2; else -> 3 }
     Column(modifier.fillMaxWidth().padding(horizontal = if (inset) 16.dp else 0.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         actions.chunked(columns).forEach { line ->
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).growIn(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 line.forEach { a ->
                     val press = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(if (inset) cardColor() else c.surfaceContainerHigh)
                         .combinedClickable(
@@ -504,7 +519,7 @@ class StripItem(val icon: ImageVector, val label: String, val onClick: () -> Uni
 fun IconStrip(tint: Tint, items: List<StripItem>, perRow: Int = 3, modifier: Modifier = Modifier) {
     val haptics = LocalHapticFeedback.current
     FlowRow(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(6.dp),
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(6.dp),
         maxItemsInEachRow = perRow,
     ) {
         items.forEach { item ->
@@ -528,7 +543,7 @@ fun IconStrip(tint: Tint, items: List<StripItem>, perRow: Int = 3, modifier: Mod
 fun StatStrip(stats: List<Pair<String, String>>, modifier: Modifier = Modifier) {
     if (stats.isEmpty()) return
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp))
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().clip(RoundedCornerShape(20.dp))
             .background(cardColor()).padding(vertical = 14.dp, horizontal = 8.dp),
     ) {
         stats.forEach { (value, label) ->
@@ -547,7 +562,7 @@ class Stat(val icon: ImageVector, val tint: Tint, val value: String, val label: 
 @Composable
 fun StatTiles(stats: List<Stat>, modifier: Modifier = Modifier, /** For words such as "RSA 2048" in place of a count. */ words: Boolean = false) {
     if (stats.isEmpty()) return
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         stats.forEach { s ->
             Column(Modifier.weight(1f).tintCard(s.tint).then(if (s.onClick != null) Modifier.clickable(onClick = s.onClick) else Modifier).padding(vertical = 12.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 TileIcon(s.icon, Modifier.size(22.dp), s.tint.ink)
@@ -563,10 +578,14 @@ fun StatTiles(stats: List<Stat>, modifier: Modifier = Modifier, /** For words su
     }
 }
 
-/** A short note on a soft card: a warning in red, a tip in the given colour. */
+/** A short note on a soft card with a hairline in its own colour: a warning in red, a tip in the given colour. */
 @Composable
 fun SoftNote(text: String, tint: Tint, icon: ImageVector? = null, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).tintCard(tint).padding(14.dp), verticalAlignment = Alignment.Top) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().tintCard(tint)
+            .border(1.dp, tint.color.copy(alpha = 0.55f), RoundedCornerShape(16.dp)).padding(14.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
         if (icon != null) { TileIcon(icon, Modifier.size(20.dp), tint.ink); Spacer(Modifier.width(12.dp)) }
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
     }
@@ -602,7 +621,7 @@ fun Chip(text: String, tint: Tint? = null, selected: Boolean = false, maxLines: 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChipRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+    FlowRow(modifier.fillMaxWidth().sinkAway(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
 }
 
 /** One choice in a [TileGrid]: a solid tile, a title and a short line. */
@@ -623,7 +642,7 @@ fun TileGrid(tiles: List<GridTile>, modifier: Modifier = Modifier) {
     ) {
         tiles.forEach { t ->
             Column(
-                Modifier.weight(1f).heightIn(min = 124.dp).softCard(t.tint, RoundedCornerShape(20.dp))
+                Modifier.weight(1f).heightIn(min = 124.dp).growIn().softCard(t.tint, RoundedCornerShape(20.dp))
                     .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); t.onClick() }
                     .padding(14.dp),
             ) {
@@ -669,6 +688,8 @@ fun KitSheet(
         { if (canClose) onDismiss() }, sheetState = state, containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible),
     ) {
+        // Rows in a sheet sit still: no growing in, no scroll ticks.
+        androidx.compose.runtime.CompositionLocalProvider(LocalMotion provides null, LocalInSheet provides true) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TintTile(icon, tint, 42.dp)
@@ -681,6 +702,7 @@ fun KitSheet(
             }
             Spacer(Modifier.height(18.dp))
             content(close)
+        }
         }
     }
 }

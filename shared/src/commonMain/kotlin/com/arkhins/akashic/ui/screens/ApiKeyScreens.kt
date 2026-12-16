@@ -160,20 +160,21 @@ fun ApiKeyViewScreen(state: AppState, id: String) {
     }
     val bot = remember(details) { details?.takeIf { isBot && "bot" in it }?.let { com.arkhins.akashic.dev.Telegram.read(it) } }
     var botError by remember(a.key) { mutableStateOf<String?>(null) }
-    var botBusy by remember { mutableStateOf(false) }
+    val botBusy = state.isRunning("telegram-check:${a.id}")
     fun checkBot() {
         val http = state.platform.http ?: return
-        botBusy = true; botError = null
-        scope.launch {
+        botError = null
+        state.run("telegram-check:${a.id}") {
             try {
                 val raw = com.arkhins.akashic.dev.Telegram.check(http, a.key, com.arkhins.akashic.dev.isoDate(nowMillis()))
                 val info = com.arkhins.akashic.dev.Telegram.read(raw)
                 // Keep all of it with the token, so it's there offline too; the username goes in its own field.
                 state.vault.saveApiKey(a.copy(details = raw.toString(), keyId = a.keyId.ifBlank { info.username?.let { "@$it" } ?: "" }))
-                state.say(scope, "Saved what Telegram said about ${info.name}")
+                state.say(state.appScope, "Saved what Telegram said about ${info.name}")
             } catch (e: com.arkhins.akashic.dev.Telegram.Problem) {
                 botError = e.message
-            } finally { botBusy = false }
+                state.say(state.appScope, e.message ?: "Telegram didn't answer")
+            }
         }
     }
 

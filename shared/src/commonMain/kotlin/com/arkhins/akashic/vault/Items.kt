@@ -331,10 +331,23 @@ data class VaultPrefs(
 data class IconItem(
     val id: String = "",
     val png: String,
-    /** What it was made from, like "github.png". */
+    /** What it was made from, like "github.png", or the website it came from. */
     val label: String = "",
     val createdAt: Long = 0,
-)
+    /** Fetched from a login's website by Website icons, not uploaded. */
+    val fetched: Boolean = false,
+) {
+    /**
+     * Came from a website rather than an upload. Icons fetched before [fetched] existed are known by
+     * their label: the site's host ("zz.example.com"), never a file name ("logo.png").
+     */
+    val fromSite: Boolean
+        get() = fetched || label == "website" ||
+            (ICON_SITE_LABEL.matches(label) && label.substringAfterLast('.') !in ICON_PICTURE_ENDINGS)
+}
+
+private val ICON_SITE_LABEL = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}$")
+private val ICON_PICTURE_ENDINGS = setOf("png", "jpg", "jpeg", "webp", "svg", "gif", "ico", "bmp", "avif", "heic")
 
 /** One value as a service holds it. [value] is null when the service won't give it back (Vercel's sensitive values). */
 @Serializable

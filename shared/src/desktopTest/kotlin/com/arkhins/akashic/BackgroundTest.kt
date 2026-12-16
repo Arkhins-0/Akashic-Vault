@@ -41,6 +41,9 @@ class BackgroundTest {
         }
         companion object {
             fun env(key: String, value: String) = """{"id":"id_$key","key":"$key","value":"$value","type":"plain","target":["production"]}"""
+            /** An encrypted value with its date; without [value] Vercel's list leaves it out, as it does now. */
+            fun locked(key: String, value: String?, at: Long) =
+                """{"id":"id_$key","key":"$key",""" + (if (value != null) """"value":"$value",""" else "") + """"type":"encrypted","target":["production"],"updatedAt":$at}"""
         }
     }
 
@@ -75,6 +78,19 @@ class BackgroundTest {
         listOf("ZZ_A", "ZZ_B", "zzvalue").forEach { assertFalse(it in kept, it) }
         // Told once: the next look starts from what was just seen.
         assertTrue(Background.check(next, http).second.isEmpty())
+    }
+
+    @Test fun aHiddenValueThatBecomesReadableIsNoChange() = runBlocking {
+        val http = FakeVercel()
+        http.envs = FakeVercel.locked("ZZ_A", null, 1765000000000) + "," + FakeVercel.env("ZZ_B", "zzvalue2")
+        val (first, _) = Background.check(list(), http)
+        // The app learns to read it: same value on Vercel, same date. Nothing to tell.
+        http.envs = FakeVercel.locked("ZZ_A", "zzvalue1", 1765000000000) + "," + FakeVercel.env("ZZ_B", "zzvalue2")
+        val (second, found) = Background.check(first, http)
+        assertTrue(found.isEmpty(), found.joinToString { it.text })
+        // A real change after that, with a new date, is still told.
+        http.envs = FakeVercel.locked("ZZ_A", "zzvalue7", 1766000000000) + "," + FakeVercel.env("ZZ_B", "zzvalue2")
+        assertEquals("1 value: ZZ_A", Background.check(second, http).second.single().text)
     }
 
     @Test fun addedAndRemovedValuesAreBothTold() = runBlocking {

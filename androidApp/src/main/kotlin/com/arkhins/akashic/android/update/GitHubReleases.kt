@@ -36,7 +36,9 @@ object GitHubReleases {
         c.setRequestProperty("Accept", "application/vnd.github+json")
         c.setRequestProperty("User-Agent", "Akashic-Android")
         return try {
-            val code = c.responseCode
+            val code = try { c.responseCode } catch (e: java.io.IOException) {
+                throw com.arkhins.akashic.sync.NetworkException(com.arkhins.akashic.sync.describeFailure(e, url, 20, 30), e)
+            }
             code to (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
         } finally { c.disconnect() }
     }
@@ -48,15 +50,22 @@ object GitHubReleases {
         if (!beta) {
             val (code, body) = get("https://api.github.com/repos/$REPO/releases/latest")
             if (code == 404) return null
-            check(code in 200..299) { "GitHub answered $code" }
+            check(code in 200..299) { failure(code, body) }
             return parse(json.parseToJsonElement(body).jsonObject)
         }
         val (code, body) = get("https://api.github.com/repos/$REPO/releases?per_page=30")
-        check(code in 200..299) { "GitHub answered $code" }
+        check(code in 200..299) { failure(code, body) }
         return (json.parseToJsonElement(body) as JsonArray).map { it.jsonObject }
             .filter { it.bool("prerelease") && !it.bool("draft") && it.str("tag_name").startsWith("beta-") }
             .mapNotNull(::parse)
             .reduceOrNull { a, b -> if (isNewerVersion(b.version, a.version)) b else a }
+    }
+
+    /** What GitHub answered, in full: "GitHub answered 403 (forbidden): API rate limit exceeded for …". */
+    private fun failure(code: Int, body: String): String {
+        val said = runCatching { json.parseToJsonElement(body).jsonObject.str("message") }.getOrNull()
+        val plain = if (code == 403 && said.orEmpty().contains("rate limit", ignoreCase = true)) "GitHub's hourly limit for this network is used up" else null
+        return com.arkhins.akashic.sync.httpFail("GitHub", code, said, plain)
     }
 
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.content.orEmpty()

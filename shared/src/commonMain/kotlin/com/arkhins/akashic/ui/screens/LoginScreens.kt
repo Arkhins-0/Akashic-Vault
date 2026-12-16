@@ -87,12 +87,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -162,9 +165,48 @@ fun SearchField(query: String, placeholder: String, onChange: (String) -> Unit, 
     )
 }
 
+/**
+ * A search field with square tiles beside it (a tab's actions), the tiles as tall as the field.
+ * [actions] holds [SearchSquare]s.
+ */
+@Composable
+fun SearchRow(query: String, placeholder: String, onChange: (String) -> Unit, modifier: Modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), actions: @Composable RowScope.() -> Unit) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f)) { SearchField(query, placeholder, onChange, Modifier) }
+        actions()
+    }
+}
+
+/** A 54dp square action beside a search field: the card fill, or the main colour when [main]; [dot] marks something new. */
+@Composable
+fun SearchSquare(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, main: Boolean = false, tint: com.arkhins.akashic.ui.components.Tint? = null, dot: Boolean = false, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    Box(
+        Modifier.size(54.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (main) c.primary else com.arkhins.akashic.ui.components.cardColor())
+            .clickable { haptics.performHapticFeedback(if (main) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove); onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, Modifier.size(24.dp), tint = when { main -> c.onPrimary; tint != null -> tint.ink; else -> c.onSurface })
+        if (dot) Box(
+            Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp).size(10.dp)
+                .clip(CircleShape).background(com.arkhins.akashic.ui.components.cardColor()).padding(2.dp)
+                .clip(CircleShape).background(com.arkhins.akashic.ui.components.Tint.DANGER.color),
+        )
+    }
+}
+
 @Composable
 fun AddFab(text: String, modifier: Modifier, onClick: () -> Unit) {
     val haptics = LocalHapticFeedback.current
+    // Rides just above the floating tab bar, and drops to the foot when the bar slides away.
+    val bar = com.arkhins.akashic.ui.components.LocalBar.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val nav = androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(density).toFloat()
+    val lift by androidx.compose.animation.core.animateDpAsState(
+        with(density) { maxOf(bar?.shownHeight ?: 0f, nav).toDp() }, androidx.compose.animation.core.tween(320),
+    )
     ExtendedFloatingActionButton(
         onClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onClick() },
         icon = { Icon(Icons.Rounded.Add, null) },
@@ -173,7 +215,7 @@ fun AddFab(text: String, modifier: Modifier, onClick: () -> Unit) {
         contentColor = MaterialTheme.colorScheme.onPrimary,
         shape = RoundedCornerShape(18.dp),
         elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-        modifier = modifier.padding(20.dp),
+        modifier = modifier.padding(bottom = lift).padding(horizontal = 20.dp, vertical = 14.dp),
     )
 }
 
@@ -194,6 +236,7 @@ fun LoginDetailScreen(state: AppState, id: String) {
 
     val reuse = remember(logins, id) { Sites.reuse(logins)[id] }
     var showReuse by remember { mutableStateOf(false) }
+    var codeInfo by remember { mutableStateOf(false) }
     val draft = l.otpDraft()
     var now by remember { mutableLongStateOf(nowMillis()) }
     if (draft != null) LaunchedEffect(Unit) { while (true) { now = nowMillis(); delay(500) } }
@@ -203,37 +246,25 @@ fun LoginDetailScreen(state: AppState, id: String) {
             ToolbarAction(Icons.Rounded.Edit, "Edit login") { state.push(Screen.LoginEdit(id)) }
             ToolbarAction(Icons.Rounded.DeleteOutline, "Delete login", danger = true) { confirmDelete = true }
         }
-        DetailHeader("Login", l.title, Sites.places(l).joinToString(" · ").ifBlank { null }, Tint.LOGIN) {
+        // A login with 2FA opens on its code, as the Codes tab shows it; the rest on their header.
+        if (draft == null) DetailHeader("Login", l.title, Sites.places(l).joinToString(" · ").ifBlank { null }, Tint.LOGIN) {
             HeaderTile(state, l.iconId, l.title, Tint.LOGIN, null)
+        } else {
+            val entry = remember(draft, id) { draft.toEntry("login-$id", 0) }
+            val codes by state.vault.entries.collectAsState()
+            LoginCodeCard(
+                state, l.title, (listOf(l.username) + Sites.places(l)).filter { it.isNotBlank() }.joinToString(" · "), l.iconId, entry, now,
+                onCopy = { code -> copy("Code", code) },
+                onOpen = {
+                    // The same key on the Codes tab opens its page; a code kept only here shows what it is made of.
+                    val key = Base32.normalize(entry.secret)
+                    val match = codes.firstOrNull { runCatching { Base32.normalize(it.secret) }.getOrNull() == key }
+                    if (match != null) state.push(Screen.CodeView(match.id)) else codeInfo = true
+                },
+            )
         }
         reuse?.let { r ->
             Group { row { LinkRow(Icons.Rounded.WarningAmber, Tint.API, reuseTitle(r), onClick = { showReuse = true }) } }
-        }
-        if (draft != null) {
-            // The live 2FA code, big, in the codes colour. Tap copies it.
-            val entry = draft.toEntry("login-$id", 0)
-            val code = runCatching { Otp.code(entry, now) }.getOrDefault("------")
-            val left = Otp.remainingSeconds(entry.period, now)
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).softCard(Tint.CODE)
-                    .clickable { copy("Code", code) }.padding(16.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("2FA code", style = MaterialTheme.typography.labelLarge, color = Tint.CODE.color, modifier = Modifier.weight(1f))
-                    Text("$left s", style = MaterialTheme.typography.labelLarge, color = if (left <= 5) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        Otp.grouped(code), style = MaterialTheme.typography.displaySmall.copy(fontSize = 34.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold),
-                        color = Tint.CODE.color, modifier = Modifier.weight(1f),
-                    )
-                    Icon(Icons.Rounded.ContentCopy, "Copy code", Modifier.size(22.dp), tint = Tint.CODE.color)
-                }
-                Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.surfaceContainerLowest)) {
-                    Box(Modifier.fillMaxWidth(Otp.remainingFraction(entry.period, now)).height(4.dp).clip(RoundedCornerShape(2.dp)).background(if (left <= 5) MaterialTheme.colorScheme.error else Tint.CODE.color))
-                }
-            }
         }
         Section("Sign in")
         Group {
@@ -249,6 +280,7 @@ fun LoginDetailScreen(state: AppState, id: String) {
     }
 
     if (showReuse) ReuseSheet(state, l, logins) { showReuse = false }
+    if (codeInfo && draft != null) LoginCodeSheet(l.title, draft.toEntry("login-$id", 0)) { codeInfo = false }
     if (confirmDelete) {
         ConfirmDelete(
             title = "Delete ${l.title}?",

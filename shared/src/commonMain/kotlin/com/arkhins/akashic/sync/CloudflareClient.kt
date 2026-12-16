@@ -226,19 +226,19 @@ class CloudflareClient(private val http: Http) {
         val r = try {
             http.request(if (body == null) "GET" else "POST", API + path, body, mapOf("Authorization" to "Bearer $token", "User-Agent" to GitHubClient.USER_AGENT), "application/json")
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            throw CloudflareException(0, "No connection to Cloudflare. Check the internet and try again.")
+            throw CloudflareException(0, requestFailed("Cloudflare", e))
         }
         if (r.status in 200..299) return r.body
         val message = ((obj(r.body)?.get("errors") as? JsonArray)?.firstOrNull() as? JsonObject)?.str("message")
-        throw CloudflareException(r.status, when (r.status) {
-            // A query Cloudflare couldn't run says why, in its own words.
-            400 -> if (body != null && message != null) message else "Cloudflare doesn't accept this token. It may have run out or been deleted."
-            401 -> "Cloudflare doesn't accept this token. It may have run out or been deleted."
-            403 -> "This token isn't allowed to read this."
-            404 -> "Cloudflare doesn't know this one."
-            429 -> "Cloudflare asks to slow down. Try again in a minute."
-            else -> message ?: "Cloudflare answered with an error (${r.status})."
-        })
+        throw CloudflareException(r.status, httpFail("Cloudflare", r.status, message, when (r.status) {
+            // A query Cloudflare couldn't run says why in its own words, which httpFail adds.
+            400 -> if (body != null) "Cloudflare couldn't run this" else "Cloudflare rejected the token"
+            401 -> "The token expired or was deleted"
+            403 -> "The token isn't allowed to read this"
+            404 -> "Cloudflare has no such account, database or bucket, or the token can't see it"
+            429 -> "Too many requests in a short time. Wait a minute"
+            else -> null
+        }))
     }
 
     private fun obj(text: String): JsonObject? = runCatching { json.parseToJsonElement(text) }.getOrNull() as? JsonObject

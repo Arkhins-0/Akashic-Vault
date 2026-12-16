@@ -35,7 +35,7 @@ fun SiteIconsScreen(state: AppState) {
     val logins by state.vault.logins.collectAsState()
     val scope = rememberCoroutineScope()
     val waiting = remember(logins) { logins.filter { state.needsSiteIcon(it) } }
-    var running by remember { mutableStateOf(false) }
+    val running = state.isRunning("site-icons")
     var done by remember { mutableStateOf(0) }
     var total by remember { mutableStateOf(0) }
 
@@ -62,7 +62,7 @@ fun SiteIconsScreen(state: AppState) {
                     LinkRow(
                         Icons.Rounded.Download, Tint.LOGIN, if (running) "Getting icons" else "Get icons now",
                         when {
-                            running -> "$done of $total"
+                            running -> if (total == 0) "Still going in the background" else "$done of $total"
                             waiting.isEmpty() -> "No login is waiting for an icon"
                             waiting.size == 1 -> "1 login has no icon"
                             else -> "${waiting.size} logins have no icon"
@@ -71,15 +71,14 @@ fun SiteIconsScreen(state: AppState) {
                     ) {
                         if (!running && waiting.isNotEmpty()) {
                             val ids = waiting.map { it.id }
-                            running = true; done = 0; total = ids.size
-                            scope.launch {
+                            done = 0; total = ids.size
+                            state.run("site-icons") {
                                 var found = 0
                                 for (id in ids) {
                                     if (runCatching { state.siteIconFor(id) }.getOrDefault(false)) found++
                                     done++
                                 }
-                                running = false
-                                state.say(scope, when (found) { 0 -> "No icons found"; 1 -> "1 icon added"; else -> "$found icons added" })
+                                state.say(state.appScope, when (found) { 0 -> "No icons found"; 1 -> "1 icon added"; else -> "$found icons added" })
                             }
                         }
                     }

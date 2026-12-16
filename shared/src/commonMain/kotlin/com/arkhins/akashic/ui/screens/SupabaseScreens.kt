@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.RefreshAction
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -90,7 +91,7 @@ fun SupabaseScreen(state: AppState) {
 /** Signed in: every project the token reaches, with how each is doing. */
 @Composable
 private fun SupabaseProjects(state: AppState, s: KeyState.SignedIn) {
-    var projects by remember { mutableStateOf<List<SupabaseProject>?>(null) }
+    var projects by state.fetchedState<List<SupabaseProject>>("supabase-projects")
     var orgs by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var error by remember { mutableStateOf<String?>(null) }
     var round by remember { mutableStateOf(0) }
@@ -99,19 +100,21 @@ private fun SupabaseProjects(state: AppState, s: KeyState.SignedIn) {
     val sets by state.vault.envFiles.collectAsState()
 
     LaunchedEffect(round) {
-        val c = state.supabase.client ?: return@LaunchedEffect
-        val t = state.supabase.token() ?: return@LaunchedEffect
-        error = null
-        val done = withTimeoutOrNull(45_000) {
-            try {
-                projects = c.projects(t)
-                orgs = try { c.orgs(t) } catch (_: SupabaseException) { emptyMap() }
-                // Older sign-ins took the first organization's name for the account's.
-                if (orgs.isNotEmpty()) state.supabase.rename(com.arkhins.akashic.sync.supabaseName(c.profile(t), orgs))
-            } catch (e: SupabaseException) { error = e.message }
-            true
+        state.run("supabase-projects") {
+            val c = state.supabase.client ?: return@run
+            val t = state.supabase.token() ?: return@run
+            error = null
+            val done = withTimeoutOrNull(45_000) {
+                try {
+                    projects = c.projects(t)
+                    orgs = try { c.orgs(t) } catch (_: SupabaseException) { emptyMap() }
+                    // Older sign-ins took the first organization's name for the account's.
+                    if (orgs.isNotEmpty()) state.supabase.rename(com.arkhins.akashic.sync.supabaseName(c.profile(t), orgs))
+                } catch (e: SupabaseException) { error = e.message }
+                true
+            }
+            if (done == null) error = "Supabase is taking too long to answer. Tap Reload to try again."
         }
-        if (done == null) error = "Supabase is taking too long to answer. Tap Reload to try again."
     }
 
     Page {
@@ -136,7 +139,7 @@ private fun SupabaseProjects(state: AppState, s: KeyState.SignedIn) {
                     Stat(Icons.Rounded.Bolt, Tint.ENV, "${list.count { it.health == SupabaseHealth.HEALTHY }}", "Healthy"),
                     Stat(Icons.Rounded.Lock, Tint.NEUTRAL, "${list.count { it.health == SupabaseHealth.PAUSED }}", "Paused"),
                 ) + if (orgs.size > 1) listOf(Stat(Icons.Rounded.Business, Tint.CLOUD, "${orgs.size}", "Orgs")) else emptyList())
-                if (list.size > 8) VaultTextField(filter, { filter = it }, "Search projects", FormPadding.padding(top = 8.dp, bottom = 8.dp))
+                if (list.size > 8) VaultTextField(filter, { filter = it }, "Search projects", FormPadding.padding(top = 8.dp, bottom = 8.dp).sinkAway())
                 val shown = list.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
                 @Composable
                 fun Projects(items: List<SupabaseProject>) = Group {
@@ -168,7 +171,7 @@ private fun SupabaseProjects(state: AppState, s: KeyState.SignedIn) {
             }
         }
     }
-    if (confirmSignOut) SignOutSheet("Supabase", "Access token", SUPABASE_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.supabase.signOut() }
+    if (confirmSignOut) SignOutSheet("Supabase", "Access token", SUPABASE_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.supabase.signOut(); state.signedOutOf("supabase") }
 }
 
 /** What a key is called on the page: the legacy pair by name, the newer ones by kind. */

@@ -139,6 +139,8 @@ class Brand(
     val hex: Long,
     val aka: List<String>,
     private val path: String,
+    /** False for short names like "CRED" or "Citi": the brand is found by its exact name only, not as the start of a longer one. */
+    val prefix: Boolean = true,
     private val drawn: (() -> ImageVector)? = null,
 ) {
     val icon: ImageVector by lazy { drawn?.invoke() ?: brand(title, path) }
@@ -150,7 +152,7 @@ class Brand(
 object BrandCatalog {
     val all: List<Brand> by lazy {
         // Simple Icons has Google Pay as the "G Pay" lettering, unreadable in a small circle: this is its own mark.
-        (SIMPLE_ICONS.map { b -> if (b.slug == "googlepay") Brand(b.slug, b.title, b.hex, b.aka, "") { Brands.GooglePay } else b } + listOf(
+        (SIMPLE_ICONS.map { b -> if (b.slug == "googlepay") Brand(b.slug, b.title, b.hex, b.aka, "") { Brands.GooglePay } else b } + MADE_LOGOS + listOf(
             Brand("openai", "OpenAI", 0xFF10A37F, listOf("ChatGPT"), "") { Brands.OpenAI },
             Brand("microsoft", "Microsoft", 0xFF0078D4, listOf("Windows", "Azure", "Outlook", "Xbox", "Partner Center"), "") { Brands.Windows },
             Brand("googlemaps", "Google Maps", 0xFF4285F4, emptyList(), "") { Brands.GoogleMaps },
@@ -172,7 +174,7 @@ object BrandCatalog {
     fun match(normalised: String): Brand? {
         if (normalised.isEmpty()) return null
         all.firstOrNull { normalised in it.keys }?.let { return it }
-        return all.flatMap { b -> b.keys.filter { it.length >= 4 && normalised.startsWith(it) }.map { it to b } }
+        return all.filter { it.prefix }.flatMap { b -> b.keys.filter { it.length >= 4 && normalised.startsWith(it) }.map { it to b } }
             .maxByOrNull { it.first.length }?.second
     }
 

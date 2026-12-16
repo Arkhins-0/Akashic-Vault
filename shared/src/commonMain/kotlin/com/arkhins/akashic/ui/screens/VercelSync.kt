@@ -1,5 +1,8 @@
 package com.arkhins.akashic.ui.screens
 
+import androidx.compose.material.icons.rounded.ContentCopy
+import com.arkhins.akashic.ui.components.sinkAway
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import com.arkhins.akashic.ui.components.tintCard
 import com.arkhins.akashic.ui.components.TintTile
@@ -91,6 +94,8 @@ import com.arkhins.akashic.ui.components.SoftNote
 import com.arkhins.akashic.ui.components.Tint
 import com.arkhins.akashic.vault.EnvFile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.arkhins.akashic.vault.EnvEntry
 import com.arkhins.akashic.vault.RemoteCopy
@@ -160,7 +165,7 @@ class SyncRemote(
     val fold: Boolean = false,
 )
 
-internal fun messageOf(e: Exception): String = e.message?.takeIf { it.isNotBlank() } ?: "Something went wrong."
+internal fun messageOf(e: Exception): String = e.message?.takeIf { it.isNotBlank() } ?: "${e::class.simpleName ?: "Error"} with no message."
 
 /**
  * How a set stands against its service, checked when the page opens. The set keeps a copy of
@@ -196,7 +201,7 @@ private fun RemoteSyncPart(state: AppState, set: EnvFile, remote: SyncRemote, pl
     /** The sync sheet is open, with these answers already picked (Pull, Push, or none). */
     var asking by remember(set.id) { mutableStateOf<Map<String, Side>?>(null) }
     var askTitle by remember(set.id) { mutableStateOf("") }
-    var syncing by remember(set.id) { mutableStateOf(false) }
+    val syncing = state.isRunning("env-sync:${set.id}")
     var filling by remember(set.id) { mutableStateOf(false) }
 
     fun check() {
@@ -289,9 +294,13 @@ private fun RemoteSyncPart(state: AppState, set: EnvFile, remote: SyncRemote, pl
     }
     if (error != null && rows != null) SoftNote(error!!, Tint.DANGER, Icons.Rounded.WarningAmber)
     if (rows != null && rows.any { it.moves }) {
+        // A value changed on both sides goes the way of the newer change: a wrong value fixed
+        // later, here or there, is the one kept.
+        val settled = RemoteSync.newest(rows, set.changedAt)
+        val left = asks - settled.size
         QuickActions(tint, listOf(
-            QuickAction(Icons.Rounded.Sync, "Sync", if (asks > 0) "Asks about ${n(asks, if (never) "value" else "conflict")} first" else "Gets and sends what changed") {
-                if (live != null) open(emptyMap(), "Sync with $where") else check()
+            QuickAction(Icons.Rounded.Sync, "Sync", if (left > 0) "Asks about ${n(left, if (never) "value" else "conflict")} first" else "The newer change wins") {
+                if (live != null) open(settled, "Sync with $where") else check()
             },
             QuickAction(Icons.Rounded.ArrowDownward, "Pull", "Take $where's changes") { open(RemoteSync.preset(rows, Side.THERE), "Pull from $where") },
             QuickAction(Icons.Rounded.ArrowUpward, "Push", "Send mine to $where") { open(RemoteSync.preset(rows, Side.HERE), "Push to $where") },
@@ -368,9 +377,8 @@ private fun RemoteSyncPart(state: AppState, set: EnvFile, remote: SyncRemote, pl
             MainButton(if (!ready) "Choose for each conflict" else if (nothing) "Nothing to do" else askTitle.substringBefore(" with").substringBefore(" from").substringBefore(" to"), Modifier.fillMaxWidth(), enabled = ready && !nothing) {
                 val picked = choices.toMap()
                 close {
-                    syncing = true
-                    // Runs in the app's scope: leaving the page doesn't stop a sync half-way.
-                    state.appScope.launch {
+                    // Runs on the app: leaving the page doesn't stop a sync half-way.
+                    state.run("env-sync:${set.id}") {
                         val sent = mutableSetOf<String>()
                         val failed = mutableListOf<String>()
                         val plan = RemoteSync.plan(set.entries, rows, picked, remote.include, remote.gotSecret)
@@ -382,6 +390,8 @@ private fun RemoteSyncPart(state: AppState, set: EnvFile, remote: SyncRemote, pl
                                 try { remote.remove(t); sent += t.key } catch (x: kotlinx.coroutines.CancellationException) { throw x } catch (x: Exception) { failed += t.key }
                             }
                         } finally {
+                            // A lock cancels the sync: nothing more is written to the vault then.
+                            currentCoroutineContext().ensureActive()
                             // Read the service again: that is the base for the next sync. Keys left for later keep their old base.
                             val after = try { remote.read() } catch (x: kotlinx.coroutines.CancellationException) { throw x } catch (x: Exception) { null }
                             // Planned against the set as it is now: a value pasted while the sync ran is kept.
@@ -398,7 +408,6 @@ private fun RemoteSyncPart(state: AppState, set: EnvFile, remote: SyncRemote, pl
                             }
                             state.vault.saveEnv(now.copy(entries = entries, synced = base, seen = after?.let { RemoteCopy(at, it) } ?: now.seen))
                             if (after != null) { live = after; checkedAt = at }
-                            syncing = false
                             val names = RemoteSync.emptyNames(entries, remote.include).size
                             state.say(state.appScope, when {
                                 failed.isNotEmpty() -> "Done, but $where refused ${failed.joinToString(", ")}"
@@ -583,7 +592,7 @@ fun CompareBody(set: EnvFile, where: String, rows: List<SyncRow>?, line: String)
     }
     if (matched.isNotEmpty() || others.isNotEmpty()) {
         Spacer(Modifier.height(12.dp))
-        CompareFold(Tint.ENV, Icons.Rounded.CheckCircle, "Values match", "Compared one by one", matched + others) { r ->
+        CompareFold(Tint.ENV, Icons.Rounded.CheckCircle, "Values match", "Compared one by one", matched + others, full = { it.here?.value ?: it.there?.value }) { r ->
             // The end of the value both sides share, so a match can be seen.
             Text(r.here?.value?.let { peek(it, where) } ?: "", style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono), color = c.onSurfaceVariant, maxLines = 1)
         }
@@ -612,9 +621,17 @@ private fun CompareCount(tint: Tint, icon: ImageVector, count: Int, word: String
 
 /** A folded card of names that need nothing: its title and count, and a row per name once opened. */
 @Composable
-private fun CompareFold(tint: Tint, icon: ImageVector, title: String, detail: String, rows: List<SyncRow>, trailing: @Composable (SyncRow) -> Unit) {
+private fun CompareFold(
+    tint: Tint, icon: ImageVector, title: String, detail: String, rows: List<SyncRow>,
+    /** The whole value of a row, shown when the row is tapped; null keeps rows shut. */
+    full: ((SyncRow) -> String?)? = null,
+    trailing: @Composable (SyncRow) -> Unit,
+) {
     val c = MaterialTheme.colorScheme
     var open by remember(title) { mutableStateOf(rows.size <= 6) }
+    var shown by remember(title) { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(com.arkhins.akashic.ui.components.cardColor())) {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             TintTile(icon, tint, 36.dp)
@@ -624,16 +641,44 @@ private fun CompareFold(tint: Tint, icon: ImageVector, title: String, detail: St
             }
             Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Fold" else "Show them", Modifier.size(22.dp), tint = c.outline)
         }
-        if (open) rows.forEach { r ->
-            Box(Modifier.padding(start = 14.dp).fillMaxWidth().height(1.dp).background(c.outlineVariant))
-            Row(Modifier.fillMaxWidth().padding(start = 62.dp, end = 14.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(r.key, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                trailing(r)
+        // At most thirteen and a half rows tall, the half saying there's more; the rest scrolls inside the card, with no bar.
+        if (open) Column(Modifier.fillMaxWidth().heightIn(max = COMPARE_ROW * 13.5f).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+            rows.forEach { r ->
+                val value = full?.invoke(r)
+                val isOpen = value != null && shown == r.key
+                Box(Modifier.padding(start = 14.dp).fillMaxWidth().height(1.dp).background(c.outlineVariant))
+                Column(
+                    Modifier.fillMaxWidth()
+                        .then(if (value != null) Modifier.clickable { shown = if (isOpen) null else r.key } else Modifier)
+                        .padding(start = 62.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(r.key, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(8.dp))
+                        if (!isOpen) trailing(r)
+                    }
+                    // Tapped: the whole value, to read and copy.
+                    androidx.compose.animation.AnimatedVisibility(isOpen) {
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
+                            androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) {
+                                com.arkhins.akashic.ui.components.LinedText(value.orEmpty().ifEmpty { "empty" }, MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), c.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(tint.soft)
+                                    .clickable(onClickLabel = "Copy value") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(value.orEmpty())) },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Rounded.ContentCopy, "Copy", Modifier.size(16.dp), tint = tint.ink) }
+                        }
+                    }
+                }
             }
         }
     }
 }
+
+/** The height of one shut row of a [CompareFold]: its line and its padding around one line of text. */
+private val COMPARE_ROW = 41.dp
 
 /** The mark at the start of a compared name: a tick when nothing moves, an arrow for the way a value goes. */
 private fun SyncRow.mark(): ImageVector = when {
@@ -696,7 +741,7 @@ fun CompareTable(rows: List<SyncRow>, where: String, /** No sync behind it: valu
         }
     }
     if (rows.any { it.there != null && it.there.value == null }) {
-        Row(FormPadding.padding(top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(FormPadding.padding(top = 6.dp, bottom = 2.dp).sinkAway(), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp), tint = c.outline)
             Text("$where hides these values. They are matched by name", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
         }

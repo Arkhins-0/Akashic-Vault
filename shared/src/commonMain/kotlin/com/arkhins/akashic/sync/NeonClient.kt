@@ -106,16 +106,16 @@ class NeonClient(private val http: Http) {
         val r = try { http.request("POST", "https://api." + host.substringAfter('.') + "/sql", body, headers, "application/json") } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw NeonException(0, "No connection to Neon. Check the internet and try again.")
+            throw NeonException(0, requestFailed("Neon", e))
         }
         if (r.status !in 200..299) {
             val message = obj(r.body)?.str("message").orEmpty().trim()
             throw NeonException(r.status, when {
-                "password authentication failed" in message -> "Neon didn't accept this role's password. Reload and try again."
-                "endpoint is disabled" in message -> "This branch's database is switched off on Neon."
-                r.status == 507 -> "That's too much to read at once."
-                message.isNotBlank() -> "The database says: ${message.trimEnd('.')}."
-                else -> "Neon answered ${r.status}."
+                "password authentication failed" in message -> httpFail("Neon", r.status, message, "Neon didn't accept this role's password")
+                "endpoint is disabled" in message -> httpFail("Neon", r.status, message, "This branch's database is switched off on Neon")
+                r.status == 507 -> httpFail("Neon", r.status, message, "That's too much to read at once")
+                message.isNotBlank() -> httpFail("The database", r.status, message)
+                else -> httpFail("Neon", r.status, null)
             })
         }
         val o = obj(r.body)
@@ -149,19 +149,19 @@ class NeonClient(private val http: Http) {
         val r = try { http.request("GET", API + path, null, headers, "application/json") } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw NeonException(0, "No connection to Neon. Check the internet and try again.")
+            throw NeonException(0, requestFailed("Neon", e))
         }
         if (r.status in 200..299) return r.body
         val message = obj(r.body)?.str("message").orEmpty().ifBlank { null }
-        throw NeonException(r.status, when (r.status) {
-            401 -> "Neon no longer accepts this key. Sign out and sign in again."
-            403 -> "Neon refused" + (message?.let { ": $it" } ?: ". The key may not reach this") + "."
-            404 -> "Not found on Neon."
-            412 -> "This project doesn't keep passwords, so Neon can't show the connection string."
-            423 -> "Neon is busy with this project. Try again in a moment."
-            429 -> "Neon asks to slow down. Try again in a minute."
-            else -> "Neon answered ${r.status}" + (message?.let { ": $it" } ?: "") + "."
-        })
+        throw NeonException(r.status, httpFail("Neon", r.status, message, when (r.status) {
+            401 -> "The API key expired or was revoked. Sign out and sign in again"
+            403 -> "The key isn't allowed to do this, or doesn't reach this project"
+            404 -> "This project, branch or role doesn't exist on Neon, or the key can't see it"
+            412 -> "This project doesn't keep passwords, so Neon can't show the connection string"
+            423 -> "Neon is busy with another change to this project. Try again in a moment"
+            429 -> "Too many requests in a short time. Wait a minute"
+            else -> null
+        }))
     }
 
     private fun obj(text: String): JsonObject? = runCatching { json.parseToJsonElement(text) }.getOrNull() as? JsonObject

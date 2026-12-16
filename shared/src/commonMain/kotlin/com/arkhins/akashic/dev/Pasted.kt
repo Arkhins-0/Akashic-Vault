@@ -52,10 +52,10 @@ object Pasted {
 
     /**
      * The name a service account key is kept under in a Firebase set: its project with underscores
-     * only, then FIREBASE_SERVICE_ACCOUNT.json. my-app becomes my_app_FIREBASE_SERVICE_ACCOUNT.json.
+     * only, then service_account.json. my-app becomes my_app_service_account.json.
      */
     fun adminFileName(json: String): String =
-        (FirebaseConfig.serviceAccountProject(json)?.replace(Regex("[^A-Za-z0-9]+"), "_")?.trim('_')?.takeIf { it.isNotEmpty() }?.let { it + "_" } ?: "") + "FIREBASE_SERVICE_ACCOUNT.json"
+        (FirebaseConfig.serviceAccountProject(json)?.replace(Regex("[^A-Za-z0-9]+"), "_")?.trim('_')?.takeIf { it.isNotEmpty() }?.let { it + "_" } ?: "") + "service_account.json"
 
     /**
      * A whole file or snippet the service gives out, or null when [text] isn't one. Safe to try
@@ -76,7 +76,7 @@ object Pasted {
         }
         if (FirebaseConfig.isServiceAccount(t)) {
             // A service account key is always a secret. In a Firebase set it is named as its file,
-            // <project_id>_FIREBASE_SERVICE_ACCOUNT.json. Outside one it gets the name Firebase's GitHub
+            // <project_id>_service_account.json. Outside one it gets the name Firebase's GitHub
             // Action looks for, FIREBASE_SERVICE_ACCOUNT_<PROJECT>: GitHub takes no dot in a name.
             val name = if (service == Service.FIREBASE) adminFileName(t)
             else "FIREBASE_SERVICE_ACCOUNT" + (FirebaseConfig.serviceAccountProject(t)?.let { "_" + upperSnake(it.replace('-', '_')) } ?: "")

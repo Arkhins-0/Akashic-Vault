@@ -157,10 +157,22 @@ class VercelClient(private val http: Http) {
     /**
      * A project's environment variables, values decrypted where Vercel allows. Sensitive ones come
      * without a value. [project] is the project's id or name.
+     *
+     * Vercel's list no longer decrypts (it answers decrypted: false even with decrypt=true), so an
+     * encrypted value that comes back still locked is asked for on its own, which Vercel does decrypt.
      */
     suspend fun envs(token: String, project: String, teamId: String?): List<VercelEnv> {
         val e = parse(api(token, "/v10/projects/${enc(project)}/env?decrypt=true" + team(teamId)))
         val list = when (e) { is JsonArray -> e; is JsonObject -> e["envs"] as? JsonArray; else -> null }.orEmpty()
+        val listed = envList(list)
+        return listed.map { v ->
+            if (v.value != null || v.sensitive || v.type == "plain" || v.id.isBlank()) v
+            else runCatching { obj(api(token, "/v1/projects/${enc(project)}/env/${enc(v.id)}" + onlyTeam(teamId))) }.getOrNull()
+                ?.takeIf { it.bool("decrypted") }?.let { o -> v.copy(value = o.str("value")) } ?: v
+        }
+    }
+
+    private fun envList(list: List<kotlinx.serialization.json.JsonElement>): List<VercelEnv> {
         return list.mapNotNull { it as? JsonObject }.mapNotNull { o ->
             val key = o.str("key").ifBlank { return@mapNotNull null }
             val type = o.str("type")
@@ -240,17 +252,17 @@ class VercelClient(private val http: Http) {
         val r = try { http.request(method, API + path, body, headers, "application/json") } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // leaving the page or reloading isn't a lost connection
         } catch (e: Exception) {
-            throw VercelException(0, "No connection to Vercel. Check the internet and try again.")
+            throw VercelException(0, requestFailed("Vercel", e))
         }
         if (r.status in 200..299) return r.body
         val message = ((obj(r.body)?.get("error") as? JsonObject)?.str("message")).orEmpty().ifBlank { null }
-        throw VercelException(r.status, when (r.status) {
-            401 -> "Vercel no longer accepts this token. Sign out and sign in again."
-            403 -> "Vercel refused" + (message?.let { ": $it" } ?: ". The token may not reach this team") + "."
-            404 -> "Not found on Vercel."
-            429 -> "Vercel asks to slow down. Try again in a minute."
-            else -> "Vercel answered ${r.status}" + (message?.let { ": $it" } ?: "") + "."
-        })
+        throw VercelException(r.status, httpFail("Vercel", r.status, message, when (r.status) {
+            401 -> "The token expired or was revoked. Sign out and sign in again"
+            403 -> "The token isn't allowed to do this, or doesn't reach this team"
+            404 -> "This project, team or variable doesn't exist on Vercel, or the token can't see it"
+            429 -> "Too many requests in a short time. Wait a minute"
+            else -> null
+        }))
     }
 
     private fun parse(text: String): JsonElement? = runCatching { json.parseToJsonElement(text) }.getOrNull()

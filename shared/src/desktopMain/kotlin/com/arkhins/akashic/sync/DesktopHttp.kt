@@ -29,7 +29,14 @@ object DesktopHttp : Http {
         headers.forEach { (k, v) -> b.setHeader(k, v) }
         val publisher = if (body != null) HttpRequest.BodyPublishers.ofString(body) else HttpRequest.BodyPublishers.noBody()
         b.method(method, publisher)
-        val r = client.sendAsync(b.build(), BodyHandlers.ofString()).await()
+        val r = try {
+            client.sendAsync(b.build(), BodyHandlers.ofString()).await()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Said with the real reason: DNS, refused, timed out, TLS. Never just "no connection".
+            throw NetworkException(describeFailure(e, url, 15, 20), e)
+        }
         val heads = buildMap { r.headers().map().forEach { (k, v) -> put(k.lowercase(), v.joinToString(", ")) } }
         return HttpResponse(r.statusCode(), r.body() ?: "", heads)
     }

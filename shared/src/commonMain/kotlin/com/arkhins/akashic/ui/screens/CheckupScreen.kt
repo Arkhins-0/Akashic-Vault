@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.RefreshAction
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material.icons.Icons
@@ -215,7 +216,7 @@ fun LinksScreen(state: AppState) {
             ChipRow(FormPadding.padding(top = 4.dp)) {
                 parts.forEach { p -> Chip("${p.label} ${counts.getValue(p)}", Tint.ENV, selected = p == part) { picked = p } }
             }
-            Text(part.line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp))
+            Text(part.line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp).sinkAway())
             when (part) {
                 LinkPart.RENAMED -> LinkedGroups(state, renamed)
                 LinkPart.SAME -> Group {

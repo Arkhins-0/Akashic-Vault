@@ -1,5 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.ui.semantics.contentDescription
 
 import androidx.compose.ui.semantics.semantics
@@ -126,7 +128,7 @@ fun EnvFile.tile(title: String, compare: ((String) -> Unit)? = null, open: (Stri
 @Composable
 fun LayerHeader(icon: ImageVector, tint: Tint, title: String, caption: String? = null, trailing: (@Composable () -> Unit)? = null) {
     val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 18.dp, top = 22.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 18.dp, top = 22.dp, bottom = 8.dp).sinkAway(), verticalAlignment = Alignment.CenterVertically) {
         TintTile(icon, tint, 28.dp)
         Spacer(Modifier.width(10.dp))
         Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = c.onSurface)
@@ -140,7 +142,7 @@ fun LayerHeader(icon: ImageVector, tint: Tint, title: String, caption: String? =
 /** A plain card for a grid of tiles that has no place header of its own. */
 @Composable
 fun TileCard(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(12.dp)) { content() }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(12.dp)) { content() }
 }
 
 /** Tiles two to a row; with [onAdd], a slim bar under them that adds another. A tile alone on its row takes the whole of it. */
@@ -252,7 +254,7 @@ fun PlaceCard(
     val haptics = LocalHapticFeedback.current
     val c = MaterialTheme.colorScheme
     var showMenu by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(cardColor())) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().clip(RoundedCornerShape(20.dp)).background(cardColor())) {
         Row(
             Modifier.fillMaxWidth()
                 .then(if (onOpen != null) Modifier.clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onOpen() } else Modifier)

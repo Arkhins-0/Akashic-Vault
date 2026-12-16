@@ -1,5 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
+import com.arkhins.akashic.ui.components.sinkAway
 import com.arkhins.akashic.ui.components.Stat
 import com.arkhins.akashic.ui.components.StatTiles
 import androidx.compose.material.icons.rounded.LockOpen
@@ -302,7 +304,8 @@ fun KeystoreAddScreen(state: AppState, projectIdArg: String = "", repoArg: Strin
     fun save() {
         val o = opened ?: return
         val file = picked ?: return
-        scope.launch {
+        val me = state.top
+        state.run("keystore-save") {
             var bytes = file.bytes
             var result = o
             val to = saveAs
@@ -310,7 +313,7 @@ fun KeystoreAddScreen(state: AppState, projectIdArg: String = "", repoArg: Strin
                 converting = true
                 val done = convertKeystore(file.bytes, password, keyPasswords.toMap(), to)
                 converting = false
-                if (done == null) { convertFailed = true; return@launch }
+                if (done == null) { convertFailed = true; state.say(state.appScope, "Couldn't convert it. Check the key passwords"); return@run }
                 bytes = done.first; result = done.second
             }
             val saved = state.vault.saveKeystore(
@@ -326,14 +329,14 @@ fun KeystoreAddScreen(state: AppState, projectIdArg: String = "", repoArg: Strin
                 )
             )
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            state.pop()
-            state.push(Screen.KeystoreView(saved.id))
-            state.say(scope, "Saved ${saved.name}")
+            if (state.top == me) { state.pop(); state.push(Screen.KeystoreView(saved.id)) }
+            state.say(state.appScope, "Saved ${saved.name}")
         }
     }
 
     val pick = { state.platform.pickFile { f -> if (f != null) take(f) } }
-    Page(bottomBar = if (opened != null) ({ MainButton(if (converting) "Converting…" else "Save", Modifier.fillMaxWidth(), enabled = !converting && name.isNotBlank() && fileNameError(fileName) == null) { save() } }) else null) {
+    val saving = converting || state.isRunning("keystore-save")
+    Page(bottomBar = if (opened != null) ({ MainButton(if (saving) "Saving…" else "Save", Modifier.fillMaxWidth(), enabled = !saving && name.isNotBlank() && fileNameError(fileName) == null) { save() } }) else null) {
         TopBar({ state.pop() })
         DetailHeader(
             when (kind) {
@@ -378,7 +381,7 @@ fun KeystoreAddScreen(state: AppState, projectIdArg: String = "", repoArg: Strin
                     }
                 }
                 pasteError?.let { SoftNote(it, Tint.DANGER, Icons.Rounded.ErrorOutline) }
-                MainButton("Use this", FormPadding.fillMaxWidth().padding(top = 8.dp), enabled = pasted.isNotBlank()) {
+                MainButton("Use this", FormPadding.sinkAway().fillMaxWidth().padding(top = 8.dp), enabled = pasted.isNotBlank()) {
                     val bytes = decodeBase64Loose(pasted)
                     if (bytes == null || bytes.size < 32) {
                         pasteError = "That isn't base64 of a signing file"
@@ -443,10 +446,10 @@ fun KeystoreAddScreen(state: AppState, projectIdArg: String = "", repoArg: Strin
                 }
                 if (r is KeystoreRead.Unreadable) SoftNote(r.message, Tint.DANGER, Icons.Rounded.ErrorOutline)
                 if (opened == null) {
-                    MainButton(if (busy) "Opening…" else "Open", FormPadding.fillMaxWidth().padding(top = 8.dp), enabled = !busy && password.isNotEmpty()) { open() }
+                    MainButton(if (busy) "Opening…" else "Open", FormPadding.sinkAway().fillMaxWidth().padding(top = 8.dp), enabled = !busy && password.isNotEmpty()) { open() }
                     TextButton({ skipPassword = true; read = null }, Modifier.padding(horizontal = 12.dp)) { Text("Save without the password") }
                 } else if (opened.needKeyPassword.isNotEmpty()) {
-                    MainButton(if (busy) "Checking…" else "Check key password", FormPadding.fillMaxWidth().padding(top = 8.dp), enabled = !busy && opened.needKeyPassword.any { !keyPasswords[it].isNullOrEmpty() }) { open() }
+                    MainButton(if (busy) "Checking…" else "Check key password", FormPadding.sinkAway().fillMaxWidth().padding(top = 8.dp), enabled = !busy && opened.needKeyPassword.any { !keyPasswords[it].isNullOrEmpty() }) { open() }
                 }
             }
         }
@@ -502,7 +505,7 @@ fun KeystoreAddScreen(state: AppState, projectIdArg: String = "", repoArg: Strin
 @Composable
 internal fun StepLabel(n: Int, title: String, done: Boolean, tint: Tint = Tint.KEYSTORE) {
     val c = MaterialTheme.colorScheme
-    Row(Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 10.dp).sinkAway(), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(24.dp).clip(CircleShape).background(if (done) tint.solid else c.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
@@ -686,14 +689,14 @@ fun KeystoreViewScreen(state: AppState, id: String) {
             onCancel = { takingOut = null },
         ) {
             takingOut = null
-            scope.launch {
+            state.run("keystore-takeout:${ks.id}") {
                 val keep = ks.aliases.filter { it.alias != out.alias }.map { KeepAlias(0, it.alias) }
                 val updated = rebuildKeystore(ks, listOf(ks.source()), listOf(ks.aliases), keep, emptyList())
-                if (updated == null) { state.say(scope, "Couldn't take it out. Nothing was changed"); return@launch }
+                if (updated == null) { state.say(state.appScope, "Couldn't take it out. Nothing was changed"); return@run }
                 state.vault.saveKeystore(updated)
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 chosen = updated.aliases.firstOrNull { it.isKey }?.alias
-                state.say(scope, "Took out ${out.alias} · save the file to your computer too")
+                state.say(state.appScope, "Took out ${out.alias} · save the file to your computer too")
             }
         }
     }
@@ -792,7 +795,7 @@ internal fun KeystoreHero(state: AppState, ks: KeystoreItem, alias: KeystoreAlia
     // A profile says when it was made and when it ends; a certificate carries both.
     val from = cert?.notBefore ?: ks.info["created"]?.toLongOrNull()
     val until = cert?.notAfter ?: ks.info["expires"]?.toLongOrNull()
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(26.dp)).background(cardColor()).padding(18.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).growIn().clip(RoundedCornerShape(26.dp)).background(cardColor()).padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             HeaderTile(state, ks.iconId, ks.name, Tint.KEYSTORE, ks.symbol(), 68.dp)
             Column(Modifier.weight(1f).padding(start = 14.dp)) {

@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.RefreshAction
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -125,15 +126,15 @@ fun CloudflareScreen(state: AppState) {
 /** Signed in: every account the token reaches, with its domains, Pages, Workers and storage. */
 @Composable
 private fun CloudflareHome(state: AppState, s: KeyState.SignedIn) {
-    var load by remember { mutableStateOf<CfLoad?>(null) }
+    var load by state.fetchedState<CfLoad>("cloudflare-home")
     var error by remember { mutableStateOf<String?>(null) }
     var round by remember { mutableStateOf(0) }
     var confirmSignOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(round) {
-        val c = state.cloudflare.client ?: return@LaunchedEffect
-        val t = state.cloudflare.token() ?: return@LaunchedEffect
+    LaunchedEffect(round) { state.run("cloudflare-home") {
+        val c = state.cloudflare.client ?: return@run
+        val t = state.cloudflare.token() ?: return@run
         error = null
         val done = withTimeoutOrNull(60_000) {
             try {
@@ -157,7 +158,7 @@ private fun CloudflareHome(state: AppState, s: KeyState.SignedIn) {
             true
         }
         if (done == null) error = "Cloudflare is taking too long to answer. Tap Reload to try again."
-    }
+    } }
 
     Page {
         TopBar({ state.pop() }) {
@@ -248,7 +249,7 @@ private fun CloudflareHome(state: AppState, s: KeyState.SignedIn) {
             }
         }
     }
-    if (confirmSignOut) SignOutSheet("Cloudflare", "API token", CF_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.cloudflare.signOut() }
+    if (confirmSignOut) SignOutSheet("Cloudflare", "API token", CF_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.cloudflare.signOut(); state.signedOutOf("cloudflare") }
 }
 
 /** One domain: its DNS records, each value a tap from the clipboard. */
@@ -283,7 +284,7 @@ fun CloudflareZoneScreen(state: AppState, accountId: String, zoneId: String, nam
                     Stat(Icons.Rounded.Cloud, Tint.KEYSTORE, "${list.count { it.proxied }}", "Proxied"),
                     Stat(Icons.Rounded.Tune, Tint.NEUTRAL, "${list.map { it.type }.distinct().size}", "Types"),
                 ))
-                if (list.size > 12) VaultTextField(filter, { filter = it }, "Search records", FormPadding.padding(top = 8.dp, bottom = 8.dp))
+                if (list.size > 12) VaultTextField(filter, { filter = it }, "Search records", FormPadding.padding(top = 8.dp, bottom = 8.dp).sinkAway())
                 val shown = list.filter { r -> filter.isBlank() || listOf(r.name, r.content, r.type).any { it.contains(filter.trim(), ignoreCase = true) } }
                 LayerHeader(Icons.Rounded.Dns, CF, "DNS", "tap to copy the value")
                 Group {

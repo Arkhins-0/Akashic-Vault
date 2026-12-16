@@ -63,9 +63,15 @@ object Background {
 
     private fun nameMark(salt: String, v: RemoteValue) = mark(salt, "n:" + v.key.uppercase())
 
-    /** A mark per name for what a place holds: it changes when the value or its date does. */
+    /** A mark per name for what a place holds: it changes when the value or its date does. Beside it, a mark of the date alone. */
     fun marks(salt: String, values: List<RemoteValue>): Map<String, String> =
-        values.associate { nameMark(salt, it) to mark(salt, "v:" + (it.value ?: "") + "\u0000" + it.stamp) }
+        values.associate { nameMark(salt, it) to valueMark(salt, it.value, it.stamp) } +
+            values.filter { it.stamp.isNotEmpty() }.associate { nameMark(salt, it) + DATE to mark(salt, "d:" + it.stamp) }
+
+    /** Ends the key of a date mark. */
+    private const val DATE = "#d"
+
+    private fun valueMark(salt: String, value: String?, stamp: String) = mark(salt, "v:" + (value ?: "") + "\u0000" + stamp)
 
     /** "2 values: API_KEY, DB_URL", "1 value removed", or both. */
     internal fun line(names: List<String>, removed: Int): String {
@@ -97,9 +103,23 @@ object Background {
                 val before = p.marks
                 // Only a change since the last look counts; the first look has nothing to compare.
                 if (before != null && before != now) {
-                    val names = values.filter { v -> nameMark(list.salt, v).let { before[it] != now[it] } }.map { it.key }.sorted()
-                    val removed = before.keys.count { it !in now }
-                    found += Found(AlertKind.SERVICE_CHANGED, "${p.title} changed on ${p.service}", line(names, removed), "set:${p.setId}")
+                    // A value the service used to hide and now shows, with the same date, didn't change:
+                    // only how much of it can be read did (Vercel's encrypted values, readable again).
+                    val names = values.filter { v ->
+                        val n = nameMark(list.salt, v)
+                        val was = before[n] ?: return@filter true
+                        val wasDate = before[n + DATE]; val nowDate = now[n + DATE]
+                        when {
+                            // Both looks have its date: the date alone says whether it changed.
+                            wasDate != null && nowDate != null -> wasDate != nowDate
+                            // Hidden now, or hidden before with the same date: only how much could be read changed.
+                            v.value == null -> false
+                            was == valueMark(list.salt, null, v.stamp) -> false
+                            else -> was != now[n]
+                        }
+                    }.map { it.key }.sorted()
+                    val removed = before.keys.count { !it.endsWith(DATE) && it !in now }
+                    if (names.isNotEmpty() || removed > 0) found += Found(AlertKind.SERVICE_CHANGED, "${p.title} changed on ${p.service}", line(names, removed), "set:${p.setId}")
                 }
                 p.copy(marks = now)
             })

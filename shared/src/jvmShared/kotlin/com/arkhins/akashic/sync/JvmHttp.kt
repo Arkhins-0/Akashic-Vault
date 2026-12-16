@@ -48,13 +48,24 @@ object JvmHttp : Http {
     }
 
     private suspend fun send(method: String, url: String, body: String?, contentType: String, headers: Map<String, String>): HttpResponse =
+        try {
+            open(method, url, body, contentType, headers)
+        } catch (e: java.io.IOException) {
+            // Said with the real reason: DNS, refused, timed out, TLS. Never just "no connection".
+            throw NetworkException(describeFailure(e, url, CONNECT_SECONDS, READ_SECONDS), e)
+        }
+
+    private const val CONNECT_SECONDS = 15
+    private const val READ_SECONDS = 20
+
+    private suspend fun open(method: String, url: String, body: String?, contentType: String, headers: Map<String, String>): HttpResponse =
         withContext(Dispatchers.IO) {
             require(url.startsWith("https://")) { "HTTPS only" }
             val c = URL(url).openConnection() as HttpURLConnection
             try {
                 c.requestMethod = method
-                c.connectTimeout = 15_000
-                c.readTimeout = 20_000
+                c.connectTimeout = CONNECT_SECONDS * 1000
+                c.readTimeout = READ_SECONDS * 1000
                 c.useCaches = false
                 c.setRequestProperty("Accept", "application/json")
                 if (body != null) {

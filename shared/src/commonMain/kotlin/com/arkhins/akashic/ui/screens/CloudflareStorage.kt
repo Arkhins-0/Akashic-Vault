@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.RefreshAction
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -281,7 +282,7 @@ fun CloudflareKvScreen(state: AppState, accountId: String, id: String, title: St
         val (list, more) = keys ?: run { if (note == null) Busy(); return@Page }
         LayerHeader(Icons.Rounded.Key, DBT, "Keys", if (more) "first ${list.size} · not saved" else LIVE)
         if (list.isEmpty()) { SoftNote("No keys yet.", Tint.NEUTRAL, Icons.Rounded.Info); return@Page }
-        if (list.size > 12) VaultTextField(filter, { filter = it }, "Search keys", FormPadding.padding(bottom = 8.dp))
+        if (list.size > 12) VaultTextField(filter, { filter = it }, "Search keys", FormPadding.padding(bottom = 8.dp).sinkAway())
         val shown = list.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
         Group {
             shown.forEach { k ->

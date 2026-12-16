@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -182,7 +183,7 @@ fun CodeViewScreen(state: AppState, id: String) {
             Spacer(Modifier.height(6.dp))
             SoftNote(if (unused == 0) "Every code is used. Make new ones in ${entry.title}." else "Only $unused left. Make new ones in ${entry.title} soon.", Tint.PROJECT)
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).softCard(Tint.RECOVERY, RoundedCornerShape(22.dp))) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().softCard(Tint.RECOVERY, RoundedCornerShape(22.dp))) {
             Row(
                 Modifier.fillMaxWidth().then(if (saved) Modifier else Modifier.clickable { recoverySheet = false }).padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -205,7 +206,7 @@ fun CodeViewScreen(state: AppState, id: String) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(5.dp).clip(CircleShape),
                     color = Tint.RECOVERY.color, trackColor = Tint.RECOVERY.soft, gapSize = 0.dp, drawStopIndicator = {},
                 )
-                RecoveryCodeList(state, entry, codesShown, Modifier.padding(top = 4.dp))
+                RecoveryCodeList(state, entry, codesShown, Modifier.padding(top = 4.dp), card = false)
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (unused > 0) PillAction(Icons.Rounded.ContentCopy, "Copy unused", Tint.RECOVERY, Modifier.weight(1f)) {
                         state.copy(scope, "Unused recovery codes", entry.backupCodes.filter { it.usedAt == 0L }.joinToString("\n") { it.code })
@@ -284,7 +285,7 @@ private fun CodeHero(
 
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Spacer(Modifier.height(26.dp))
-                BrandLogo(logo, name, 72.dp, Tint.CODE, ring = fill)
+                com.arkhins.akashic.ui.components.OpenableLogo(logo, name, 72.dp, Tint.CODE, ring = fill)
                 Text(
                     name, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold),
                     color = on, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,

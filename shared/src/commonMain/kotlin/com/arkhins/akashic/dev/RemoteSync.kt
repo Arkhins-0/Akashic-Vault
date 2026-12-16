@@ -117,6 +117,30 @@ object RemoteSync {
         return ((days * 24 + hour) * 60 + minute - zone) * 60_000 + second * 1000
     }
 
+    /**
+     * A value without the blank lines and spaces around it: a JSON pasted with an empty line on top
+     * is the same JSON, here and on the service.
+     */
+    fun bare(value: String?): String? = value?.trim()
+
+    /** Two values that are the same once the blank lines around them are set aside. */
+    fun same(a: String?, b: String?): Boolean = bare(a) == bare(b)
+
+    /**
+     * Sync's choices: a value changed on both sides goes the way of the newer change, by the time
+     * it changed here ([changedAt]) and the service's stamp. One the service hides can only be sent.
+     * A conflict with no time on one side, and a value removed on one side, still ask.
+     */
+    fun newest(rows: List<SyncRow>, changedAt: Map<String, Long>): Map<String, Side> = rows.filter { it.state == SyncState.CONFLICT }.mapNotNull { r ->
+        val mine = changedAt[r.key] ?: return@mapNotNull null
+        val theirs = stampMillis(r.there?.stamp.orEmpty()) ?: return@mapNotNull null
+        when {
+            mine >= theirs && !r.here?.value.isNullOrEmpty() -> r.key to Side.HERE
+            mine < theirs && r.there?.value != null -> r.key to Side.THERE
+            else -> null
+        }
+    }.toMap()
+
     /** How a name is matched across sides: GitHub stores names in capitals, so its sets match them without case ([fold]). */
     fun nameOf(key: String, fold: Boolean): String = if (fold) key.uppercase() else key
 
@@ -134,7 +158,7 @@ object RemoteSync {
                     theirs.value == null && mine.value.isEmpty() -> SyncState.EMPTY_HERE
                     theirs.value == null -> {
                         // A base with no value means the name came alone: a value typed in later fills it, it isn't a change.
-                        val mineChanged = !base?.value.isNullOrEmpty() && base?.value != mine.value
+                        val mineChanged = !base?.value.isNullOrEmpty() && !same(base?.value, mine.value)
                         val theirsChanged = base != null && base.stamp.isNotEmpty() && theirs.stamp.isNotEmpty() && base.stamp != theirs.stamp
                         when {
                             mineChanged && theirsChanged -> SyncState.CONFLICT
@@ -143,12 +167,12 @@ object RemoteSync {
                             else -> SyncState.HIDDEN
                         }
                     }
-                    mine.value == theirs.value -> SyncState.SAME
+                    same(mine.value, theirs.value) -> SyncState.SAME
                     // Emptied here: nothing to send, so the service's value is one to get back.
                     mine.value.isEmpty() -> SyncState.CHANGED_THERE
                     base == null -> SyncState.CONFLICT
-                    base.value == mine.value -> SyncState.CHANGED_THERE
-                    base.value == theirs.value -> SyncState.CHANGED_HERE
+                    same(base.value, mine.value) -> SyncState.CHANGED_THERE
+                    same(base.value, theirs.value) -> SyncState.CHANGED_HERE
                     else -> SyncState.CONFLICT
                 }
                 mine != null -> if (mine.gone) SyncState.MARKED else if (base != null) SyncState.GONE_THERE else SyncState.NEW_HERE

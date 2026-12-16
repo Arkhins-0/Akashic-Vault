@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -207,7 +208,7 @@ fun UpiViewScreen(state: AppState, id: String) {
         }
         // What a payer asks for, first: the ID to tap and copy, its QR, and everything in one copy.
         if (a.mainId.isNotEmpty()) Column(
-            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp).fillMaxWidth().softCard(Tint.UPI, RoundedCornerShape(22.dp))
+            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp).fillMaxWidth().growIn().softCard(Tint.UPI, RoundedCornerShape(22.dp))
                 .clickable { copy("UPI ID", a.mainId) }.padding(16.dp),
         ) {
             Text("Pay me at", style = MaterialTheme.typography.labelLarge, color = Tint.UPI.ink)

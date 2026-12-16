@@ -50,6 +50,26 @@ object Inspect {
         } else null
     }
 
+    /**
+     * A service account key that isn't strict JSON, such as one with real line breaks inside the
+     * private key or a comma before a closing brace. The app names it as a key when it's pasted, so
+     * it's known as one here too, with its fields read straight from the text.
+     */
+    private fun looseServiceAccount(t: String, base64: Boolean): Inspection {
+        fun field(k: String) = Regex(""""$k"\s*:\s*"([^"]+)"""").find(t)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+        return Inspection(
+            "Service account key", base64,
+            listOfNotNull(
+                field("project_id")?.let { "Project" to it },
+                field("client_email")?.let { "Account" to it },
+                field("client_id")?.let { "Client ID" to it },
+                field("private_key_id")?.let { "Key ID" to it.take(12) + "…" },
+            ),
+            if (base64) t else null,
+            asBase64 = if (base64) null else encode(t),
+        )
+    }
+
     private fun text(t: String, base64: Boolean): Inspection? {
         val decodedText = if (base64) t else null
         if (t.startsWith("-----BEGIN ")) {
@@ -75,7 +95,8 @@ object Inspect {
             )
         }
         if (!t.startsWith("{")) return null
-        val obj = runCatching { json.parseToJsonElement(t).jsonObject }.getOrNull() ?: return null
+        val obj = runCatching { json.parseToJsonElement(t).jsonObject }.getOrNull()
+            ?: return if (FirebaseConfig.isServiceAccount(t)) looseServiceAccount(t, base64) else null
         fun s(o: JsonObject?, k: String) = (o?.get(k) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         return when {
             s(obj, "type") == "service_account" -> Inspection(

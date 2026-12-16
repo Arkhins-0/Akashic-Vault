@@ -76,9 +76,9 @@ class MainActivity : FragmentActivity(), ActivityHost {
         super.onCreate(savedInstanceState)
         pickKey = savedInstanceState?.getString(PICK_KEY)
 
-        // No screenshots, screen recording or recent-apps preview of the vault in release builds.
-        // Debug builds allow them so screens can be checked during development.
-        if (!BuildConfig.DEBUG) {
+        // No screenshots, screen recording or recent-apps preview of the vault in the release.
+        // The alpha and the beta allow them, so screens can be checked and shown while testing.
+        if (BuildConfig.BLOCK_SCREENSHOTS) {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         }
 
@@ -121,10 +121,8 @@ class MainActivity : FragmentActivity(), ActivityHost {
             openFromNotification(intent)
         }
         addShortcuts()
-        // Android's boot screen shows the finished icon and goes the moment the app has drawn: no fade,
-        // and no intro of the app's own after it (that held the app back a second or more). Straight
-        // in, as Nihonjo starts.
-        if (android.os.Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener { it.remove() }
+        // Android's boot screen plays the icon drawing itself in and leaves with its own fade once the
+        // app has drawn, as Nihonjo starts: no code of ours, and no intro holding the app back.
         setContent { AkashicApp(app.state) }
     }
 

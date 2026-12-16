@@ -79,6 +79,8 @@ sealed interface Screen {
     data class PasscodeEdit(val id: String?) : Screen
     data class ApiKeyEdit(val id: String?, val projectId: String = "", val kind: String = "key", val repo: String = "") : Screen
     data class ProjectView(val id: String) : Screen
+    /** A project drawn as a map: its apps and services, one icon per kind of thing they keep. */
+    data class ProjectMap(val id: String) : Screen
     /** One app of a project, with everything placed under it. [repo] is the app's id, or a repo for its app. */
     data class RepoView(val projectId: String, val repo: String) : Screen
     /** id null = new project. */
@@ -156,6 +158,11 @@ sealed interface Screen {
     data object WebsiteIcons : Screen
     /** The tokens each signed-in service lists, by name. */
     data object Tokens : Screen
+    /** Encode and decode: base64, hex, URL, JWT and more, with a history. */
+    data object Codec : Screen
+    data object Motion : Screen
+    /** Settings → Look → Sky time: the sky kept at one time of day. */
+    data object SkyTime : Screen
 }
 
 /**
@@ -201,6 +208,10 @@ class AppState(val platform: Platform) {
     val testingMode = platform.debugBuild
 
     init {
+        // What the user decided about a deleted Vercel project is kept in the settings, so it holds
+        // through a new sign-in, a lost sign-in file and every later look at Vercel.
+        vercel.settled = { settings.state.value.vercelSettled.toSet() }
+        vercel.onSettle = { keys -> settings.update { s -> s.copy(vercelSettled = (s.vercelSettled + keys).distinct()) } }
         if (testingMode) {
             vault.onOpened = { k -> platform.files.write(DEBUG_KEY, Vault.b64(k)); k.fill(0) }
             platform.files.read(DEBUG_KEY)?.let { runCatching { vault.unlockWithKey(Vault.unb64(it)) } }
@@ -238,6 +249,7 @@ class AppState(val platform: Platform) {
         when (s) {
             is Screen.RepoView -> addingTo?.takeIf { it.projectId == s.projectId } ?: AddTarget(s.projectId, "", "")
             is Screen.ProjectView -> AddTarget(s.id, "", "")
+            is Screen.ProjectMap -> AddTarget(s.id, "", "")
             else -> null
         }
     }
@@ -267,6 +279,7 @@ class AppState(val platform: Platform) {
             is Screen.EnvView -> s.id
             is Screen.KeystoreView -> s.id
             is Screen.ProjectView -> s.id
+            is Screen.ProjectMap -> s.id
             else -> null
         }?.let { settings.used(it) }
     }
@@ -307,9 +320,33 @@ class AppState(val platform: Platform) {
     /** The app left the screen (Android onStop, desktop window lost focus or minimised). */
     fun onBackground() { if (wentAway == null) wentAway = nowMillis() }
 
+    /**
+     * Goes up each time the user comes back to the app (opened again, or the phone unlocked into it).
+     * The unlock screen watches it to open the fingerprint prompt by itself. Only a real return counts:
+     * the fingerprint prompt's own dialog never calls [onBackground], so closing it can't reopen it.
+     */
+    var returns by mutableStateOf(0)
+        private set
+
+    /**
+     * Locked with the Lock button. The fingerprint prompt then waits for the user to tap it, and only
+     * opens by itself again once the app is left and opened again.
+     */
+    var lockedByHand by mutableStateOf(false)
+        private set
+
+    /** The Lock button: locks now, without the fingerprint prompt popping straight back up. */
+    fun lockNow() {
+        if (!vault.unlocked.value) return
+        lock()
+        lockedByHand = true
+    }
+
     fun onForeground() {
         val away = wentAway ?: return
         wentAway = null
+        lockedByHand = false
+        returns++
         if (testingMode) return
         val limit = settings.state.value.autoLockSeconds * 1000L
         if (nowMillis() - away >= limit) lock()
@@ -335,6 +372,10 @@ class AppState(val platform: Platform) {
 
     fun lock() {
         if (!vault.unlocked.value) return
+        lockedByHand = false
+        cancelJobs()
+        fetched.clear()
+        repoLoads.clear()
         vault.lock()
         account.forget()
         github.forget()
@@ -582,15 +623,96 @@ class AppState(val platform: Platform) {
         if (!vault.unlocked.value) return false
         val now = vault.logins.value.firstOrNull { it.id == loginId } ?: return false
         if (now.iconId.isNotEmpty()) return false
-        val icon = vault.saveIcon(png, com.arkhins.akashic.dev.SiteIcons.host(now.url) ?: "website")
+        val icon = vault.saveIcon(png, com.arkhins.akashic.dev.SiteIcons.host(now.url) ?: "website", fetched = true)
         vault.saveLogin(now.copy(iconId = icon.id))
         return true
     }
 
+    /**
+     * The short message. It is shown from the app's own scope, not [scope]: a message sent as its page is
+     * left (a save that finishes after a back) still shows. [scope] stays for the callers that pass one.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun say(scope: CoroutineScope, message: String) {
-        scope.launch {
+        appScope.launch(jobDispatcher) {
             snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar(message)
+        }
+    }
+
+    // ---- work that outlives its page ----
+    // A page that starts a push, a sync or an import with its own coroutine scope loses the work when
+    // the user leaves: the page is gone, the scope is cancelled. [run] keeps the work on the app instead.
+
+    /** Where [run] puts its work: the UI thread, so state writes stay where they were. Tests swap it. */
+    var jobDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Main
+
+    private val jobs = HashMap<String, kotlinx.coroutines.Job>()
+    private var runningKeys by mutableStateOf(emptySet<String>())
+
+    /** True while the job started under [key] is still going: what a page shows as busy, also after coming back. */
+    fun isRunning(key: String): Boolean = key in runningKeys
+
+    /** True while any job whose key starts with [prefix] is going. */
+    fun isRunningAny(prefix: String): Boolean = runningKeys.any { it.startsWith(prefix) }
+
+    /**
+     * Runs [block] on the app, not on the page, so it carries on when the user goes elsewhere. A second
+     * start under the same [key] while the first is going does nothing and returns the running job. When it
+     * ends, [done] (if given) is shown as the short message; if it throws, the message is [failed] and the
+     * reason. It is cancelled, quietly, when the vault locks.
+     */
+    fun run(key: String, done: String? = null, failed: String? = null, block: suspend () -> Unit): kotlinx.coroutines.Job {
+        jobs[key]?.takeIf { it.isActive }?.let { return it }
+        val job = appScope.launch(jobDispatcher, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                block()
+                if (done != null) say(appScope, done)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                say(appScope, (failed ?: "That didn't finish") + (e.message?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""))
+            }
+        }
+        jobs[key] = job
+        runningKeys = runningKeys + key
+        job.invokeOnCompletion {
+            if (jobs[key] === job) jobs.remove(key)
+            runningKeys = runningKeys - key
+        }
+        job.start()
+        return job
+    }
+
+    /** Stops every [run] job: the vault locked, and none of them may write to it now. */
+    fun cancelJobs() {
+        jobs.values.toList().forEach { it.cancel() }
+    }
+
+    /** A service was signed out of: its running jobs stop and what they fetched goes, so another account never sees it. */
+    fun signedOutOf(prefix: String) {
+        jobs.entries.filter { it.key.startsWith(prefix) }.forEach { it.value.cancel() }
+        fetched.keys.filter { it.startsWith(prefix) }.forEach { fetched.remove(it) }
+        if (prefix == "github") repoLoads.clear()
+    }
+
+    /**
+     * What a fetch brought back (a list of projects, of repos), kept here and not in the page, so a page
+     * that is left while it loads finds the answer when you come back. Emptied when the vault locks.
+     */
+    val fetched = androidx.compose.runtime.mutableStateMapOf<String, Any>()
+
+    /** The account's repos as last read, so the Repos pages find them again (with and without release marks). */
+    val repoLoads = HashMap<Boolean, com.arkhins.akashic.ui.screens.RepoLoad>()
+
+    /** A page's `by` property over [fetched]: null until a fetch has answered; set null to clear it. */
+    fun <T : Any> fetchedState(key: String) = Fetched<T>(this, key)
+
+    class Fetched<T : Any>(private val state: AppState, private val key: String) {
+        @Suppress("UNCHECKED_CAST")
+        operator fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T? = state.fetched[key] as? T
+        operator fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: T?) {
+            if (value == null) state.fetched.remove(key) else state.fetched[key] = value
         }
     }
 
@@ -599,6 +721,9 @@ class AppState(val platform: Platform) {
 
     /** The "How Akashic works" sheet is open. */
     var tutorial by mutableStateOf(false)
+
+    /** While the Sky time clock turns: the minute the sky shows, before it is saved. */
+    var skyPreview by mutableStateOf<Int?>(null)
 
     /**
      * Once after each update, once the vault is open: "Akashic updated" with a What's new button. A fresh

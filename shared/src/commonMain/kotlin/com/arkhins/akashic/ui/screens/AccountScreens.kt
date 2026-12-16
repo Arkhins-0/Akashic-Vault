@@ -1,5 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -133,7 +135,7 @@ private fun SignedOut(state: AppState) {
                 if (mode == Mode.CREATE) state.account.create(email, password) else state.account.signIn(email, password)
                 password = ""; confirm = ""
             } catch (e: AuthException) {
-                error = e.error.text
+                error = e.text
             } finally {
                 busy = false
             }
@@ -161,7 +163,7 @@ private fun SignedOut(state: AppState) {
                             val token = google(googleClient)
                             if (token != null) state.account.signInWithGoogle(token)
                         } catch (e: AuthException) {
-                            error = e.error.text
+                            error = e.text
                         } catch (e: Exception) {
                             error = "Google sign-in didn't work on this device. Try again, or use your email and password."
                         } finally {
@@ -169,7 +171,7 @@ private fun SignedOut(state: AppState) {
                         }
                     }
                 },
-                modifier = FormPadding.fillMaxWidth().heightIn(min = 52.dp),
+                modifier = FormPadding.sinkAway().fillMaxWidth().heightIn(min = 52.dp),
                 shape = CircleShape,
             ) {
                 Icon(com.arkhins.akashic.ui.components.Brands.Google, null, Modifier.size(20.dp))
@@ -214,7 +216,7 @@ private fun SignedOut(state: AppState) {
                         state.account.sendPasswordReset(email)
                         info = "If there's an account for ${email.trim()}, a reset link is on its way. Open it, choose a new password, then sign in here."
                     } catch (e: AuthException) {
-                        error = e.error.text
+                        error = e.text
                     } finally { busy = false }
                 }
             }, Modifier.padding(horizontal = 12.dp), enabled = !busy) { Text("Forgot your password?", style = MaterialTheme.typography.titleSmall) }
@@ -250,7 +252,7 @@ private fun Unverified(state: AppState, email: String) {
                     try {
                         if (!state.account.checkVerified()) message = "Not verified yet. Open the link in the email first, and check the spam folder too." to false
                     } catch (e: AuthException) {
-                        message = e.error.text to false
+                        message = e.text to false
                     } finally { busy = false }
                 }
             }
@@ -263,7 +265,7 @@ private fun Unverified(state: AppState, email: String) {
                             state.account.resendVerification()
                             message = "Sent again to $email." to true
                         } catch (e: AuthException) {
-                            message = e.error.text to false
+                            message = e.text to false
                         } finally { busy = false }
                     }
                 },
@@ -276,7 +278,7 @@ private fun Unverified(state: AppState, email: String) {
         }
     }) {
         Header(state, "Account", "Check your email", null, Icons.Rounded.MarkEmailUnread)
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).softCard(Tint.API).padding(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().softCard(Tint.API).padding(16.dp)) {
             Text("WE SENT A LINK TO", style = MaterialTheme.typography.labelSmall, color = Tint.API.color)
             Spacer(Modifier.height(2.dp))
             Text(email, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
@@ -311,9 +313,9 @@ private fun SignedIn(state: AppState, email: String, name: String = "") {
             row { LinkRow(Icons.Rounded.Password, Tint.API, "Account password", "Not your master password") { changing = true } }
             row {
                 LinkRow(Icons.Rounded.LockReset, Tint.API, "Email me a reset link") {
-                    scope.launch {
-                        try { state.account.sendPasswordReset(email); state.say(scope, "Reset link sent to $email") }
-                        catch (e: AuthException) { state.say(scope, e.error.text) }
+                    state.run("account-reset") {
+                        try { state.account.sendPasswordReset(email); state.say(state.appScope, "Reset link sent to $email") }
+                        catch (e: AuthException) { state.say(state.appScope, e.text) }
                     }
                 }
             }
@@ -335,11 +337,11 @@ private fun SignedIn(state: AppState, email: String, name: String = "") {
         ) {
             confirmDelete = false
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            scope.launch {
+            state.run("account-delete") {
                 try {
                     runCatching { state.sync.deleteCloudCopy() }
-                    state.account.deleteAccount(); state.say(scope, "Account deleted")
-                } catch (e: AuthException) { state.say(scope, e.error.text) }
+                    state.account.deleteAccount(); state.say(state.appScope, "Account deleted")
+                } catch (e: AuthException) { state.say(state.appScope, e.text) }
             }
         }
     }
@@ -367,7 +369,7 @@ private fun ChangeAccountPasswordSheet(state: AppState, onDismiss: () -> Unit) {
                     state.account.changePassword(password)
                     close { state.say(scope, "Account password changed") }
                 } catch (e: AuthException) {
-                    error = e.error.text
+                    error = e.text
                 } finally { busy = false }
             }
         }
@@ -402,7 +404,7 @@ private fun SyncSection(state: AppState) {
     val sync by state.sync.state.collectAsState()
     val scope = rememberCoroutineScope()
     var password by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    val busy = state.isRunning("account-join")
     var error by remember { mutableStateOf<String?>(null) }
     Section("Sync")
     when (val s = sync) {
@@ -414,10 +416,10 @@ private fun SyncSection(state: AppState) {
             Group { row { FormSecret(Icons.Rounded.Lock, Tint.API, "The cloud vault's master password", password, { password = it; error = null }, error = error, imeAction = ImeAction.Done) } }
             Column(FormPadding.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 BusyButton("Use the cloud vault", busy, enabled = password.isNotEmpty()) {
-                    busy = true; error = null
-                    scope.launch {
-                        val ok = runCatching { state.sync.joinCloudVault(password) }.getOrElse { false }
-                        busy = false
+                    error = null
+                    val pw = password
+                    state.run("account-join") {
+                        val ok = runCatching { state.sync.joinCloudVault(pw) }.getOrElse { false }
                         if (ok) {
                             password = ""
                             state.github.resave()
@@ -429,8 +431,8 @@ private fun SyncSection(state: AppState) {
                             state.firebase.resave()
                             // The fingerprint key held the old vault key.
                             state.platform.biometrics?.takeIf { it.isOn() }?.let {
-                                it.turnOff(); state.say(scope, "Done. Turn fingerprint unlock on again in Security.")
-                            } ?: state.say(scope, "This device now uses the cloud vault")
+                                it.turnOff(); state.say(state.appScope, "Done. Turn fingerprint unlock on again in Security.")
+                            } ?: state.say(state.appScope, "This device now uses the cloud vault")
                         } else error = "That password doesn't open the cloud vault."
                     }
                 }
@@ -447,7 +449,7 @@ private fun SyncSection(state: AppState) {
             Group {
                 row {
                     LinkRow(Icons.Rounded.CloudSync, if (s is com.arkhins.akashic.sync.SyncState.Failed) Tint.DANGER else Tint.API, "Sync now", line) {
-                        scope.launch { state.sync.syncNow() }
+                        state.run("sync") { state.sync.syncNow() }
                     }
                 }
             }

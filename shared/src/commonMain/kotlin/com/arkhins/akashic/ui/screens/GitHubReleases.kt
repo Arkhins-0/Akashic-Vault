@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -155,7 +156,7 @@ internal fun LatestReleaseSection(state: AppState, fullName: String) {
 private fun LatestCard(fullName: String, r: GitHubRelease, latest: Boolean, onMore: () -> Unit) {
     val uri = LocalUriHandler.current
     val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).softCard(RELEASE)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().softCard(RELEASE)) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onMore).padding(start = 14.dp, end = 8.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             TintTile(Icons.Rounded.NewReleases, RELEASE, 48.dp)
             Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

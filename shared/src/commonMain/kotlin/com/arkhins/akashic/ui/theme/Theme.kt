@@ -86,6 +86,18 @@ private val palettes = mapOf(
     ),
 )
 
+/**
+ * The big card at the top of Home: the theme's deep accent, brightening to the right. White text
+ * reads on all of it, in light and dark. Iris keeps its own indigo-to-violet.
+ */
+fun heroGradient(id: ThemeId): List<Color> {
+    if (id == ThemeId.IRIS) return listOf(Color(0xFF5B5FEF), Color(0xFF8B7CF6), Color(0xFFA78BFA))
+    val p = palettes.getValue(id)
+    val deep = Color(p.light.primary)
+    val pale = Color(p.dark.primary)
+    return listOf(deep, androidx.compose.ui.graphics.lerp(deep, pale, 0.32f), androidx.compose.ui.graphics.lerp(deep, pale, 0.5f))
+}
+
 /** The accent swatch shown in the theme picker. */
 fun themeSwatch(id: ThemeId, dark: Boolean): Color =
     palettes.getValue(id).let { Color(if (dark) it.dark.primary else it.light.primary) }
@@ -185,6 +197,8 @@ fun AkashicTheme(
     dynamicColors: (@Composable (Boolean) -> ColorScheme)?,
     /** Another font for the whole app: the Windows app uses the system's own. Null keeps Plus Jakarta Sans. */
     font: FontFamily? = null,
+    /** The living sky's tone when it shows behind the pages, 0 night to 1 day: the cards become glass over it. */
+    sky: Float? = null,
     content: @Composable () -> Unit,
 ) {
     val dark = when (settings.darkMode) {
@@ -192,11 +206,17 @@ fun AkashicTheme(
         DarkMode.DARK -> true
         DarkMode.LIGHT -> false
     }
-    val scheme = if (settings.materialYou && dynamicColors != null) {
-        dynamicColors(dark).let { if (dark && settings.oled) it.oled() else it }
-    } else {
-        arkhimeColors(settings.theme, dark, settings.oled)
+    val you = settings.materialYou && dynamicColors != null
+    val scheme = when {
+        sky != null -> com.arkhins.akashic.ui.skyScheme(
+            if (you) dynamicColors!!(false) else arkhimeColors(settings.theme, false, false),
+            if (you) dynamicColors!!(true) else arkhimeColors(settings.theme, true, false),
+            sky,
+        )
+        you -> dynamicColors!!(dark).let { if (dark && settings.oled) it.oled() else it }
+        else -> arkhimeColors(settings.theme, dark, settings.oled)
     }
+    SystemBars(if (sky != null) sky < 0.5f else dark)
     MaterialTheme(colorScheme = scheme, typography = arkhimeTypography(font), content = content)
 }
 

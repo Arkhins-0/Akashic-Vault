@@ -125,7 +125,7 @@ object Telegram {
         val res = try {
             http.post("https://api.telegram.org/bot${token.trim()}/$method", "{}")
         } catch (e: Exception) {
-            throw Problem("Couldn't reach Telegram. Check the connection and try again.")
+            throw Problem(com.arkhins.akashic.sync.requestFailed("Telegram", e))
         }
         val body = runCatching { json.parseToJsonElement(res.body).jsonObject }.getOrNull()
             ?: throw Problem("Telegram sent back something unexpected (HTTP ${res.status}).")

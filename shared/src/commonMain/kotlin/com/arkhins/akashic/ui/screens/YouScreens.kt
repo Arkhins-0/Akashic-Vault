@@ -1,7 +1,10 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
+import com.arkhins.akashic.ui.components.sinkAway
 import com.arkhins.akashic.ui.components.TintTile
 import com.arkhins.akashic.ui.components.ItemCard
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Link
@@ -64,6 +67,9 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Smartphone
@@ -156,7 +162,7 @@ fun YouTab(state: AppState) {
             Stat(Icons.Rounded.LockClock, Tint.CODE, if (state.testingMode) "Off" else shortDelay(settings.autoLockSeconds, "Now"), "Auto-lock") { state.push(Screen.Security) },
         ), words = true)
         QuickActions(Tint.NEUTRAL, listOf(
-            QuickAction(Icons.Rounded.Lock, "Lock now") { state.lock() },
+            QuickAction(Icons.Rounded.Lock, "Lock now") { state.lockNow() },
             QuickAction(if (settings.hideCodes) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (settings.hideCodes) "Codes hidden" else "Codes shown",
                 if (settings.hideCodes) "Each code shows when tapped" else "Codes show on the Codes tab") { state.settings.update { it.copy(hideCodes = !it.hideCodes) } },
             QuickAction(Icons.Rounded.SystemUpdate, "Update", "Checks for a newer version") { check() },
@@ -174,6 +180,7 @@ fun YouTab(state: AppState) {
             }
             row { LinkRow(Icons.Rounded.Notifications, NT, "Notifications", "What Akashic tells you", value = if (state.unread > 0) "${state.unread} new" else null) { state.push(Screen.Notifications) } }
             row { LinkRow(Icons.Rounded.Palette, Tint.CLOUD, "Appearance", modeLabel(settings.darkMode), value = settings.theme.label) { state.push(Screen.Appearance) } }
+            row { LinkRow(Icons.Rounded.Vibration, Tint.RECOVERY, "Motion and haptics", motionLine(settings.growRows, settings.scrollHaptics)) { state.push(Screen.Motion) } }
             row { LinkRow(Icons.Rounded.Save, Tint.ENV, "Backup", "A file you keep somewhere safe", value = if (settings.lastBackupAt > 0) null else "Never") { state.push(Screen.Backup) } }
             row { LinkRow(Icons.Rounded.Key, Tint.RECOVERY, "Recovery kit", "Get back in without the password") { state.push(Screen.RecoveryKit) } }
             row { LinkRow(Icons.Rounded.CloudSync, Tint.API, "Account and sync", accountTitle.takeIf { it != "Sync" } ?: accountLine, value = syncedAt) { state.push(Screen.Account) } }
@@ -209,7 +216,7 @@ private fun HelpTiles(state: AppState) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         tiles.forEach { t ->
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(t.tint.soft)
+                Modifier.weight(1f).growIn().clip(RoundedCornerShape(18.dp)).background(t.tint.soft)
                     .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); t.onClick() }
                     .padding(vertical = 14.dp, horizontal = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -233,7 +240,7 @@ private class AboutLink(val icon: androidx.compose.ui.graphics.vector.ImageVecto
 private fun AboutCard(onNew: () -> Unit, links: List<AboutLink>) {
     val c = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(com.arkhins.akashic.ui.components.cardColor())) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().clip(RoundedCornerShape(20.dp)).background(com.arkhins.akashic.ui.components.cardColor())) {
         LinkRow(Icons.Rounded.NewReleases, Tint.CODE, "What's new", "You have ${com.arkhins.akashic.update.AppInfo.label()}", onClick = onNew)
         Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(c.outlineVariant))
         Row(Modifier.fillMaxWidth().padding(6.dp)) {
@@ -267,7 +274,7 @@ private fun ServiceGrid(tiles: List<com.arkhins.akashic.ui.components.GridTile>)
                     val lit = t.detail.startsWith("Signed in")
                     Column(
                         Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
-                            .then(if (lit) Modifier.softCard(t.tint, RoundedCornerShape(18.dp)) else Modifier.background(c.surfaceContainerLow))
+                            .then(if (lit) Modifier.growIn().softCard(t.tint, RoundedCornerShape(18.dp)) else Modifier.background(c.surfaceContainerLow))
                             .clickable(onClick = t.onClick).padding(vertical = 14.dp, horizontal = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -354,6 +361,19 @@ fun AppearanceScreen(state: AppState) {
             row { FormChoice(Icons.Rounded.DarkMode, Tint.CLOUD, "Mode", DarkMode.entries.map { it to modeLabel(it) }, s.darkMode) { m -> state.settings.update { it.copy(darkMode = m) } } }
             row { FormToggle(Icons.Rounded.Smartphone, Tint.CLOUD, "OLED black", s.oled) { on -> state.settings.update { it.copy(oled = on) } } }
         }
+        Section("Living sky")
+        Group {
+            row { FormToggle(Icons.Rounded.WbTwilight, Tint.CLOUD, "Sky behind the pages", s.sky, detail = "Hills, sun, moon and stars that follow the time of day") { on -> state.settings.update { it.copy(sky = on) } } }
+            if (s.sky) row {
+                FormChoice(Icons.Rounded.Layers, Tint.CLOUD, "Where", listOf(0 to "Unlock", 1 to "Main tabs", 2 to "Every page"), s.skyScope) { v -> state.settings.update { it.copy(skyScope = v) } }
+            }
+            if (s.sky) row {
+                LinkRow(
+                    if (s.skyMinute >= 0 && skyPhase(s.skyMinute) == "Night") Icons.Rounded.DarkMode else Icons.Rounded.Schedule,
+                    Tint.CLOUD, "Time", if (s.skyMinute >= 0) "Always ${skyClock(s.skyMinute)}" else "Follows the clock",
+                ) { state.push(com.arkhins.akashic.ui.Screen.SkyTime) }
+            }
+        }
     }
 }
 
@@ -426,7 +446,7 @@ fun SecurityScreen(state: AppState) {
             },
             style = MaterialTheme.typography.bodySmall,
             color = if (s.valueView == SettingsStore.VALUES_ALL) Tint.DANGER.ink else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp),
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp).sinkAway(),
         )
         Spacer(Modifier.height(14.dp))
         Group { row { LinkRow(Icons.Rounded.DeleteForever, Tint.DANGER, "Erase this vault", danger = true) { confirmErase = true } } }

@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.SkeletonRows
+import com.arkhins.akashic.ui.components.sinkAway
 import com.arkhins.akashic.ui.components.RefreshAction
 import com.arkhins.akashic.ui.components.Section
 import com.arkhins.akashic.sync.GitHubBranch
@@ -98,22 +99,25 @@ class RepoLoad {
 
 @Composable
 fun rememberRepos(state: AppState, releases: Boolean = false): RepoLoad {
-    val load = remember { RepoLoad() }
+    // Kept on the app and read on the app: leaving while it loads doesn't lose the list.
+    val load = remember { state.repoLoads.getOrPut(releases) { RepoLoad() } }
     LaunchedEffect(load.round) {
-        val token = state.github.token()
-        val client = state.github.client
-        if (token == null || client == null) { load.error = "Sign in to GitHub first."; return@LaunchedEffect }
-        load.error = null
-        try {
-            val all = client.repos(token)
-            load.repos = all.repos; load.hidden = all.hidden; load.more = all.more
-            state.github.keepRepos(all.repos)
-        } catch (e: GitHubException) { load.error = e.message }
-        // The release marks are extra: when GitHub won't give them the list still stands.
-        if (releases && load.error == null) {
-            try { load.releases = client.latestReleases(token) } catch (_: GitHubException) {}
+        state.run("github-repos:$releases") {
+            val token = state.github.token()
+            val client = state.github.client
+            if (token == null || client == null) { load.error = "Sign in to GitHub first."; return@run }
+            load.error = null
+            try {
+                val all = client.repos(token)
+                load.repos = all.repos; load.hidden = all.hidden; load.more = all.more
+                state.github.keepRepos(all.repos)
+            } catch (e: GitHubException) { load.error = e.message }
+            // The release marks are extra: when GitHub won't give them the list still stands.
+            if (releases && load.error == null) {
+                try { load.releases = client.latestReleases(token) } catch (_: GitHubException) {}
+            }
+            state.github.refreshAccess()
         }
-        state.github.refreshAccess()
     }
     return load
 }
@@ -214,7 +218,7 @@ fun GitHubReposScreen(state: AppState) {
                     Stat(Icons.Rounded.Folder, Tint.PROJECT, "$used", "In projects"),
                 ))
                 RepoNotes(state, load)
-                VaultTextField(filter, { filter = it }, "Search repos", FormPadding.padding(top = 8.dp, bottom = 8.dp))
+                VaultTextField(filter, { filter = it }, "Search repos", FormPadding.padding(top = 8.dp, bottom = 8.dp).sinkAway())
                 ChipRow(FormPadding.padding(bottom = 8.dp)) {
                     Chip("All", selected = onlyPrivate == null && inProject == null, onClick = { onlyPrivate = null; inProject = null })
                     Chip("Private", selected = onlyPrivate == true, onClick = { onlyPrivate = if (onlyPrivate == true) null else true })
@@ -339,7 +343,7 @@ fun GitHubRepoScreen(state: AppState, fullName: String) {
                 ReleasesSection(r?.fullName ?: fullName, releases, more = (releases?.size ?: 0) >= GitHubClient.RELEASES_READ)
                 RepoChecksSection(state, r?.fullName ?: fullName, holders)
                 LayerHeader(Icons.Rounded.AccountTree, GH, "Branches")
-                if (list.size > 8) VaultTextField(filter, { filter = it }, "Search branches", FormPadding.padding(bottom = 8.dp))
+                if (list.size > 8) VaultTextField(filter, { filter = it }, "Search branches", FormPadding.padding(bottom = 8.dp).sinkAway())
                 val shown = list.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
                 Group {
                     shown.forEach { b -> row { BranchRow(b, b.name == r?.defaultBranch) { runCatching { uri.openUri("https://github.com/$fullName/tree/" + b.name) } } } }

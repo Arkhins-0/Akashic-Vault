@@ -121,7 +121,7 @@ fun FormatChoice(selected: String, current: String?, onSelect: (String) -> Unit)
 fun KeystoreFormatSheet(state: com.arkhins.akashic.ui.AppState, ks: KeystoreItem, onDismiss: () -> Unit, onConverted: (String) -> Unit) {
     var target by remember { mutableStateOf(ks.format) }
     var fileName by remember { mutableStateOf(ks.fileName) }
-    var busy by remember { mutableStateOf(false) }
+    val busy = state.isRunning("keystore-convert:${ks.id}")
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -151,13 +151,13 @@ fun KeystoreFormatSheet(state: com.arkhins.akashic.ui.AppState, ks: KeystoreItem
                 Modifier.fillMaxWidth(), enabled = !busy && fileNameError(fileName) == null,
             ) {
                 if (target == ks.format) { close {}; return@MainButton }
-                busy = true
-                scope.launch {
-                    val result = convertKeystore(Vault.unb64(ks.file), ks.storePassword, ownKeyPasswords.associate { it.alias to it.keyPassword }, target)
-                    busy = false
-                    if (result == null) { failed = true; return@launch }
+                val ownPasswords = ownKeyPasswords.associate { it.alias to it.keyPassword }
+                val fileNameNow = fileName.trim()
+                state.run("keystore-convert:${ks.id}") {
+                    val result = convertKeystore(Vault.unb64(ks.file), ks.storePassword, ownPasswords, target)
+                    if (result == null) { failed = true; state.say(state.appScope, "Couldn't convert ${ks.name}. Nothing was changed."); return@run }
                     val (bytes, opened) = result
-                    state.vault.saveKeystore(ks.copy(format = opened.format, file = Vault.b64(bytes), aliases = opened.aliases, fileName = fileName.trim()))
+                    state.vault.saveKeystore(ks.copy(format = opened.format, file = Vault.b64(bytes), aliases = opened.aliases, fileName = fileNameNow))
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     close { onConverted(opened.format) }
                 }

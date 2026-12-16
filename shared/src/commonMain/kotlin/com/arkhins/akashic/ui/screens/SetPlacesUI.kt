@@ -1,5 +1,8 @@
 package com.arkhins.akashic.ui.screens
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -240,7 +243,8 @@ fun EntrySheet(
                 Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Value", style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
-                        BareField(
+                        // Numbered lines, about 13 in sight; a longer value scrolls inside.
+                        Box(Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState())) { BareField(
                             value, { typed ->
                                 // A whole file pasted before any name: a google-services.json becomes its values, a key file gets its name.
                                 val file = if (key.isBlank() && typed.length > 40) com.arkhins.akashic.dev.Pasted.whole(service, isSecret, typed)?.entries else null
@@ -251,9 +255,9 @@ fun EntrySheet(
                                 }
                             }, "Value",
                             style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                            singleLine = !shown, maxLines = 10,
+                            singleLine = !shown, maxLines = 10, numbered = true,
                             visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
-                        )
+                        ) }
                     }
                     IconButton({ shown = !shown }) {
                         Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (shown) "Hide" else "Show", Modifier.size(20.dp), tint = c.onSurfaceVariant)

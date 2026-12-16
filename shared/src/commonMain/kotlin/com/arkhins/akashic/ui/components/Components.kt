@@ -150,7 +150,7 @@ fun SettingsRow(
     Row(
         Modifier
             .fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp)
-            .clip(RoundedCornerShape(20.dp)).background(cardColor())
+            .growIn().clip(RoundedCornerShape(20.dp)).background(cardColor())
             .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier)
             .alpha(if (enabled) 1f else 0.45f)
             .heightIn(min = 60.dp).padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),

@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import androidx.compose.material.icons.rounded.ExpandLess
+import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.mutableStateMapOf
 
@@ -121,6 +122,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.arkhins.akashic.dev.EnvFormat
 import com.arkhins.akashic.dev.EnvFormats
 import com.arkhins.akashic.dev.EnvParser
@@ -650,7 +652,7 @@ fun EnvViewScreen(state: AppState, id: String) {
                     }
                     Text(
                         "The .env names start with $prefix", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = FormPadding.padding(top = 6.dp),
+                        modifier = FormPadding.padding(top = 6.dp).sinkAway(),
                     )
                 }
                 Entries("Config", plain, add = false)
@@ -806,21 +808,12 @@ internal fun EntryRow(e: EnvEntry, showTargets: Boolean, tint: Tint, onOpen: () 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 4.dp)) {
-            // The name gets the whole line, cut in the middle so its end still shows.
-            Text(
-                com.arkhins.akashic.dev.Cut.middle(e.key, 34), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
-                color = tint.color, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(3.dp))
-            // The value, then what there is to know about it as small marks; the rest is a tap away.
+            // The name, cut in the middle so its end still shows, then what there is to know about
+            // the value as small marks; the value gets the whole width under them.
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    when { e.value.isEmpty() -> "Empty"; shown -> e.value; else -> "•".repeat(minOf(e.value.length, 12).coerceAtLeast(6)) },
-                    style = if (revealed) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyLarge,
-                    color = if (e.value.isEmpty()) c.onSurfaceVariant else c.onSurface,
-                    maxLines = if (revealed) 8 else if (shown) 2 else 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    com.arkhins.akashic.dev.Cut.middle(e.key, 34), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+                    color = tint.color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 if (e.gone) RowMark("Removed", Tint.DANGER)
                 else if (e.secret && e.value.isEmpty()) RowMark("No value", Tint.API)
@@ -830,6 +823,20 @@ internal fun EntryRow(e: EnvEntry, showTargets: Boolean, tint: Tint, onOpen: () 
                 if (e.only == EnvEntry.HOSTING) RowMark("Vercel only", Tint.NEUTRAL, Brands.Vercel, "For the hosting, not GitHub Actions")
                 // The same value is kept in this many other places; its sheet lists them.
                 if (also > 0) RowMark("$also more", tint, Icons.Rounded.Link, "Also in $also other ${if (also == 1) "place" else "places"}")
+            }
+            Spacer(Modifier.height(4.dp))
+            when {
+                e.value.isEmpty() -> Text("Empty", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
+                // Shown, a value of several lines (a key file, a certificate) gets numbered lines.
+                shown && e.value.contains('\n') -> com.arkhins.akashic.ui.components.LinedText(
+                    e.value, MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 17.sp), c.onSurface,
+                    maxLines = if (revealed) 13 else 3,
+                )
+                else -> Text(
+                    if (shown) e.value else "•".repeat(minOf(e.value.length, 12).coerceAtLeast(6)),
+                    style = if (revealed) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyLarge,
+                    color = c.onSurface, maxLines = if (revealed) 8 else if (shown) 2 else 1, overflow = TextOverflow.Ellipsis,
+                )
             }
             if (showTargets) {
                 Text(
@@ -883,10 +890,10 @@ internal fun ValueSheet(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (e.comment.isNotEmpty()) Text(e.comment, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
             if (tag != null) Chip(tag, tint, maxLines = 2)
-            Text(
+            com.arkhins.akashic.ui.components.LinedText(
                 when { e.value.isEmpty() -> "Empty"; shown -> e.value; else -> "•".repeat(minOf(e.value.length, 24).coerceAtLeast(6)) },
-                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                color = if (e.value.isEmpty()) c.onSurfaceVariant else c.onSurface,
+                MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                if (e.value.isEmpty()) c.onSurfaceVariant else c.onSurface,
                 // A long value, like a whole JSON file, is shown in full and scrolls inside its own box.
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh)
                     .heightIn(max = 280.dp).verticalScroll(rememberScrollState()).padding(14.dp),
@@ -1235,7 +1242,11 @@ fun EnvEditScreen(state: AppState, id: String?, kindId: String = "env", projectI
         ) {
             // A GitHub, Vercel, Firebase or Windows set wears that logo, so only .env files and other
             // services get to pick one; a set that was given a picture anyway can still change or drop it.
-            if (service == Service.ENV || service == Service.OTHER || iconId.isNotEmpty()) HeaderTile(state, iconId, name.ifBlank { service.label }, service.tint, service.icon()) { iconId = it }
+            // "Other" wears the typed service's logo (Render, Railway, Fly…) until a picture is picked.
+            if (service == Service.ENV || service == Service.OTHER || iconId.isNotEmpty()) HeaderTile(
+                state, iconId, if (service == Service.OTHER) serviceName.ifBlank { name.ifBlank { service.label } } else name.ifBlank { service.label },
+                service.tint, (if (service == Service.OTHER) Brands.of(serviceName) ?: Brands.of(name) else null) ?: service.icon(),
+            ) { iconId = it }
             else HeaderTile(state, "", name, service.tint, service.icon())
         }
 
@@ -1243,7 +1254,7 @@ fun EnvEditScreen(state: AppState, id: String?, kindId: String = "env", projectI
         var choosingProject by remember { mutableStateOf(false) }
         Group {
             if (service == Service.OTHER) row {
-                FormRow(Icons.Rounded.Cloud, service.tint, "Service") { BareField(serviceName, { serviceName = it }, "Netlify, Supabase…", capitalization = KeyboardCapitalization.Words) }
+                FormRow(Brands.of(serviceName) ?: Icons.Rounded.Cloud, service.tint, "Service") { BareField(serviceName, { serviceName = it }, "Netlify, Supabase…", capitalization = KeyboardCapitalization.Words) }
             }
             row {
                 FormRow(service.icon(), service.tint, service.nameLabel) {
@@ -1504,7 +1515,7 @@ private fun PrefixHeader(prefix: String, members: List<EnvEntry>, open: Boolean,
 /** One quiet line under a heading with nothing below it: "None yet", "No rows". */
 @Composable
 internal fun QuietLine(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp))
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp).sinkAway())
 }
 
 

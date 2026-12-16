@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.SkeletonRows
+import com.arkhins.akashic.ui.components.sinkAway
 import com.arkhins.akashic.ui.components.RefreshAction
 import androidx.compose.material.icons.rounded.DeleteOutline
 import kotlinx.coroutines.async
@@ -181,29 +182,28 @@ fun VercelScreen(state: AppState) {
 /** Sign in with a token: pasted, or on a computer the one the Vercel CLI saved. */
 @Composable
 private fun VercelSignIn(state: AppState) {
-    var busy by remember { mutableStateOf(false) }
+    val busy = state.isRunning("vercel-signin")
     var error by remember { mutableStateOf<String?>(null) }
     var tokenSheet by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
     val cli = state.platform.vercelCli
 
     fun useCli() {
         val ask = cli ?: return
         if (busy) return
-        busy = true; error = null
-        scope.launch {
-            try {
+        error = null
+        state.run("vercel-signin") {
+            run {
                 when (val t = ask()) {
                     CliToken.NoCli -> error = "The Vercel CLI isn't signed in on this computer. Run vercel login, then try again."
                     CliToken.SignedOut -> error = "The Vercel CLI isn't signed in. Run vercel login, then try again."
                     is CliToken.Found -> when (val r = state.vercel.signInWithToken(t.token, "cli")) {
                         is SignInResult.Done -> state.say(state.appScope, "Signed in to Vercel as ${r.login}")
-                        is SignInResult.Failed -> error = r.message
+                        is SignInResult.Failed -> { error = r.message; state.say(state.appScope, r.message) }
                         else -> {}
                     }
                 }
-            } finally { busy = false }
+            }
         }
     }
 
@@ -225,20 +225,18 @@ private fun VercelSignIn(state: AppState) {
 @Composable
 private fun VercelTokenSheet(state: AppState, onDismiss: () -> Unit) {
     var token by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    val busy = state.isRunning("vercel-token")
     var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     fun signIn() {
         if (busy || token.isBlank()) return
-        busy = true; error = null
-        scope.launch {
-            try {
-                when (val r = state.vercel.signInWithToken(token)) {
-                    is SignInResult.Done -> { state.say(state.appScope, "Signed in to Vercel as ${r.login}"); onDismiss() }
-                    is SignInResult.Failed -> error = r.message
-                    else -> {}
-                }
-            } finally { busy = false }
+        error = null
+        val typed = token
+        state.run("vercel-token") {
+            when (val r = state.vercel.signInWithToken(typed)) {
+                is SignInResult.Done -> { state.say(state.appScope, "Signed in to Vercel as ${r.login}"); onDismiss() }
+                is SignInResult.Failed -> { error = r.message; state.say(state.appScope, r.message) }
+                else -> {}
+            }
         }
     }
     KitSheet("Vercel token", VC, Icons.Rounded.Key, onDismiss) { _ ->
@@ -252,7 +250,7 @@ private fun VercelTokenSheet(state: AppState, onDismiss: () -> Unit) {
 /** Signed in: the account or team, then every project with how its latest deployment went. */
 @Composable
 private fun VercelProjects(state: AppState, s: VercelState.SignedIn) {
-    var projects by remember(s.teamId) { mutableStateOf<List<VercelProject>?>(null) }
+    var projects by state.fetchedState<List<VercelProject>>("vercel-projects:${s.teamId}")
     var teams by remember { mutableStateOf<List<VercelTeam>>(emptyList()) }
     var error by remember(s.teamId) { mutableStateOf<String?>(null) }
     var round by remember { mutableStateOf(0) }
@@ -262,16 +260,19 @@ private fun VercelProjects(state: AppState, s: VercelState.SignedIn) {
     val sets by state.vault.envFiles.collectAsState()
     val scope = rememberCoroutineScope()
 
+    // On the app, not the page: leaving while it loads doesn't lose the answer.
     LaunchedEffect(s.teamId, round) {
-        val c = state.vercel.client ?: return@LaunchedEffect
-        val t = state.vercel.token() ?: return@LaunchedEffect
-        error = null
-        val done = withTimeoutOrNull(45_000) {
-            val team = state.vercel.teamId()
-            try { projects = c.projects(t, team).also { l -> goneMessage(state.vercel.keepProjects(l, team))?.let { state.say(scope, it) } } } catch (e: VercelException) { error = e.message }
-            true
+        state.run("vercel-projects:${s.teamId}") {
+            val c = state.vercel.client ?: return@run
+            val t = state.vercel.token() ?: return@run
+            error = null
+            val done = withTimeoutOrNull(45_000) {
+                val team = state.vercel.teamId()
+                try { projects = c.projects(t, team).also { l -> goneMessage(state.vercel.keepProjects(l, team))?.let { state.say(state.appScope, it) } } } catch (e: VercelException) { error = e.message }
+                true
+            }
+            if (done == null) error = "Vercel is taking too long to answer. Tap Reload to try again."
         }
-        if (done == null) error = "Vercel is taking too long to answer. Tap Reload to try again."
     }
     LaunchedEffect(Unit) {
         val c = state.vercel.client ?: return@LaunchedEffect
@@ -304,7 +305,7 @@ private fun VercelProjects(state: AppState, s: VercelState.SignedIn) {
                     Stat(Icons.Rounded.CheckCircle, Tint.ENV, "${list.count { it.current?.status == DeployStatus.READY }}", "Live"),
                     Stat(Icons.Rounded.WarningAmber, Tint.DANGER, "${list.count { it.current?.status == DeployStatus.ERROR }}", "Failing"),
                 ))
-                if (list.size > 8) VaultTextField(filter, { filter = it }, "Search projects", FormPadding.padding(top = 8.dp, bottom = 8.dp))
+                if (list.size > 8) VaultTextField(filter, { filter = it }, "Search projects", FormPadding.padding(top = 8.dp, bottom = 8.dp).sinkAway())
                 LayerHeader(Icons.Rounded.RocketLaunch, VC, "Projects")
                 val shown = list.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
                 Group { shown.forEach { p -> row { ProjectRow(p) { state.push(Screen.VercelProjectView(p.id, p.name)) } } } }
@@ -312,9 +313,15 @@ private fun VercelProjects(state: AppState, s: VercelState.SignedIn) {
             }
         }
         // Projects that were here once: kept on record so a deletion is never silent.
-        if (gone.isNotEmpty()) {
+        // Ones still to settle are in red; ones already settled sit quietly below, asking nothing.
+        val (settled, open) = gone.partition { it.quiet }
+        if (open.isNotEmpty()) {
             LayerHeader(Icons.Rounded.DeleteOutline, Tint.DANGER, "Deleted on Vercel", "seen here before")
-            Group { gone.sortedByDescending { it.goneAt }.forEach { g -> row { LinkRow(Icons.Rounded.DeleteOutline, Tint.DANGER, g.name, goneLine(g, sets)) { state.push(Screen.VercelProjectView(g.id, g.name)) } } } }
+            Group { open.sortedByDescending { it.goneAt }.forEach { g -> row { LinkRow(Icons.Rounded.DeleteOutline, Tint.DANGER, g.name, goneLine(g, sets)) { state.push(Screen.VercelProjectView(g.id, g.name)) } } } }
+        }
+        if (settled.isNotEmpty()) {
+            LayerHeader(Icons.Rounded.CheckCircle, Tint.NEUTRAL, "Kept as deleted", "settled, not asked again")
+            Group { settled.sortedByDescending { it.goneAt }.forEach { g -> row { LinkRow(Icons.Rounded.CheckCircle, Tint.NEUTRAL, g.name, goneLine(g, sets)) { state.push(Screen.VercelProjectView(g.id, g.name)) } } } }
         }
     }
     if (confirmSignOut) {
@@ -322,7 +329,7 @@ private fun VercelProjects(state: AppState, s: VercelState.SignedIn) {
             "Sign out of Vercel?",
             if (state.vercel.signedInWith() == "cli") "The sign-in is removed from this device. The Vercel CLI stays signed in." else "The token is removed from this device. It still works until you delete it on vercel.com.",
             "Sign out", Icons.AutoMirrored.Rounded.Logout, danger = false, onCancel = { confirmSignOut = false },
-        ) { confirmSignOut = false; state.vercel.signOut() }
+        ) { confirmSignOut = false; state.vercel.signOut(); state.signedOutOf("vercel") }
     }
 }
 

@@ -33,6 +33,17 @@ class InspectTest {
         assertTrue(i.details.none { "PRIVATE" in it.second })
     }
 
+    @Test fun serviceAccountThatIsNotStrictJson() {
+        // Real line breaks inside the private key and a comma before the closing brace: still a key.
+        val loose = "{\"type\": \"service_account\", \"project_id\": \"zz-proj\",\n" +
+            "\"private_key\": \"-----BEGIN PRIVATE KEY-----\nMIIzzfake\n-----END PRIVATE KEY-----\n\",\n" +
+            "\"client_email\": \"zz@zz-proj.iam.gserviceaccount.com\",}"
+        val i = assertNotNull(Inspect.value(loose))
+        assertEquals("Service account key", i.kind)
+        assertTrue(("Project" to "zz-proj") in i.details)
+        assertTrue(i.details.none { "PRIVATE" in it.second })
+    }
+
     @Test fun serviceAccountAsBase64() {
         val b64 = Base64.Default.encode(account.encodeToByteArray())
         val i = assertNotNull(Inspect.value(b64))

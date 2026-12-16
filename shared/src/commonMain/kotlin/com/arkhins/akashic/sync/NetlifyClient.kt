@@ -84,17 +84,17 @@ class NetlifyClient(private val http: Http) {
         val r = try {
             http.request("GET", API + path, null, mapOf("Authorization" to "Bearer $token", "User-Agent" to GitHubClient.USER_AGENT), "application/json")
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            throw NetlifyException(0, "No connection to Netlify. Check the internet and try again.")
+            throw NetlifyException(0, requestFailed("Netlify", e))
         }
         if (r.status in 200..299) return r.body
         val message = obj(r.body)?.str("message")
-        throw NetlifyException(r.status, when (r.status) {
-            401 -> "Netlify doesn't accept this token. It may have run out or been deleted."
-            403 -> "This token isn't allowed to read this."
-            404 -> "Netlify doesn't know this one."
-            429 -> "Netlify asks to slow down. Try again in a minute."
-            else -> message ?: "Netlify answered with an error (${r.status})."
-        })
+        throw NetlifyException(r.status, httpFail("Netlify", r.status, message, when (r.status) {
+            401 -> "The token expired or was deleted"
+            403 -> "The token isn't allowed to read this"
+            404 -> "This site or account doesn't exist on Netlify, or the token can't see it"
+            429 -> "Too many requests in a short time. Wait a minute"
+            else -> null
+        }))
     }
 
     private fun obj(text: String): JsonObject? = runCatching { json.parseToJsonElement(text) }.getOrNull() as? JsonObject

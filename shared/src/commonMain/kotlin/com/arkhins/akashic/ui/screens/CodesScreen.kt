@@ -1,6 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
 import androidx.compose.ui.layout.ContentScale
+import com.arkhins.akashic.ui.components.sinkAway
 
 import androidx.compose.ui.graphics.luminance
 
@@ -227,7 +228,8 @@ fun CodesTab(state: AppState) {
                         // The grid already insets 16dp.
                         inset = 16.dp,
                     ) {
-                        Box(
+                        // With codes, Add sits in the search row; with none, there's no search, so it stays here.
+                        if (entries.isEmpty()) Box(
                             Modifier.size(48.dp).clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.primary)
                                 .clickable { haptics.performHapticFeedback(HapticFeedbackType.LongPress); showAdd = true },
                             contentAlignment = Alignment.Center,
@@ -235,11 +237,13 @@ fun CodesTab(state: AppState) {
                     }
                     if (entries.isNotEmpty()) {
                         Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f).padding(end = 10.dp)) { SearchField(query, "Search codes", { query = it }, Modifier) }
+                            Box(Modifier.weight(1f).padding(end = 8.dp)) { SearchField(query, "Search codes", { query = it }, Modifier) }
                             ViewToggle(grid) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 state.settings.update { it.copy(codesGrid = !grid) }
                             }
+                            Spacer(Modifier.width(8.dp))
+                            SearchSquare(Icons.Rounded.Add, "Add a code", main = true) { showAdd = true }
                         }
                         val options = listOf("" to "All") + tags.map { it to it }
                         if (options.size > 1) {
@@ -281,7 +285,7 @@ fun CodesTab(state: AppState) {
                         }
                     }
                     item(key = "all-label", span = { GridItemSpan(maxLineSpan) }) {
-                        Row(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 6.dp).sinkAway(), verticalAlignment = Alignment.CenterVertically) {
                             Text("All codes", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                             SortButton(sort) { showSort = true }
                         }
@@ -293,6 +297,8 @@ fun CodesTab(state: AppState) {
                     val e = if (mine && selected != null) selected else current(s)
                     LogoTile(
                         state, e, now, title = if (s.accounts.size > 1) s.name else e.title, count = s.accounts.size,
+                        // A platform's tile wears its logo; one account's picture is for that account's card.
+                        icon = if (s.accounts.size > 1) s.accounts.map { it.iconId }.distinct().singleOrNull().orEmpty() else e.iconId,
                         selected = mine, new = s.accounts.any(::isNew),
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -308,7 +314,7 @@ fun CodesTab(state: AppState) {
                 }
             } else {
                 if (stacks.isNotEmpty()) item(key = "all-label", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(start = 8.dp).sinkAway(), verticalAlignment = Alignment.CenterVertically) {
                         Text("All codes", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                         SortButton(sort) { showSort = true }
                     }
@@ -466,7 +472,8 @@ private fun HeroCard(
         }
         // The platform: its logo in its own colours on a white circle, and its name, big, in the middle.
         Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            BrandLogo(logo, name, 48.dp, Tint.CODE, ring = fill)
+            // A tap on a picture opens it.
+            com.arkhins.akashic.ui.components.OpenableLogo(logo, name, 48.dp, Tint.CODE, ring = fill)
             Spacer(Modifier.width(12.dp))
             Text(
                 name, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
@@ -565,10 +572,10 @@ internal fun NewTag(modifier: Modifier = Modifier, onColour: Boolean = false, in
 /** One account in the grid: its logo, ringed with the time left when it's the chosen one, and its name. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LogoTile(state: AppState, entry: OtpEntry, now: Long, title: String, count: Int, selected: Boolean, new: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun LogoTile(state: AppState, entry: OtpEntry, now: Long, title: String, count: Int, icon: String, selected: Boolean, new: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val name = entry.issuer.ifBlank { entry.title }
-    val logo = rememberLogo(state, entry.iconId, name)
+    val logo = rememberLogo(state, icon, if (count > 1) title else name)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

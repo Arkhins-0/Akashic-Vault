@@ -513,7 +513,7 @@ class GitHubClient(private val http: Http) {
 
     private suspend fun net(block: suspend () -> HttpResponse): HttpResponse =
         try { block() } catch (e: GitHubException) { throw e } catch (e: Exception) {
-            throw GitHubException(0, "No connection to GitHub. Check the internet and try again.")
+            throw GitHubException(0, requestFailed("GitHub", e))
         }
 
     private fun obj(text: String): JsonObject? = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
@@ -528,14 +528,14 @@ class GitHubClient(private val http: Http) {
         private const val FORM = "application/x-www-form-urlencoded"
         private val WEB_HEADERS = mapOf("Accept" to "application/json", "User-Agent" to USER_AGENT)
 
-        fun apiError(status: Int, message: String?): String = when (status) {
-            401 -> "GitHub no longer accepts this sign-in. Sign out and sign in again."
-            403 -> "GitHub refused. The sign-in needs the repo scope, and you need to be an admin of the repo" +
-                (message?.let { " ($it)" } ?: "") + "."
-            404 -> "Not found. The repo or environment doesn't exist, or this account can't see it."
-            422 -> "GitHub didn't accept it" + (message?.let { ": $it" } ?: "") + "."
-            else -> "GitHub answered $status" + (message?.let { ": $it" } ?: "") + "."
-        }
+        fun apiError(status: Int, message: String?): String = httpFail("GitHub", status, message, when (status) {
+            401 -> "The sign-in expired or was revoked. Sign out and sign in again"
+            403 -> if (message.orEmpty().contains("rate limit", ignoreCase = true)) "GitHub's hourly limit for this account is used up"
+                else "The sign-in needs the repo scope, and you need to be an admin of the repo"
+            404 -> "The repo or environment doesn't exist, or this account can't see it"
+            422 -> "GitHub didn't accept the change"
+            else -> null
+        })
 
         private fun deviceError(code: String, description: String?): String = when (code) {
             "device_flow_disabled" -> "Device sign-in isn't turned on for this build's GitHub app."

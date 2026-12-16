@@ -1,5 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
+import androidx.compose.foundation.lazy.LazyListScope
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -82,7 +84,7 @@ private fun EntryTile(e: VaultEntry, modifier: Modifier) {
     val haptics = LocalHapticFeedback.current
     val c = MaterialTheme.colorScheme
     Column(
-        modifier.heightIn(min = 156.dp).clip(RoundedCornerShape(22.dp)).background(cardColor())
+        modifier.heightIn(min = 156.dp).growIn().clip(RoundedCornerShape(22.dp)).background(cardColor())
             .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); e.onClick() }
             .padding(14.dp),
     ) {
@@ -105,13 +107,37 @@ private fun EntryTile(e: VaultEntry, modifier: Modifier) {
     }
 }
 
+/**
+ * [VaultEntries] for a long list, straight into a LazyColumn: only the items on screen are built,
+ * so a page of hundreds of logins opens at once instead of drawing every logo first.
+ */
+fun LazyListScope.vaultEntries(entries: List<VaultEntry>, rows: Boolean, key: String) {
+    if (entries.isEmpty()) return
+    if (rows) items(entries.size, key = { "$key-$it" }) { i ->
+        // The same cards as [Group]: each row on its own, a little apart.
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp).growIn().clip(RoundedCornerShape(18.dp)).background(cardColor())) { EntryRow(entries[i]) }
+    } else {
+        val pairs = entries.chunked(2)
+        items(pairs.size, key = { "$key-$it" }) { i ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pairs[i].forEach { e -> EntryTile(e, Modifier.weight(1f).fillMaxHeight()) }
+                if (pairs[i].size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
 @Composable
 private fun EntryRows(entries: List<VaultEntry>) {
+    Group {
+        entries.forEach { e -> row { EntryRow(e) } }
+    }
+}
+
+@Composable
+private fun EntryRow(e: VaultEntry) {
     val haptics = LocalHapticFeedback.current
     val c = MaterialTheme.colorScheme
-    Group {
-        entries.forEach { e ->
-            row {
                 Row(
                     Modifier.fillMaxWidth().clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); e.onClick() }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -129,9 +155,6 @@ private fun EntryRows(entries: List<VaultEntry>) {
                     if (e.warn != null) WarnTag(e.warn)
                     else Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = c.outline)
                 }
-            }
-        }
-    }
 }
 
 @Composable

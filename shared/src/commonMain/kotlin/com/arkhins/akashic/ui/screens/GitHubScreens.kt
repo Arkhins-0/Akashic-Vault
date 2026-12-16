@@ -1,5 +1,7 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
+import com.arkhins.akashic.ui.components.sinkAway
 import com.arkhins.akashic.ui.components.SkeletonRows
 import com.arkhins.akashic.ui.components.RefreshAction
 import com.arkhins.akashic.ui.components.StatTiles
@@ -181,7 +183,8 @@ private fun GitHubNotSetUp(state: AppState) {
 @Composable
 private fun GitHubSignIn(state: AppState) {
     var code by remember { mutableStateOf<DeviceCode?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var starting by remember { mutableStateOf(false) }
+    val busy = starting || state.isRunning("github-cli")
     var error by remember { mutableStateOf<String?>(null) }
     var tokenSheet by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -192,9 +195,9 @@ private fun GitHubSignIn(state: AppState) {
     fun start() {
         if (busy) return
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        busy = true; error = null
+        starting = true; error = null
         scope.launch {
-            try { code = state.github.startSignIn() } catch (e: GitHubException) { error = e.message } finally { busy = false }
+            try { code = state.github.startSignIn() } catch (e: GitHubException) { error = e.message } finally { starting = false }
         }
     }
 
@@ -203,19 +206,19 @@ private fun GitHubSignIn(state: AppState) {
         val ask = cli ?: return
         if (busy) return
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        busy = true; error = null
-        scope.launch {
+        error = null
+        state.run("github-cli") {
             try {
                 when (val t = ask()) {
                     CliToken.NoCli -> error = "The GitHub CLI (gh) isn't installed on this computer."
                     CliToken.SignedOut -> error = "The GitHub CLI isn't signed in. Run gh auth login, then try again."
                     is CliToken.Found -> when (val r = state.github.signInWithToken(t.token, "cli")) {
                         is SignInResult.Done -> state.say(state.appScope, "Signed in to GitHub as ${r.login}")
-                        is SignInResult.Failed -> error = r.message
+                        is SignInResult.Failed -> { error = r.message; state.say(state.appScope, r.message) }
                         else -> {}
                     }
                 }
-            } finally { busy = false }
+            } finally { }
         }
     }
 
@@ -243,7 +246,7 @@ private fun GitHubSignIn(state: AppState) {
         GitHubHeader(state, "Connect GitHub", "Repos, and Actions secrets and variables")
         if (current != null) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).softCard(GH).padding(20.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().softCard(GH).padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text("TYPE THIS CODE ON GITHUB", style = MaterialTheme.typography.labelSmall, color = GH.ink)
@@ -290,20 +293,19 @@ private fun GitHubSignIn(state: AppState) {
 @Composable
 private fun GitHubTokenSheet(state: AppState, onDismiss: () -> Unit) {
     var token by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    val busy = state.isRunning("github-token")
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     fun signIn() {
         if (busy || token.isBlank()) return
-        busy = true; error = null
-        scope.launch {
-            try {
-                when (val r = state.github.signInWithToken(token)) {
-                    is SignInResult.Done -> { state.say(state.appScope, "Signed in to GitHub as ${r.login}"); onDismiss() }
-                    is SignInResult.Failed -> error = r.message
-                    else -> {}
-                }
-            } finally { busy = false }
+        error = null
+        val typed = token
+        state.run("github-token") {
+            when (val r = state.github.signInWithToken(typed)) {
+                is SignInResult.Done -> { state.say(state.appScope, "Signed in to GitHub as ${r.login}"); onDismiss() }
+                is SignInResult.Failed -> { error = r.message; state.say(state.appScope, r.message) }
+                else -> {}
+            }
         }
     }
     KitSheet("GitHub token", GH, Icons.Rounded.Key, onDismiss) { _ ->
@@ -398,7 +400,7 @@ private fun GitHubSignedIn(state: AppState, g: GitHubState.SignedIn) {
                 else -> "The sign-in is removed from this device. To revoke it fully, remove Akashic under Settings, Applications on github.com."
             },
             "Sign out", Icons.AutoMirrored.Rounded.Logout, danger = false, onCancel = { confirmSignOut = false },
-        ) { confirmSignOut = false; state.github.signOut() }
+        ) { confirmSignOut = false; state.github.signOut(); state.signedOutOf("github") }
     }
 }
 
@@ -451,7 +453,7 @@ fun GitHubImportScreen(state: AppState) {
             else -> {
                 val privates = list.count { it.private }
                 RepoNotes(state, load)
-                VaultTextField(filter, { filter = it }, "Search repos", FormPadding.padding(bottom = 8.dp))
+                VaultTextField(filter, { filter = it }, "Search repos", FormPadding.padding(bottom = 8.dp).sinkAway())
                 ChipRow(FormPadding.padding(bottom = 8.dp)) {
                     Chip("All · ${list.size}", selected = onlyPrivate == null, onClick = { onlyPrivate = null })
                     Chip("Private · $privates", selected = onlyPrivate == true, onClick = { onlyPrivate = true })
@@ -694,7 +696,7 @@ fun GitHubSetActions(state: AppState, set: EnvFile, onKeystoreChanged: (String) 
         }
     }
     compareError?.let { SoftNote(it, Tint.DANGER, Icons.Rounded.WarningAmber) }
-    if (working) Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
+    if (working || state.isRunning("github-envs:${set.id}")) Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = GH.color)
     }
 
@@ -711,8 +713,7 @@ fun GitHubSetActions(state: AppState, set: EnvFile, onKeystoreChanged: (String) 
                 close {
                     val client = state.github.client ?: return@close
                     val token = state.github.token() ?: return@close
-                    working = true
-                    scope.launch {
+                    state.run("github-envs:${set.id}") {
                         var added = 0
                         try {
                             names.forEach { name ->
@@ -727,8 +728,7 @@ fun GitHubSetActions(state: AppState, set: EnvFile, onKeystoreChanged: (String) 
                         } catch (e: GitHubException) {
                             compareError = e.message
                         } finally {
-                            working = false
-                            if (added > 0) state.say(scope, "Added $added ${plural(added, "environment")}")
+                            if (added > 0) state.say(state.appScope, "Added $added ${plural(added, "environment")}")
                         }
                     }
                 }
@@ -762,7 +762,7 @@ private fun SyncStatus(checking: Boolean, error: String?, c: ActionsComparison?,
         ).joinToString(" · ")
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).softCard(tint)
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().softCard(tint)
             .then(if (diff > 0) Modifier.clickable(onClick = onToggle) else Modifier).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

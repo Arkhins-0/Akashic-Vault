@@ -95,10 +95,12 @@ private fun NetlifyHome(state: AppState, s: KeyState.SignedIn) {
     val sets by state.vault.envFiles.collectAsState()
 
     LaunchedEffect(round) {
-        val c = state.netlify.client ?: return@LaunchedEffect
-        val t = state.netlify.token() ?: return@LaunchedEffect
-        error = null
-        try { sites = c.sites(t).also { state.netlify.sites = it } } catch (e: NetlifyException) { error = e.message }
+        state.run("netlify-sites") {
+            val c = state.netlify.client ?: return@run
+            val t = state.netlify.token() ?: return@run
+            error = null
+            try { sites = c.sites(t).also { state.netlify.sites = it } } catch (e: NetlifyException) { error = e.message }
+        }
     }
 
     Page {
@@ -139,7 +141,7 @@ private fun NetlifyHome(state: AppState, s: KeyState.SignedIn) {
             }
         }
     }
-    if (confirmSignOut) SignOutSheet("Netlify", "Personal access token", NF_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.netlify.signOut() }
+    if (confirmSignOut) SignOutSheet("Netlify", "Personal access token", NF_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.netlify.signOut(); state.signedOutOf("netlify") }
 }
 
 /**

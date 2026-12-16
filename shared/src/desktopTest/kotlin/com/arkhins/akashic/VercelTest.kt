@@ -35,6 +35,9 @@ class VercelTest {
             calls += "$method ${url.removePrefix(VercelClient.API)}"
             if (headers["Authorization"] != "Bearer $good") return HttpResponse(403, """{"error":{"code":"forbidden","message":"Not authorized"}}""")
             val path = url.removePrefix(VercelClient.API).substringBefore('?')
+            // Asked for on its own, a value Vercel's list left locked comes back decrypted.
+            if (method == "GET" && path == "/v1/projects/zz-app/env/e6")
+                return HttpResponse(200, """{"id":"e6","key":"ZZ_LOCKED","value":"zz-unlocked","type":"encrypted","decrypted":true,"target":["production"]}""")
             if (path.startsWith("/v10/projects/zz-app/env") || path.startsWith("/v9/projects/zz-app/env")) {
                 bodies += "$method $path ${body.orEmpty()}"
                 return when (method) {
@@ -43,7 +46,8 @@ class VercelTest {
                         {"id":"e2","key":"ZZ_ENC","value":"secret1","type":"encrypted","decrypted":true,"target":["production"]},
                         {"id":"e3","key":"ZZ_SENS","value":"","type":"sensitive","target":["production"]},
                         {"id":"e4","key":"ZZ_DEV","value":"d","type":"encrypted","decrypted":true,"target":"development"},
-                        {"id":"e5","key":"ZZ_BRANCH","value":"b","type":"plain","target":["preview"],"gitBranch":"zz-feature"}
+                        {"id":"e5","key":"ZZ_BRANCH","value":"b","type":"plain","target":["preview"],"gitBranch":"zz-feature"},
+                        {"id":"e6","key":"ZZ_LOCKED","value":"zzEncryptedBlob","type":"encrypted","decrypted":false,"target":["production"]}
                     ]}""")
                     "POST" -> HttpResponse(201, """{"created":{"id":"e9"},"failed":[]}""")
                     else -> HttpResponse(200, "{}")
@@ -110,10 +114,13 @@ class VercelTest {
         val http = FakeVercel(token)
         val c = VercelClient(http)
         val envs = c.envs(token, "zz-app", "team_zz")
-        assertTrue(http.calls.last().contains("decrypt=true") && http.calls.last().contains("teamId=team_zz"))
+        assertTrue(http.calls.any { it.contains("/env?decrypt=true") && it.contains("teamId=team_zz") })
+        // Only the locked one is asked for again, with the team.
+        assertEquals(listOf("GET /v1/projects/zz-app/env/e6?teamId=team_zz"), http.calls.filter { it.contains("/v1/projects/") })
         val prod = envs.filter { it.usedIn("production", "") }.associateBy { it.key }
-        assertEquals(setOf("ZZ_PLAIN", "ZZ_ENC", "ZZ_SENS"), prod.keys)
+        assertEquals(setOf("ZZ_PLAIN", "ZZ_ENC", "ZZ_SENS", "ZZ_LOCKED"), prod.keys)
         assertEquals("secret1", prod["ZZ_ENC"]!!.value)
+        assertEquals("zz-unlocked", prod["ZZ_LOCKED"]!!.value)
         assertNull(prod["ZZ_SENS"]!!.value)
         assertEquals(listOf("ZZ_DEV"), envs.filter { it.usedIn("development", "") }.map { it.key })
         assertEquals(listOf("ZZ_BRANCH"), envs.filter { it.usedIn("preview", "zz-feature") }.map { it.key })

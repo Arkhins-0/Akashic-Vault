@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.remember
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -115,12 +118,19 @@ fun AkashicApp(
 ) {
     val settings by state.settings.state.collectAsState()
     val unlocked by state.vault.unlocked.collectAsState()
+    val skyTone = rememberSkyTone(state.skyPreview ?: settings.skyMinute.takeIf { it >= 0 })
+    // The sky on the unlock screen, also on the four tabs, or on every page, as the user picked.
+    val skyOn = settings.sky && when (settings.skyScope) {
+        0 -> !unlocked || state.setupInProgress
+        1 -> !unlocked || state.setupInProgress || state.top == Screen.Tabs
+        else -> true
+    }
 
-    AkashicTheme(settings, state.platform.dynamicColors, font) {
+    AkashicTheme(settings, state.platform.dynamicColors, font, sky = if (skyOn) skyTone.tone else null) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .background(if (skyOn) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background)
                 // Any touch or key counts as activity for the auto-lock.
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
@@ -135,8 +145,10 @@ fun AkashicApp(
                     else false
                 },
         ) {
+            if (skyOn) SkyBackground(skyTone)
             // Text outside a card defaults to the page's text colour, never Material's black.
             CompositionLocalProvider(
+                LocalSkyOn provides skyOn,
                 LocalContentColor provides MaterialTheme.colorScheme.onBackground,
                 com.arkhins.akashic.ui.screens.LocalValueView provides settings.valueView,
                 // Only an open vault can be pulled down to sync; the unlock and setup pages have none.
@@ -229,20 +241,33 @@ fun AkashicApp(
 @Composable
 private fun Unlocked(state: AppState) {
     PlatformBackHandler(enabled = state.stack.size > 1) { state.pop() }
-    val pushed = state.top != Screen.Tabs && state.top != Screen.Scanner && state.top !is Screen.ScanKey
-    // A computer-sized window keeps a sidebar on every page; a phone has the tab bar and the strip.
+    val settings by state.settings.state.collectAsState()
+    val bar = remember { com.arkhins.akashic.ui.components.BarState() }
+    // A new page or tab starts with the bar showing.
+    LaunchedEffect(state.topKey, state.tab) { bar.away = false }
+    val hides by androidx.compose.runtime.rememberUpdatedState(settings.hideBar)
+    val watch = remember(bar) { bar.watcher { hides } }
+    val real = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val haptics = remember(real, settings.tapHaptics, settings.holdHaptics) { com.arkhins.akashic.ui.components.ChosenHaptics(real, settings.tapHaptics, settings.holdHaptics) }
+    // A computer-sized window keeps a sidebar on every page; a phone has the floating tab bar.
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val side = maxWidth >= SIDEBAR_FROM
+    // A tablet's four tabs have the rail at the side instead.
+    val rail = !side && maxWidth >= 720.dp && state.top == Screen.Tabs
+    val motion = remember(settings.growRows, settings.scrollHaptics, settings.hapticStrength, real, side) {
+        com.arkhins.akashic.ui.components.Motion(settings.growRows, settings.scrollHaptics, settings.hapticStrength, real, bar.takeIf { !side })
+    }
     Row(Modifier.fillMaxSize()) {
     if (side) SideBar(state)
-    CompositionLocalProvider(LocalSideBar provides side) {
-    Column(Modifier.weight(1f).fillMaxHeight()) {
-        androidx.compose.animation.AnimatedVisibility(
-            pushed && !side,
-            enter = fadeIn() + androidx.compose.animation.expandVertically(),
-            exit = fadeOut() + androidx.compose.animation.shrinkVertically(),
-        ) { TabSwitcher(state) }
-        PageArea(state, Modifier.weight(1f).fillMaxWidth())
+    CompositionLocalProvider(
+        LocalSideBar provides side,
+        com.arkhins.akashic.ui.components.LocalBar provides bar.takeIf { !side },
+        com.arkhins.akashic.ui.components.LocalMotion provides motion,
+        androidx.compose.ui.platform.LocalHapticFeedback provides haptics,
+    ) {
+    Box(Modifier.weight(1f).fillMaxHeight().nestedScroll(watch)) {
+        PageArea(state, Modifier.fillMaxSize())
+        if (!side && !rail) FloatingBar(state, bar, Modifier.align(Alignment.BottomCenter))
     }
     }
     }
@@ -270,8 +295,7 @@ internal fun PageArea(state: AppState, modifier: Modifier = Modifier, tabs: @Com
             modifier = modifier,
         ) { (key, screen) ->
           pages.SaveableStateProvider(key) {
-          // The tab strip above already sits clear of the status bar.
-          Box(if (screen != Screen.Tabs && screen != Screen.Scanner && screen !is Screen.ScanKey) Modifier.fillMaxSize().consumeStatusBar() else Modifier.fillMaxSize()) {
+          Box(Modifier.fillMaxSize()) {
         when (screen) {
             Screen.Tabs -> tabs()
             Screen.Scanner -> {
@@ -312,6 +336,7 @@ internal fun PageArea(state: AppState, modifier: Modifier = Modifier, tabs: @Com
             is Screen.PasscodeEdit -> com.arkhins.akashic.ui.screens.PasscodeEditScreen(state, screen.id)
             is Screen.ApiKeyEdit -> ApiKeyEditScreen(state, screen.id, screen.projectId, screen.kind, screen.repo)
             is Screen.ProjectView -> ProjectViewScreen(state, screen.id)
+            is Screen.ProjectMap -> com.arkhins.akashic.ui.screens.ProjectMapScreen(state, screen.id)
             is Screen.RepoView -> com.arkhins.akashic.ui.screens.RepoViewScreen(state, screen.projectId, screen.repo)
             is Screen.ProjectEdit -> ProjectEditScreen(state, screen.id)
             Screen.Backup -> BackupScreen(state)
@@ -352,6 +377,9 @@ internal fun PageArea(state: AppState, modifier: Modifier = Modifier, tabs: @Com
             Screen.Feedback -> com.arkhins.akashic.ui.screens.FeedbackScreen(state)
             Screen.WebsiteIcons -> com.arkhins.akashic.ui.screens.SiteIconsScreen(state)
             Screen.Tokens -> com.arkhins.akashic.ui.screens.TokensScreen(state)
+            Screen.Codec -> com.arkhins.akashic.ui.screens.CodecScreen(state)
+            Screen.Motion -> com.arkhins.akashic.ui.screens.MotionScreen(state)
+            Screen.SkyTime -> com.arkhins.akashic.ui.screens.SkyTimeScreen(state)
             is Screen.KeyMapView -> com.arkhins.akashic.ui.screens.KeyMapScreen(state, screen.ids, screen.title, screen.projectId)
         }
           }
@@ -384,6 +412,7 @@ private fun SideBar(state: AppState) {
             Modifier.width(244.dp).fillMaxHeight().background(com.arkhins.akashic.ui.components.cardColor())
                 .padding(horizontal = 12.dp, vertical = 18.dp),
         ) {
+          Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Row(Modifier.padding(start = 8.dp, bottom = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                 VaultMark(38.dp)
                 Spacer(Modifier.width(12.dp))
@@ -404,7 +433,8 @@ private fun SideBar(state: AppState) {
             SideRow(Icons.Rounded.Notifications, "Notifications", if (state.unread > 0) "${state.unread} new" else null, badge = state.unread > 0) { state.openAlert("notifications") }
             SideRow(Icons.Rounded.HealthAndSafety, "Checkup") { state.openAlert("checkup") }
             SideRow(Icons.Rounded.SaveAlt, "Backup") { state.openAlert("backup") }
-            Spacer(Modifier.weight(1f))
+          }
+            Spacer(Modifier.height(8.dp))
             val (cloudIcon, cloudLine) = when {
                 account !is com.arkhins.akashic.sync.AccountState.SignedIn -> Icons.Rounded.CloudOff to "Sync is off"
                 else -> when (val s = sync) {
@@ -416,7 +446,7 @@ private fun SideBar(state: AppState) {
                 }
             }
             SideRow(cloudIcon, cloudLine, quiet = true) { state.openAlert("account") }
-            SideRow(Icons.Rounded.Lock, "Lock", "Ctrl L") { state.lock() }
+            SideRow(Icons.Rounded.Lock, "Lock", "Ctrl L") { state.lockNow() }
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(c.outlineVariant.copy(alpha = 0.6f)))
     }
@@ -502,48 +532,14 @@ private fun TabsScaffold(state: AppState) {
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { state.lock() }) { Icon(Icons.Rounded.Lock, "Lock now", tint = MaterialTheme.colorScheme.primary) }
+                    IconButton(onClick = { state.lockNow() }) { Icon(Icons.Rounded.Lock, "Lock now", tint = MaterialTheme.colorScheme.primary) }
                     Spacer(Modifier.height(16.dp))
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) { TabContent(state) }
             }
         } else {
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f)) { TabContent(state) }
-                BottomBar(state)
-            }
-        }
-    }
-}
-
-/** The tab bar: a hairline on top, the four tabs, and a soft pill behind the current one. */
-@Composable
-private fun BottomBar(state: AppState) {
-    val c = MaterialTheme.colorScheme
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    Column(Modifier.fillMaxWidth().background(com.arkhins.akashic.ui.components.cardColor())) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
-        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(top = 8.dp, bottom = 8.dp)) {
-            Tab.entries.forEach { t ->
-                val on = state.tab == t
-                val ink by androidx.compose.animation.animateColorAsState(if (on) c.primary else c.onSurfaceVariant)
-                val pill by androidx.compose.animation.animateColorAsState(if (on) c.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable(
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null,
-                    ) {
-                        if (!on) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                        state.tab = t
-                    },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(Modifier.width(58.dp).height(32.dp).clip(RoundedCornerShape(50)).background(pill), contentAlignment = Alignment.Center) {
-                        Icon(t.icon(), null, Modifier.size(22.dp), tint = ink)
-                    }
-                    Spacer(Modifier.height(3.dp))
-                    Text(t.label, style = MaterialTheme.typography.labelMedium, color = if (on) c.onSurface else c.onSurfaceVariant)
-                }
-            }
+            // The tab bar floats over the page (see FloatingBar).
+            TabContent(state)
         }
     }
 }
@@ -562,45 +558,7 @@ private fun TabContent(state: AppState) {
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun Modifier.consumeStatusBar() = this.consumeWindowInsets(WindowInsets.statusBars)
-
-/**
- * On pages without the tab bar: the four tabs along the top. Another tab opens where it was left;
- * the current one goes back to its first page.
- */
-@Composable
-private fun TabSwitcher(state: AppState) {
-    val c = MaterialTheme.colorScheme
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    Row(
-        Modifier.fillMaxWidth().background(c.background).windowInsetsPadding(WindowInsets.statusBars)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Tab.entries.forEach { t ->
-            val on = state.tab == t
-            Row(
-                Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(50))
-                    .background(if (on) c.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                    .clickable(onClickLabel = if (on) "Back to ${t.label}" else "Open ${t.label}") {
-                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                        if (on) state.toTabRoot() else state.tab = t
-                    },
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(t.icon(), null, Modifier.size(18.dp), tint = if (on) c.primary else c.onSurfaceVariant)
-                Spacer(Modifier.width(6.dp))
-                Text(t.label, style = MaterialTheme.typography.labelMedium, color = if (on) c.onSurface else c.onSurfaceVariant, maxLines = 1)
-            }
-        }
-    }
-}
-
-private fun Tab.icon() = when (this) {
+internal fun Tab.icon() = when (this) {
     Tab.HOME -> Icons.Rounded.Home
     Tab.CODES -> Icons.Rounded.Shield
     Tab.VAULT -> Icons.Rounded.GridView

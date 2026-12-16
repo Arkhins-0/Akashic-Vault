@@ -1,5 +1,13 @@
 package com.arkhins.akashic.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Arrangement
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.drop
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,8 +109,38 @@ fun SiteScreen(state: AppState, key: String) {
                 state.push(Screen.LoginEdit(null, url = site.logins.firstOrNull { it.url.isNotBlank() }?.url.orEmpty(), name = site.title))
             }
         }
-        DetailHeader("Passwords", site.title, site.places.joinToString(" · ").ifBlank { null }, Tint.LOGIN) {
+        // A site with 2FA opens on its live codes, as the Codes tab shows them; hold one for its page.
+        if (twoFa.isEmpty()) DetailHeader("Passwords", site.title, site.places.joinToString(" · ").ifBlank { null }, Tint.LOGIN) {
             HeaderTile(state, pictured?.iconId.orEmpty(), web ?: site.title, Tint.LOGIN, null)
+        } else {
+            // One card; with more than one code on the site, swipe it sideways for the next.
+            val pager = rememberPagerState { twoFa.size }
+            LaunchedEffect(pager) {
+                snapshotFlow { pager.currentPage }.drop(1).collect { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+            }
+            HorizontalPager(pager, Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, userScrollEnabled = twoFa.size > 1) { i ->
+                val e = twoFa[i]
+                LoginCodeCard(
+                    state, site.title, listOf(e.account, web.orEmpty()).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+                    e.iconId.ifBlank { pictured?.iconId.orEmpty() }, e, now,
+                    onCopy = { code -> haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); state.copy(scope, "Code", code) },
+                    onOpen = { state.push(Screen.CodeView(e.id)) },
+                )
+            }
+            if (twoFa.size > 1) {
+                // Which code is showing: a dot each, the current one long.
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    repeat(twoFa.size) { i ->
+                        val on = pager.currentPage == i
+                        val w by androidx.compose.animation.core.animateDpAsState(if (on) 18.dp else 7.dp)
+                        Box(
+                            Modifier.padding(horizontal = 3.dp).size(width = w, height = 7.dp).clip(CircleShape)
+                                .background(if (on) Tint.CODE.color else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                                .clickable { scope.launch { pager.animateScrollToPage(i) } },
+                        )
+                    }
+                }
+            }
         }
         if (copies.isNotEmpty()) {
             val n = copies.sumOf { it.size }
@@ -147,15 +185,13 @@ fun SiteScreen(state: AppState, key: String) {
             }
         }
 
-        if (twoFa.isNotEmpty()) {
-            Section(if (twoFa.size == 1) "2FA code" else "2FA codes")
+        val withBackups = twoFa.filter { it.backupCodes.isNotEmpty() }
+        if (withBackups.isNotEmpty()) {
+            Section("Recovery codes")
             Group {
-                twoFa.forEach { e ->
+                withBackups.forEach { e ->
                     row {
-                        CodeRow(e, now, onRecovery = if (e.backupCodes.isNotEmpty()) ({ recoveryFor = e.id }) else null) { code ->
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            state.copy(scope, "Code", code)
-                        }
+                        LinkRow(Icons.Rounded.VpnKey, Tint.RECOVERY, e.account.ifBlank { e.title }, "${e.backupLeft} of ${e.backupCodes.size} left") { recoveryFor = e.id }
                     }
                 }
             }

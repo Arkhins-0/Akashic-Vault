@@ -133,18 +133,18 @@ class SupabaseClient(private val http: Http) {
         val r = try { http.request(method, API + path, body, headers, "application/json") } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw SupabaseException(0, "No connection to Supabase. Check the internet and try again.")
+            throw SupabaseException(0, requestFailed("Supabase", e))
         }
         if (r.status in 200..299) return r.body
         val message = (runCatching { json.parseToJsonElement(r.body) }.getOrNull() as? JsonObject)?.str("message").orEmpty().ifBlank { null }
-        throw SupabaseException(r.status, when (r.status) {
-            401 -> "Supabase no longer accepts this token. Sign out and sign in again."
-            403 -> "This token isn't allowed to read that on Supabase."
-            400 -> message ?: "Supabase couldn't run that."
-            404 -> "Not found on Supabase."
-            429 -> "Supabase asks to slow down. Try again in a minute."
-            else -> "Supabase answered ${r.status}" + (message?.let { ": $it" } ?: "") + "."
-        })
+        throw SupabaseException(r.status, httpFail("Supabase", r.status, message, when (r.status) {
+            401 -> "The token expired or was revoked. Sign out and sign in again"
+            403 -> "The token isn't allowed to read that"
+            400 -> "Supabase couldn't run that"
+            404 -> "This project doesn't exist on Supabase, or the token can't see it"
+            429 -> "Too many requests in a short time. Wait a minute"
+            else -> null
+        }))
     }
 
     private fun obj(text: String): JsonObject? = runCatching { json.parseToJsonElement(text) }.getOrNull() as? JsonObject

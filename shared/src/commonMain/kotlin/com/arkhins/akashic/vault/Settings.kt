@@ -70,6 +70,12 @@ data class AppSettings(
     /** The app version whose changes were last offered, so What's new is offered once after each update. */
     val seenVersion: String = "",
     /**
+     * Deleted Vercel projects the user already settled (kept as a copy, forgotten or removed): their
+     * ids and "name:" keys. Kept here, apart from the Vercel sign-in, so a later look at Vercel
+     * never brings one back to ask again.
+     */
+    val vercelSettled: List<String> = emptyList(),
+    /**
      * Website icons: a login with no icon asks its own website for one. Off until the user turns
      * it on, because the website then sees the device's address.
      */
@@ -79,6 +85,24 @@ data class AppSettings(
      * the first time: only one that appears after that is told as new. Only ids, never names.
      */
     val knownTokens: List<String> = emptyList(),
+    /** The living sky behind the pages, following the time of day. */
+    val sky: Boolean = true,
+    /** Where the sky shows: 0 the unlock screen, 1 also the four tabs, 2 every page. */
+    val skyScope: Int = 2,
+    /** The sky kept at one time of day, in minutes after midnight; -1 follows the clock. */
+    val skyMinute: Int = -1,
+    /** Cards stack at the top and bottom edges while scrolling, like the iPhone's notifications. */
+    val growRows: Boolean = true,
+    /** A light tick as each row settles while scrolling. */
+    val scrollHaptics: Boolean = true,
+    /** How strong the scroll ticks are: 0 light, 1 normal, 2 strong. */
+    val hapticStrength: Int = 1,
+    /** The tab bar slides away while scrolling down. */
+    val hideBar: Boolean = true,
+    /** A tick on taps of buttons, tabs and switches. */
+    val tapHaptics: Boolean = true,
+    /** A pulse when a hold copies or opens something. */
+    val holdHaptics: Boolean = true,
 )
 
 class SettingsStore(private val files: FileStore) {

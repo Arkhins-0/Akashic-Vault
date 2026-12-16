@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -253,7 +254,7 @@ fun PreviousKeyCard(state: AppState, entry: OtpEntry, now: Long, modifier: Modif
     val was = remember(old) { entry.copy(secret = old.secret, type = old.type, algorithm = old.algorithm, digits = old.digits, period = old.period, counter = old.counter) }
     val oldCode = remember(was, if (old.type == OtpType.TOTP) now / 1000 / old.period else 0L) { currentCode(was, now) }
 
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).softCard(Tint.KEYSTORE, RoundedCornerShape(22.dp))) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().softCard(Tint.KEYSTORE, RoundedCornerShape(22.dp))) {
         Row(Modifier.fillMaxWidth().clickable { state.copy(scope, "Old code", oldCode) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             TintTile(Icons.Rounded.History, Tint.KEYSTORE, 48.dp)
             Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {

@@ -150,7 +150,9 @@ class ScreenshotTest {
     private val out = File("build/screens").apply { mkdirs() }
 
     private fun shoot(name: String, state: AppState, widthDp: Int = 412, heightDp: Int = 900, density: Float = 2f, content: @Composable () -> Unit = { AkashicApp(state) }) {
-        val scene = ImageComposeScene((widthDp * density).toInt(), (heightDp * density).toInt(), Density(density), content = content)
+        val scene = ImageComposeScene((widthDp * density).toInt(), (heightDp * density).toInt(), Density(density)) {
+            androidx.compose.runtime.CompositionLocalProvider(com.arkhins.akashic.ui.LocalStillSky provides true, content = content)
+        }
         var t = 0L
         repeat(30) { scene.render(t); t += 50_000_000L }
         val image = scene.render(t)
@@ -158,25 +160,29 @@ class ScreenshotTest {
         scene.close()
     }
 
-    private fun sampleVault(phone: Boolean = true, theme: ThemeId = ThemeId.IRIS, dark: DarkMode = DarkMode.DARK, oled: Boolean = false): AppState {
+    private fun sampleVault(phone: Boolean = true, theme: ThemeId = ThemeId.IRIS, dark: DarkMode = DarkMode.DARK, oled: Boolean = false, site: Boolean = false): AppState {
+        // site: the website's screens, with made-up example names and real service logos, no test pictures.
+        val me = if (site) "you@example.com" else "arkhins"
+        val ops = if (site) "team@example.com" else "ops@arkhins.com"
+        val mail = if (site) "me@example.com" else "zz@example.com"
         val state = AppState(FakePlatform(MemoryStore(), phone))
         state.settings.update { it.copy(theme = theme, darkMode = dark, oled = oled) }
         runBlocking { state.vault.create("correct horse battery".toCharArray()) }
         state.setupInProgress = false
         state.vault.add(listOf(
-            OtpDraft("GitHub", "arkhins", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"),
-            OtpDraft("Google", "zz@example.com", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
-            OtpDraft("Cloudflare", "ops@arkhins.com", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"),
-            OtpDraft("Discord", "arkhins", "ONSWG4TFORSXG5DJN5XGC3LFMVXGC3LF", digits = 6),
+            OtpDraft("GitHub", me, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"),
+            OtpDraft("Google", mail, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+            OtpDraft("Cloudflare", ops, "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"),
+            OtpDraft("Discord", me, "ONSWG4TFORSXG5DJN5XGC3LFMVXGC3LF", digits = 6),
             OtpDraft("Firebase", "Akashic project", "KRUGS4ZANFZSAYJAORSXG5BAONSWG4TF", algorithm = OtpAlgorithm.SHA256),
             OtpDraft("Bank", "Card 4421", "JBSWY3DPEHPK3PXPKRUGS4ZANFZSAYJA", type = OtpType.HOTP, digits = 8),
         ))
-        state.vault.saveLogin(LoginItem(name = "GitHub", url = "https://github.com/login", username = "arkhins", password = "x8#Lq2!vRt9@pZ", totp = "JBSWY3DPEHPK3PXP"))
-        state.vault.saveLogin(LoginItem(name = "Vercel", url = "https://vercel.com", username = "ops@arkhins.com", password = "hunter2hunter2"))
-        state.vault.saveLogin(LoginItem(name = "Neon", url = "https://console.neon.tech", username = "arkhins", password = "Pa55word!Pa55word"))
+        state.vault.saveLogin(LoginItem(name = "GitHub", url = "https://github.com/login", username = me, password = "x8#Lq2!vRt9@pZ", totp = "JBSWY3DPEHPK3PXP"))
+        state.vault.saveLogin(LoginItem(name = "Vercel", url = "https://vercel.com", username = ops, password = "hunter2hunter2"))
+        state.vault.saveLogin(LoginItem(name = "Neon", url = "https://console.neon.tech", username = me, password = "Pa55word!Pa55word"))
         state.vault.saveEnv(EnvFile(project = "akashic-api", environment = "dev", entries = EnvParser.parse("# Database\nDATABASE_URL=postgres://localhost/akashic\nFIREBASE_PROJECT=akashic-dev\nAPI_KEY=sk-test-123").entries))
         state.vault.saveEnv(EnvFile(project = "akashic-api", environment = "prod", entries = EnvParser.parse("DATABASE_URL=postgres://prod/akashic\nAPI_KEY=sk-live-999").entries))
-        state.vault.saveEnv(EnvFile(project = "nihonjo-site", environment = "prod", entries = EnvParser.parse("NEXT_PUBLIC_URL=https://nihonjo.app").entries))
+        state.vault.saveEnv(EnvFile(project = if (site) "my-blog" else "nihonjo-site", environment = "prod", entries = EnvParser.parse("NEXT_PUBLIC_URL=" + (if (site) "https://example.com" else "https://nihonjo.app") + "").entries))
         fun ks(file: String, name: String, pw: String, keys: Map<String, String> = emptyMap()) {
             val bytes = javaClass.getResourceAsStream("/keystores/$file")!!.readBytes()
             val r = com.arkhins.akashic.keystore.KeystoreReader.read(bytes, pw, keys) as com.arkhins.akashic.keystore.KeystoreRead.Opened
@@ -186,10 +192,10 @@ class ScreenshotTest {
         ks("test.jks", "Play upload key", "storepass1", mapOf("upload" to "keypass22"))
         ks("test.p12", "Release key", "p12pass")
         // A project with its GitHub, Vercel, Firebase and Windows sets.
-        val p = state.vault.saveProject(com.arkhins.akashic.vault.ProjectItem(name = "akashic-vault", repo = "arkhins/akashic-vault"))
+        val p = state.vault.saveProject(com.arkhins.akashic.vault.ProjectItem(name = "akashic-vault", repo = if (site) "you/akashic-vault" else "arkhins/akashic-vault"))
         state.vault.envFiles.value.filter { it.project == "akashic-api" }.forEach { state.vault.saveEnv(it.copy(projectId = p.id)) }
         fun e(k: String, v: String, secret: Boolean = true, targets: List<String> = emptyList()) = com.arkhins.akashic.vault.EnvEntry(k, v, secret = secret, targets = targets)
-        state.vault.saveEnv(EnvFile(project = "arkhins/akashic-vault", environment = "repository", kind = "github", projectId = p.id, entries = listOf(
+        state.vault.saveEnv(EnvFile(project = if (site) "you/akashic-vault" else "arkhins/akashic-vault", environment = "repository", kind = "github", projectId = p.id, entries = listOf(
             e("KEYSTORE_PASSWORD", "storepass1"), e("API_KEY", "sk-live-999"), e("JAVA_VERSION", "17", secret = false))))
         state.vault.saveEnv(EnvFile(project = "akashic-web", environment = "", kind = "vercel", projectId = p.id, entries = listOf(
             e("DATABASE_URL", "postgres://prod/akashic", targets = listOf("production")),
@@ -204,11 +210,13 @@ class ScreenshotTest {
         state.vault.saveKeystore(state.vault.keystores.value.first().copy(projectId = p.id))
         // Icons and API keys.
         fun icon(color: Int) = state.vault.saveIcon(com.arkhins.akashic.platform.Images.toIcon(ApiKeysIconsTest.picture(200, 200, color))!!, "test.png").id
-        val blue = icon(org.jetbrains.skia.Color.makeRGB(36, 41, 47)); val green = icon(org.jetbrains.skia.Color.makeRGB(16, 163, 127))
-        state.vault.update(state.vault.entries.value.first().copy(iconId = blue))
-        state.vault.saveLogin(state.vault.logins.value.first().copy(iconId = blue))
-        state.vault.saveProject(state.vault.projects.value.first().copy(iconId = blue))
-        state.vault.saveApiKey(com.arkhins.akashic.vault.ApiKeyItem(name = "OpenAI", service = "OpenAI", key = "sk-proj-test1234567890", envName = "OPENAI_API_KEY", url = "https://platform.openai.com/api-keys", projectId = p.id, iconId = green))
+        val blue = if (site) null else icon(org.jetbrains.skia.Color.makeRGB(36, 41, 47)); val green = if (site) null else icon(org.jetbrains.skia.Color.makeRGB(16, 163, 127))
+        if (blue != null) {
+            state.vault.update(state.vault.entries.value.first().copy(iconId = blue))
+            state.vault.saveLogin(state.vault.logins.value.first().copy(iconId = blue))
+            state.vault.saveProject(state.vault.projects.value.first().copy(iconId = blue))
+        }
+        state.vault.saveApiKey(com.arkhins.akashic.vault.ApiKeyItem(name = "OpenAI", service = "OpenAI", key = "sk-proj-test1234567890", envName = "OPENAI_API_KEY", url = "https://platform.openai.com/api-keys", projectId = p.id, iconId = green ?: ""))
         state.vault.saveApiKey(com.arkhins.akashic.vault.ApiKeyItem(name = "Stripe test", service = "Stripe", key = "sk_test_123456789", keyId = "pk_test_987", scope = "test", expiresAt = System.currentTimeMillis() + 20L * 86_400_000))
         // Recovery codes, tags and recently used, for Home and Codes.
         val codes = state.vault.entries.value
@@ -220,6 +228,90 @@ class ScreenshotTest {
         state.settings.used(state.vault.apiKeys.value.first().id)
         state.settings.used(state.vault.logins.value.first().id)
         return state
+    }
+
+    /**
+     * The website's screens: a clean vault with example names and real logos, no test pictures.
+     * Every picture is a different page (or the same page in dark), so no screenshot repeats on the site.
+     * Copied to site/assets/img/app by hand.
+     */
+    @Test fun renderSite() {
+        fun v(dark: DarkMode = DarkMode.LIGHT, phone: Boolean = true) = sampleVault(phone = phone, dark = dark, site = true).also { s ->
+            s.settings.update { it.copy(seenVersion = "0.0.0") } // no "Akashic updated" notice on the site
+            val m = s.vault
+            fun card(bank: String, kind: String, number: String, month: Int, year: Int) =
+                m.saveCard(com.arkhins.akashic.vault.CardItem(bank = bank, kind = kind, number = number, holder = "Sam Rivera", expMonth = month, expYear = year))
+            card("HDFC Bank", "credit", "4111111111111111", 8, 2029)
+            card("State Bank of India", "debit", "6521000000000007", 3, 2031)
+            card("ICICI Bank", "credit", "378282246310005", 11, 2028)
+            card("Axis Bank", "debit", "5555555555554444", 1, 2030)
+            fun account(bank: String, kind: String, number: String, ifsc: String) =
+                m.saveBankAccount(com.arkhins.akashic.vault.BankAccountItem(bank = bank, kind = kind, holder = "Sam Rivera", number = number, ifsc = ifsc))
+            account("HDFC Bank", "salary", "50100000004321", "HDFC0001234")
+            account("State Bank of India", "savings", "30000000001234", "SBIN0001234")
+            account("Kotak Mahindra Bank", "savings", "0000000000008765", "KKBK0000100")
+            fun upi(app: String, address: String, bank: String) =
+                m.saveUpiApp(com.arkhins.akashic.vault.UpiAppItem(app = app, holder = "Sam Rivera", upiIds = listOf(com.arkhins.akashic.vault.UpiId(address, bank, "000000"))))
+            upi("Google Pay", "sam@okhdfcbank", "HDFC Bank")
+            upi("PhonePe", "sam@ybl", "ICICI Bank")
+            upi("Paytm", "sam@paytm", "State Bank of India")
+        }
+        fun phone(name: String, h: Int = 900, dark: DarkMode = DarkMode.LIGHT, set: (AppState) -> Unit = {}) = shoot("site-$name", v(dark).also(set), heightDp = h)
+        // Hero stack.
+        phone("home", 1250)
+        phone("codes", 1300) { it.tab = Tab.CODES }
+        phone("vault", 1250) { it.tab = Tab.VAULT }
+        phone("passwords") { it.tab = Tab.VAULT; it.push(Screen.Category("passwords")) }
+        phone("api") { it.tab = Tab.VAULT; it.push(Screen.Category("api")) }
+        // What it keeps: one page per kind.
+        phone("code-view", 1200) { s -> s.push(Screen.CodeView(s.vault.entries.value.first { it.issuer == "GitHub" }.id)) }
+        phone("login", 1200) { s -> s.push(Screen.LoginDetail(s.vault.logins.value.first().id)) }
+        phone("env-view", 1300) { s -> s.push(Screen.EnvView(s.vault.envFiles.value.first { it.project == "akashic-api" && it.environment == "dev" }.id)) }
+        phone("keystore", 1500) { s -> s.push(Screen.KeystoreView(s.vault.keystores.value.first { it.name == "Play upload key" }.id)) }
+        phone("project", 1800) { s -> s.push(Screen.ProjectView(s.vault.projects.value.first().id)) }
+        phone("cards", 1300) { it.push(Screen.Category("cards")) }
+        // Your services.
+        phone("vercel-set", 1300) { s -> s.push(Screen.EnvView(s.vault.envFiles.value.first { it.kind == "vercel" }.id)) }
+        phone("repo", 1600) { s -> val p = s.vault.projects.value.first(); s.push(Screen.RepoView(p.id, p.repos.firstOrNull() ?: p.repo)) }
+        phone("cloud") { it.push(Screen.Category("cloud")) }
+        // Security.
+        phone("unlock") { it.lock() }
+        phone("recovery") { it.push(Screen.Category("recovery")) }
+        phone("security", 1300) { it.tab = Tab.YOU; it.push(Screen.Security) }
+        // The wall: the same app in dark, each a page not shown above.
+        phone("d-home", 1250, DarkMode.DARK)
+        phone("d-codes", 1300, DarkMode.DARK) { s -> s.push(Screen.CodeView(s.vault.entries.value.first { it.issuer == "Google" }.id)) }
+        phone("d-api", 1200, DarkMode.DARK) { s -> s.push(Screen.ApiKeyView(s.vault.apiKeys.value.first().id)) }
+        phone("d-banks", 1200, DarkMode.DARK) { it.push(Screen.Category("banks")) }
+        phone("d-upi", 1200, DarkMode.DARK) { it.push(Screen.Category("upi")) }
+        phone("d-you", 1400, DarkMode.DARK) { it.tab = Tab.YOU }
+        phone("d-env", 1200, DarkMode.DARK) { it.tab = Tab.VAULT; it.push(Screen.Category("env")) }
+        phone("d-keystores", 1200, DarkMode.DARK) { it.tab = Tab.VAULT; it.push(Screen.Category("keystores")) }
+        phone("d-projects", 1200, DarkMode.DARK) { it.tab = Tab.VAULT; it.push(Screen.Category("projects")) }
+        phone("d-unlock", 900, DarkMode.DARK) { it.lock() }
+        // The compare sheet.
+        val here = listOf(EnvEntry("DATABASE_URL", "postgres://prod/app"), EnvEntry("API_KEY", "sk-live-4821"), EnvEntry("STRIPE_SECRET", "sk_live_9a7c"), EnvEntry("SENTRY_DSN", "https://key@sentry.example/1"))
+        val there = listOf(
+            com.arkhins.akashic.vault.RemoteValue("DATABASE_URL", "postgres://prod/app"), com.arkhins.akashic.vault.RemoteValue("API_KEY", "sk-live-4821"),
+            com.arkhins.akashic.vault.RemoteValue("STRIPE_SECRET", null, sensitive = true, stamp = "1765000000000"), com.arkhins.akashic.vault.RemoteValue("SENTRY_DSN", "https://old@sentry.example/1"),
+        )
+        val base = com.arkhins.akashic.vault.RemoteCopy(1, there.map { if (it.key == "SENTRY_DSN") it.copy(value = "https://key@sentry.example/1") else it })
+        val rows = com.arkhins.akashic.dev.RemoteSync.rows(here, base, there)
+        val set = EnvFile(project = "my-app", environment = "production", kind = "vercel", entries = here)
+        shootPart("site-compare", DarkMode.LIGHT, 900) {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(horizontal = 24.dp)) {
+                com.arkhins.akashic.ui.screens.CompareBody(set, "Vercel", rows, "Checked just now · Synced 1 h ago")
+            }
+        }
+        // Windows.
+        fun win(name: String, dark: DarkMode = DarkMode.LIGHT, open: (DesktopUi) -> Unit = {}) {
+            val w = v(dark, phone = false); val ui = DesktopUi(w); open(ui)
+            shoot("site-$name", w, 1280, 820, density = 1f) { DesktopApp(w, ui) }
+        }
+        win("windows")
+        win("win-passwords") { it.open(Section.LOGINS) }
+        win("win-codes", DarkMode.DARK) { it.open(Section.CODES) }
+        win("win-sets") { it.open(Section.SETS) }
     }
 
     @Test fun eachTabKeepsItsOwnPages() {

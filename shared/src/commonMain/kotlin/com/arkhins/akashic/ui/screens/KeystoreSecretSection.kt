@@ -83,7 +83,7 @@ fun KeystoreSecretSection(state: AppState, set: EnvFile) {
 @Composable
 private fun OneKeystoreSecret(state: AppState, set: EnvFile, secret: KeystoreSecret, keystores: List<KeystoreItem>, named: Boolean) {
     val scope = rememberCoroutineScope()
-    var saving by remember(secret.fileKey) { mutableStateOf(false) }
+    val saving = state.isRunning("keystore-from-secret:${set.id}:${secret.fileKey}")
     var choosing by remember(secret.fileKey) { mutableStateOf(false) }
     /** The saved keystore and which of its keys to put in, waiting for the user's yes. */
     var replaceWith by remember(secret.fileKey) { mutableStateOf<Pair<KeystoreItem, String?>?>(null) }
@@ -109,8 +109,8 @@ private fun OneKeystoreSecret(state: AppState, set: EnvFile, secret: KeystoreSec
 
     fun saveAsKeystore() {
         if (saving) return
-        saving = true
-        scope.launch {
+        val me = state.top
+        state.run("keystore-from-secret:${set.id}:${secret.fileKey}") {
             val read = if (storePassword.isEmpty()) null else withContext(Dispatchers.Default) {
                 val keyPassword = secret.value(set.entries, secret.keyPasswordKey)
                 val alias = secret.value(set.entries, secret.aliasKey)
@@ -132,9 +132,8 @@ private fun OneKeystoreSecret(state: AppState, set: EnvFile, secret: KeystoreSec
                     repo = if (!inRepo) "" else if (set.serviceKind == Service.GITHUB) set.project else set.repo,
                 )
             )
-            saving = false
-            state.push(Screen.KeystoreView(saved.id))
-            state.say(scope, if (opened != null) "Saved ${saved.name}" else "Saved without opening it: enter its password on its page")
+            if (state.top == me) state.push(Screen.KeystoreView(saved.id))
+            state.say(state.appScope, if (opened != null) "Saved ${saved.name}" else "Saved without opening it: enter its password on its page")
         }
     }
 

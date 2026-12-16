@@ -94,8 +94,8 @@ internal fun tokenLine(t: TokenName, now: Long = nowMillis()): String = listOfNo
 
 /** Why a list can't be read, with what would let it. */
 internal fun tokenHint(service: String, error: String): String = when {
-    service == "Vercel" && ("refused" in error || "403" in error) -> "Vercel lists tokens only for a Full Account token. The one signed in here is narrower"
-    service == "Cloudflare" && "allowed" in error -> "The token signed in here needs the API Tokens Read permission to list the others"
+    service == "Vercel" && ("refused" in error || "403" in error) -> "Vercel lists tokens only for a Full Account token. The one signed in here is narrower. $error"
+    service == "Cloudflare" && "allowed" in error -> "The token signed in here needs the API Tokens Read permission to list the others. $error"
     else -> error
 }
 

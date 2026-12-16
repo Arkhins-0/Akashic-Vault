@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -262,7 +263,7 @@ private fun FeatureCard(f: Feature, open: Boolean, onToggle: () -> Unit, onGo: (
     val c = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val turn by animateFloatAsState(if (open) 180f else 0f)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).softCard(f.tint)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().softCard(f.tint)) {
         Row(
             Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Close" else "Open") { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggle() }
                 .padding(horizontal = 14.dp, vertical = 12.dp),

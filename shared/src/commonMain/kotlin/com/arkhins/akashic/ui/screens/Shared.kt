@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.screens
 
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.material.icons.rounded.Image
 
 import com.arkhins.akashic.vault.hasVercel
@@ -144,7 +145,7 @@ class PathStep(val icon: ImageVector, val text: String, val tint: Tint, val onCl
 fun PathBar(steps: List<PathStep>, trailing: (@Composable () -> Unit)? = null) {
     val c = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(cardColor())
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().clip(RoundedCornerShape(20.dp)).background(cardColor())
             .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -342,7 +343,7 @@ fun SecretHero(
 ) {
     val c = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(26.dp)).background(cardColor())
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().clip(RoundedCornerShape(26.dp)).background(cardColor())
             .clickable(onClick = onCopy).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

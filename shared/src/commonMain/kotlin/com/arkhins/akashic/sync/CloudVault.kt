@@ -103,17 +103,19 @@ class CloudVault(private val app: FirebaseApp, private val http: Http) {
         val res = try {
             http.post("https://firestore.googleapis.com/v1/$path", body.toString(), "application/json", app.headers + ("Authorization" to "Bearer $idToken"))
         } catch (e: Exception) {
-            throw CloudException("No connection. Sync will try again later.")
+            throw CloudException(requestFailed("the cloud (Firestore)", e) + " Sync tries again by itself.")
         }
         if (res.status in 200..299) return res.body
-        val status = runCatching { json.parseToJsonElement(res.body).jsonObject["error"]?.jsonObject?.get("status")?.let { (it as JsonPrimitive).content } }.getOrNull()
+        val err = runCatching { json.parseToJsonElement(res.body).jsonObject["error"]?.jsonObject }.getOrNull()
+        val status = (err?.get("status") as? JsonPrimitive)?.contentOrNull
+        val said = (err?.get("message") as? JsonPrimitive)?.contentOrNull
         throw CloudException(
-            when {
-                res.status == 403 || status == "PERMISSION_DENIED" -> "The cloud refused this account. Check the Firestore rules in the Firebase console."
-                res.status == 404 || status == "NOT_FOUND" -> "There's no Firestore database in the Firebase project yet."
-                res.status == 401 -> "You were signed out. Sign in again."
-                else -> "The cloud answered ${res.status}. Sync will try again later."
-            }
+            httpFail("Firestore", res.status, listOfNotNull(status, said).joinToString(": ").ifBlank { null }, when {
+                res.status == 403 || status == "PERMISSION_DENIED" -> "The cloud refused this account. Check the Firestore rules in the Firebase console"
+                res.status == 404 || status == "NOT_FOUND" -> "There's no Firestore database in the Firebase project yet"
+                res.status == 401 -> "Your sign-in expired. Sign in again"
+                else -> "Sync tries again by itself"
+            })
         )
     }
 

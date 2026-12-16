@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.screens
 
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Apps
 import com.arkhins.akashic.dev.withVercel
@@ -154,6 +155,7 @@ fun ProjectViewScreen(state: AppState, id: String) {
         TopBar({ state.pop() }) {
             ToolbarAction(Icons.Rounded.Add, "Add to this project") { showAdd = true }
             if (loose > 0) ToolbarAction(Icons.Rounded.Link, "Link saved items") { showLink = true }
+            ToolbarAction(Icons.Rounded.Hub, "Project map") { state.push(Screen.ProjectMap(id)) }
             ToolbarAction(Icons.Rounded.Edit, "Edit project") { state.push(Screen.ProjectEdit(id)) }
             ToolbarAction(Icons.Rounded.DeleteOutline, "Delete project", danger = true) { confirmDelete = true }
         }
