@@ -11,6 +11,18 @@ import androidx.compose.ui.unit.dp
 // simpleicons.org); the Windows mark is drawn here because Simple Icons doesn't carry it.
 // The logos belong to their owners and only say which service an item is for.
 
+private fun fittedMark(name: String, path: String): Pair<ImageVector, Float>? = runCatching {
+    val d = spacedPath(path)
+    val b = androidx.compose.ui.graphics.vector.PathParser().parsePathString(d).toPath().getBounds()
+    if (b.width <= 0f || b.height <= 0f) return null
+    val image = ImageVector.Builder(name, b.width.dp, b.height.dp, b.width, b.height)
+        .addGroup(translationX = -b.left, translationY = -b.top)
+        .addPath(addPathNodes(d), fill = SolidColor(Color.Black))
+        .clearGroup()
+        .build()
+    image to b.width / b.height
+}.getOrNull()
+
 private fun brand(name: String, path: String): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
         .addPath(addPathNodes(spacedPath(path)), fill = SolidColor(Color.Black))
@@ -124,6 +136,8 @@ object Brands {
             s == "npmjs" -> "npm"
             s == "eas" -> "expo"
             s == "hf" -> "huggingface"
+            // "AWS SSO", "aws-root": the name is too short to be found as the start of a longer one.
+            s.startsWith("aws") || s.startsWith("amazonwebservices") -> "madeaws"
             else -> null
         }
         return slug?.let(BrandCatalog::bySlug) ?: BrandCatalog.match(s)
@@ -144,6 +158,13 @@ class Brand(
     private val drawn: (() -> ImageVector)? = null,
 ) {
     val icon: ImageVector by lazy { drawn?.invoke() ?: brand(title, path) }
+
+    /**
+     * The mark cut to its own edges, with its width over its height. A wide wordmark (Ford, Jeep, Kia)
+     * uses only a thin strip of the 24-unit box; cut to its edges it can fill a disc. Null for a mark
+     * drawn in code.
+     */
+    val fitted: Pair<ImageVector, Float>? by lazy { if (drawn != null || path.isEmpty()) null else fittedMark(title, path) }
     val color: Color get() = Color(hex)
     internal val keys: List<String> by lazy { (listOf(Brands.norm(title), slug) + aka.map { Brands.norm(it) }).filter { it.isNotEmpty() }.distinct() }
 }
@@ -152,12 +173,14 @@ class Brand(
 object BrandCatalog {
     val all: List<Brand> by lazy {
         // Simple Icons has Google Pay as the "G Pay" lettering, unreadable in a small circle: this is its own mark.
-        (SIMPLE_ICONS.map { b -> if (b.slug == "googlepay") Brand(b.slug, b.title, b.hex, b.aka, "") { Brands.GooglePay } else b } + MADE_LOGOS + listOf(
+        (SIMPLE_ICONS.map { b -> if (b.slug == "googlepay") Brand(b.slug, b.title, b.hex, b.aka, "") { Brands.GooglePay } else b } + MADE_LOGOS + VEHICLE_LOGOS + listOf(
             Brand("openai", "OpenAI", 0xFF10A37F, listOf("ChatGPT"), "") { Brands.OpenAI },
             Brand("microsoft", "Microsoft", 0xFF0078D4, listOf("Windows", "Azure", "Outlook", "Xbox", "Partner Center"), "") { Brands.Windows },
             Brand("googlemaps", "Google Maps", 0xFF4285F4, emptyList(), "") { Brands.GoogleMaps },
             Brand("neon", "Neon", 0xFF00E599, listOf("Neon DB", "Neon Postgres", "neon.tech"), "") { Brands.Neon },
             Brand("oracle", "Oracle", 0xFFF80000, listOf("Oracle Cloud", "OCI"), "") { Brands.Oracle },
+            Brand("googlemeet", "Google Meet", 0xFF00897B, listOf("Meet"), "M5.53 2.13 0 7.75h5.53zm.398 0v5.62h7.608v3.65l5.47-4.45c-.014-1.22.031-2.25-.025-3.46-.148-1.09-1.287-1.47-2.236-1.36zM23.1 4.32c-.802.295-1.358.995-2.047 1.49-2.506 2.05-4.982 4.12-7.468 6.19 3.025 2.59 6.04 5.18 9.065 7.76 1.218.671 1.428-.814 1.328-1.64v-13a.828.828 0 0 0-.877-.825zM.038 8.15v7.7h5.53v-7.7zm13.577 8.1H6.008v5.62c3.864-.006 7.737.011 11.58-.009 1.02-.07 1.618-1.12 1.468-2.07v-2.51l-5.47-4.68v3.65zm-13.577 0c.02 1.44-.041 2.88.033 4.31.162.948 1.158 1.43 2.047 1.31h3.464v-5.62z"),
+            Brand("googlemessages", "Google Messages", 0xFF1A73E8, listOf("Messages", "SMS"), "M12 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0zM4.911 7.089h11.456a2.197 2.197 0 0 1 2.165 2.19v5.863a2.213 2.213 0 0 1-2.177 2.178H8.04c-1.174 0-2.04-.99-2.04-2.178v-4.639L4.503 7.905c-.31-.42-.05-.816.408-.816zm3.415 2.19c-.347 0-.68.21-.68.544 0 .334.333.544.68.544h7.905c.346 0 .68-.21.68-.544 0-.334-.334-.545-.68-.545zm0 2.177c-.347 0-.68.21-.68.544 0 .334.333.544.68.544h7.905c.346 0 .68-.21.68-.544 0-.334-.334-.544-.68-.544zm-.013 2.19c-.346 0-.68.21-.68.544 0 .334.334.544.68.544h5.728c.347 0 .68-.21.68-.544 0-.334-.333-.545-.68-.545z"),
         )).sortedBy { it.title.lowercase() }
     }
     private val bySlug: Map<String, Brand> by lazy { all.associateBy { it.slug } }

@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The hourly check: Android's own "let it run in the background?" box, shown only when the check is turned on. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Contacts: importing the phone's contacts into the vault, read only. Asked for only when Import → Phone contacts is tapped. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- Phone makers' autostart and battery pages (AndroidBackground): Android 11+ hides them unless named here. -->
     <queries>
@@ -71,6 +73,40 @@
         <!-- Akashic over another app, to unlock and choose a login for autofill. A task of its own, so closing it lands back on that app. -->
         <activity
             android:name=".android.autofill.AutofillActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density" />
+
+        <!-- The fingerprint check before a login is filled while the vault is locked. -->
+        <activity
+            android:name=".android.autofill.FingerprintFillActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="false"
+            android:theme="@style/Theme.Akashic.Clear" />
+
+        <!-- Passkeys (Android 14 and later): Android asks this for a site's passkeys and hands it new ones to keep. Only the system may bind it. -->
+        <service
+            android:name=".android.passkey.PasskeyService"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="${appIcon}"
+            android:label="${appLabel}"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/passkey_provider" />
+        </service>
+
+        <!-- Akashic over a site or an app, to unlock and make or use a passkey. -->
+        <activity
+            android:name=".android.passkey.PasskeyActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""

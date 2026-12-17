@@ -27,6 +27,15 @@ import com.arkhins.akashic.ui.AppState
 import com.arkhins.akashic.ui.screens.checkForUpdates
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import com.arkhins.akashic.android.autofill.LockedFill
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Holds the app state for the whole process, so the vault stays unlocked across activity restarts. */
 class AkashicApplication : Application() {
@@ -43,6 +52,28 @@ class AkashicApplication : Application() {
         platform.scheduleHourly = { on -> HourlyWorker.schedule(this, on) }
         // The wake-up follows the switch, also after an update put a new app in place.
         if (state.settings.state.value.backgroundChecks) HourlyWorker.schedule(this, true)
+        platform.scheduleBirthdays = { on -> BirthdayWorker.schedule(this, on) }
+        if (state.settings.state.value.birthdayReminders) BirthdayWorker.schedule(this, true)
+        keepLockedFill()
+    }
+
+    /**
+     * "Fill while locked": the sealed copy of the logins follows them while the vault is open, and
+     * goes as soon as the switch is turned off. A lock clears the logins in memory first: the pause
+     * lets that settle, so a locking vault never writes an empty copy.
+     */
+    private fun keepLockedFill() {
+        val app = this
+        MainScope().launch {
+            combine(state.vault.unlocked, state.vault.logins, state.settings.state.map { it.fillWhileLocked }.distinctUntilChanged()) { _, _, on -> on }
+                .collectLatest { on ->
+                    if (!on) { withContext(Dispatchers.IO) { LockedFill.clear(app) }; return@collectLatest }
+                    delay(400)
+                    if (!state.vault.unlocked.value) return@collectLatest
+                    val logins = state.vault.logins.value
+                    withContext(Dispatchers.IO) { LockedFill.write(app, logins) }
+                }
+        }
     }
 }
 
@@ -58,6 +89,8 @@ class MainActivity : FragmentActivity(), ActivityHost {
     private var senderCallback: ((Intent?) -> Unit)? = null
     private lateinit var senderLauncher: ActivityResultLauncher<androidx.activity.result.IntentSenderRequest>
     private var permissionCallback: ((Boolean) -> Unit)? = null
+    private var photoCallback: ((Boolean) -> Unit)? = null
+    private lateinit var photoTaker: ActivityResultLauncher<Uri>
     private lateinit var permissionLauncher: ActivityResultLauncher<String>
 
     /** The screen a file pick started from, kept in the saved state in case Android stops the app meanwhile. */
@@ -108,6 +141,9 @@ class MainActivity : FragmentActivity(), ActivityHost {
             senderCallback?.invoke(r.data); senderCallback = null
         }
 
+        photoTaker = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+            photoCallback?.invoke(ok); photoCallback = null
+        }
         permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
             permissionCallback?.invoke(ok); permissionCallback = null
         }
@@ -214,6 +250,11 @@ class MainActivity : FragmentActivity(), ActivityHost {
     override fun startIntentSender(sender: android.content.IntentSender, onResult: (Intent?) -> Unit) {
         senderCallback = onResult
         senderLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
+    }
+
+    override fun takePicture(uri: Uri, onResult: (Boolean) -> Unit) {
+        photoCallback = onResult
+        runCatching { photoTaker.launch(uri) }.onFailure { photoCallback = null; onResult(false) }
     }
 
     override fun requestPermission(name: String, onResult: (Boolean) -> Unit) {

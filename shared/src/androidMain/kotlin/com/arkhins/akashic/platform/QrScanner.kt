@@ -55,6 +55,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Composable
 internal fun QrScanner(platform: AndroidPlatform, onResult: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
+    // The camera fills the screen wherever it opens (codes, IDs, vehicles), so the tab bar steps aside.
+    val bar = com.arkhins.akashic.ui.components.LocalBar.current
+    if (bar != null) androidx.compose.runtime.DisposableEffect(bar) { bar.forms++; onDispose { bar.forms-- } }
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
@@ -120,7 +123,16 @@ private fun CameraPreview(onResult: (String) -> Unit) {
         providerFuture.addListener({
             val provider = providerFuture.get()
             val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+            // Full HD frames: CameraX's own 640x480 is too coarse for a dense QR such as Aadhaar's Secure QR.
             val analysis = ImageAnalysis.Builder()
+                .setResolutionSelector(
+                    androidx.camera.core.resolutionselector.ResolutionSelector.Builder().setResolutionStrategy(
+                        androidx.camera.core.resolutionselector.ResolutionStrategy(
+                            android.util.Size(1920, 1080),
+                            androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                        ),
+                    ).build(),
+                )
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
             analysis.setAnalyzer(executor) { proxy ->
@@ -136,7 +148,16 @@ private fun CameraPreview(onResult: (String) -> Unit) {
             }
             runCatching {
                 provider.unbindAll()
-                provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                val camera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                // A tap focuses there: a small, dense code held close needs it.
+                previewView.setOnTouchListener { v, e ->
+                    if (e.action == android.view.MotionEvent.ACTION_UP) {
+                        val point = previewView.meteringPointFactory.createPoint(e.x, e.y)
+                        runCatching { camera.cameraControl.startFocusAndMetering(androidx.camera.core.FocusMeteringAction.Builder(point).build()) }
+                        v.performClick()
+                    }
+                    true
+                }
             }
         }, ContextCompat.getMainExecutor(context))
 

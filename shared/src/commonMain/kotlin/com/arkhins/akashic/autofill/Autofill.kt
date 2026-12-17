@@ -18,6 +18,8 @@ class SeenField(
     val hint: String = "",
     /** Android's input type bits (android.text.InputType). */
     val inputType: Int = 0,
+    /** What the browser itself takes the box for (Chrome: "USERNAME", "PASSWORD", "UNKNOWN_TYPE"). */
+    val browserGuess: String = "",
 )
 
 enum class FieldRole { USERNAME, PASSWORD }
@@ -43,7 +45,7 @@ object Autofill {
      * then its name.
      */
     fun role(f: SeenField): FieldRole? {
-        val hints = f.hints.map { it.lowercase() }
+        val hints = realHints(f)
         if (hints.isNotEmpty()) {
             return when {
                 hints.any { "password" in it } -> FieldRole.PASSWORD
@@ -61,6 +63,12 @@ object Autofill {
                 auto == "username" || auto == "email" || auto == "tel" || auto.startsWith("tel-") -> FieldRole.USERNAME
                 else -> null
             }
+        }
+        // The browser's own reading of the page, which still knows a sign-in under autocomplete="off".
+        val browser = f.browserGuess.uppercase()
+        when {
+            "PASSWORD" in browser -> return FieldRole.PASSWORD
+            "USERNAME" in browser || browser == "EMAIL_ADDRESS" -> return FieldRole.USERNAME
         }
         if (type == "password") return FieldRole.PASSWORD
         if (has(names, otherWords)) return null
@@ -89,7 +97,7 @@ object Autofill {
      * right before a password. Never one that is named as something else.
      */
     fun mayBeUsername(f: SeenField): Boolean {
-        if (f.hints.isNotEmpty() || role(f) != null) return false
+        if (realHints(f).isNotEmpty() || role(f) != null) return false
         val auto = f.htmlAutocomplete.lowercase()
         if (auto.isNotEmpty() && auto != "on" && auto != "off") return false
         val type = f.htmlType.lowercase()
@@ -98,6 +106,13 @@ object Autofill {
         val kind = f.inputType and 0xF
         return kind == 0 || kind == 1
     }
+
+    /**
+     * The hints that say what a box is. A web page's autocomplete="off" (or "on") arrives as a hint
+     * too, but only asks the browser not to remember: it says nothing about the box.
+     */
+    private fun realHints(f: SeenField): List<String> =
+        f.hints.map { it.trim().lowercase() }.filter { it.isNotEmpty() && it != "off" && it != "on" }
 
     // ---- whose site is it ----
 
@@ -147,18 +162,27 @@ object Autofill {
 
     fun isBrowser(pkg: String): Boolean = pkg in browsers
 
+    /** Logins saved for exactly [web], the one changed last first. */
+    private fun exactly(logins: List<LoginItem>, web: String): List<LoginItem> =
+        logins.filter { l -> webHosts(l).any { it == web } }.sortedByDescending { it.updatedAt }
+
     private fun webHosts(l: LoginItem): List<String> = (listOf(l.url) + l.moreUrls).filter { !isApp(it) }.map(::hostOf).filter { it.isNotEmpty() }
     private fun appHosts(l: LoginItem): List<String> = (listOf(l.url) + l.moreUrls).filter(::isApp).map(::hostOf).filter { it.isNotEmpty() }
 
     /**
      * The logins saved for where the user is: a page's site ([webDomain]), or with no page an app
-     * by its package. The exact address first, then the one changed last.
+     * by its package. A page with logins saved for its exact address (staff.zz.in) gets only those:
+     * a sub-domain is often another service with its own account. With none, the site's: the
+     * main address's (zz.in) first, then other sub-domains', each the one changed last first.
      */
     fun matches(logins: List<LoginItem>, webDomain: String, pkg: String): List<LoginItem> {
         val web = hostOf(webDomain)
         if (web.isNotEmpty()) {
+            val exact = exactly(logins, web)
+            if (exact.isNotEmpty()) return exact
+            val main = site(web)
             return logins.filter { l -> webHosts(l).any { sameSite(it, web) } }
-                .sortedWith(compareBy<LoginItem> { l -> webHosts(l).none { it == web } }.thenByDescending { it.updatedAt })
+                .sortedWith(compareBy<LoginItem> { l -> webHosts(l).none { it == main } }.thenByDescending { it.updatedAt })
         }
         if (pkg.isBlank() || isBrowser(pkg)) return emptyList()
         return logins.filter { l -> appHosts(l).any { it == pkg.lowercase() } }.sortedByDescending { it.updatedAt }
@@ -201,7 +225,15 @@ object Autofill {
     fun toSave(logins: List<LoginItem>, webDomain: String, pkg: String, appName: String, username: String, password: String): SaveStep? {
         if (password.isEmpty()) return null
         val user = username.trim()
-        val mine = matches(logins, webDomain, pkg)
+        val web = hostOf(webDomain)
+        // Already saved anywhere on the site, just like this (a sibling's login filled here): nothing to ask.
+        if (web.isNotEmpty()) {
+            val site = logins.filter { l -> webHosts(l).any { sameSite(it, web) } }
+            if (site.any { it.password == password && (user.isEmpty() || it.username.trim().equals(user, true)) }) return null
+        }
+        // Only a login saved for this exact address is changed: another sub-domain's (or the main
+        // address's) may be another account with the same email, so a new one is saved for this page.
+        val mine = if (web.isNotEmpty()) exactly(logins, web) else matches(logins, webDomain, pkg)
         if (user.isNotEmpty()) {
             mine.firstOrNull { it.username.trim().equals(user, true) }?.let { same ->
                 return if (same.password == password) null else SaveStep(same.copy(password = password), false)
@@ -212,10 +244,73 @@ object Autofill {
             if (mine.any { it.password == password }) return null
             mine.singleOrNull { it.username.isBlank() }?.let { return SaveStep(it.copy(password = password), false) }
         }
-        val web = hostOf(webDomain)
         return SaveStep(
             LoginItem(name = if (web.isNotEmpty()) "" else appName.trim(), url = if (web.isNotEmpty()) "https://$web" else "android://$pkg", username = user, password = password),
             true,
         )
+    }
+
+    /** What a direct save says: saved or updated, then where, the username and the password as dots. */
+    fun savedNote(step: SaveStep, where: String): String {
+        val place = where.ifBlank { hostOf(step.login.url) }
+        val line = listOf(place, step.login.username.trim(), "\u2022".repeat(8)).filter { it.isNotBlank() }.joinToString(" \u00b7 ")
+        return (if (step.isNew) "Saved to Akashic" else "Password updated in Akashic") + "\n" + line
+    }
+}
+
+/** A sign-in Android handed over to save, waiting for Akashic's sheet: where it was typed, and what. */
+class SaveDraft(val webDomain: String, val pkg: String, val appName: String, val username: String, val password: String)
+
+/** One screen autofill was asked about: when, where, what came of it, the boxes found ("u", "p", "g" guessed) and the logins matched. */
+class FillNote(val at: Long, val where: String, val what: String, val boxes: String, val count: Int)
+
+/**
+ * The last screens autofill was asked about, kept in a small file beside the settings so the
+ * Autofill page can show why a site got nothing. Never a username or a password.
+ */
+object FillNotes {
+    const val OFFERED = "offered"
+    const val NOTHING_SAVED = "none"
+    const val LOCKED = "locked"
+    const val NO_BOXES = "noboxes"
+    const val NO_SITE = "nosite"
+    private const val FILE = "autofill_notes.txt"
+    private const val KEEP = 20
+
+    fun read(files: com.arkhins.akashic.platform.FileStore): List<FillNote> =
+        files.read(FILE).orEmpty().lines().mapNotNull { line ->
+            val p = line.split('\t')
+            if (p.size < 5) null else FillNote(p[0].toLongOrNull() ?: 0, p[1], p[2], p[3], p[4].toIntOrNull() ?: 0)
+        }
+
+    fun add(files: com.arkhins.akashic.platform.FileStore, at: Long, where: String, what: String, boxes: String, count: Int) {
+        val clean = where.replace('\t', ' ').replace('\n', ' ').take(120)
+        val last = read(files).firstOrNull()
+        // The same screen asks again as each box is tapped: one line for it.
+        val rest = read(files).let { if (last != null && last.where == clean && last.what == what && at - last.at < 60_000) it.drop(1) else it }
+        val lines = listOf(FillNote(at, clean, what, boxes, count)) + rest
+        files.write(FILE, lines.take(KEEP).joinToString("\n") { "${it.at}\t${it.where}\t${it.what}\t${it.boxes}\t${it.count}" })
+    }
+
+    fun clear(files: com.arkhins.akashic.platform.FileStore) = files.delete(FILE)
+
+    /** What a note means, in a few words. */
+    fun meaning(n: FillNote): String {
+        val boxes = when {
+            'u' in n.boxes && 'p' in n.boxes -> "Name and password boxes"
+            'p' in n.boxes -> "Password box"
+            'g' in n.boxes -> "One unnamed box, taken for the name"
+            'u' in n.boxes -> "Name box"
+            else -> ""
+        }
+        val result = when (n.what) {
+            OFFERED -> if (n.count == 1) "1 login offered" else "${n.count} logins offered"
+            NOTHING_SAVED -> "Nothing saved for this site"
+            LOCKED -> "Locked, and Fill while locked is off"
+            NO_BOXES -> "No name or password box found"
+            NO_SITE -> "The browser didn't say which site"
+            else -> n.what
+        }
+        return listOf(boxes, result).filter { it.isNotBlank() }.joinToString(" · ")
     }
 }

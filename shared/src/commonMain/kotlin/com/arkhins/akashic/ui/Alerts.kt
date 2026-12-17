@@ -15,6 +15,7 @@ enum class AlertKind(val label: String, val detail: String) {
     BACKUP_OLD("Backup is old", "No backup file saved for 30 days"),
     UPDATE("New version", "A newer Akashic is ready to install"),
     TOKEN_NEW("A new token", "A token made on Vercel, Cloudflare or Neon, by its name"),
+    BIRTHDAY("Birthdays", "On the days picked in Contacts settings"),
 }
 
 /**

@@ -36,6 +36,12 @@ class AutofillTest {
         assertNull(Autofill.role(SeenField(htmlType = "text", htmlAutocomplete = "one-time-code", htmlName = "user_code")))
         assertNull(Autofill.role(SeenField(htmlType = "search", htmlName = "user_search")))
         assertNull(Autofill.role(SeenField(htmlType = "text", htmlName = "q")))
+        // autocomplete="off" arrives as the hint "off": it says nothing, so the browser's own reading counts.
+        assertEquals(FieldRole.USERNAME, Autofill.role(SeenField(hints = listOf("off"), htmlType = "text", htmlName = "zzPsno", browserGuess = "USERNAME")))
+        assertEquals(FieldRole.PASSWORD, Autofill.role(SeenField(hints = listOf("off"), htmlType = "password", htmlName = "zzPassword", browserGuess = "PASSWORD")))
+        assertEquals(FieldRole.PASSWORD, Autofill.role(SeenField(hints = listOf("off"), htmlType = "password")))
+        assertTrue(Autofill.mayBeUsername(SeenField(hints = listOf("off"), htmlType = "text", htmlName = "zzPsno")))
+        assertNull(Autofill.role(SeenField(hints = listOf("off"), htmlType = "text", htmlName = "zzBox", browserGuess = "UNKNOWN_TYPE")))
         // An app's boxes that say nothing: how they are typed into, then their names.
         assertEquals(FieldRole.PASSWORD, Autofill.role(SeenField(inputType = textPassword)))
         assertEquals(FieldRole.USERNAME, Autofill.role(SeenField(inputType = textEmail)))
@@ -74,9 +80,11 @@ class AutofillTest {
         val sub = LoginItem(id = "2", name = "ZZ Accounts", url = "accounts.zz.com", username = "zz2@example.com", password = "zz-pass-2", updatedAt = 20)
         val other = LoginItem(id = "3", name = "ZZ Other", url = "https://zz-other.com", username = "zz@example.com", password = "zz-pass-3", moreUrls = listOf("android://com.zzother.app"))
         val all = listOf(site, sub, other)
-        // The exact address first, then the one changed last.
-        assertEquals(listOf("2", "1"), Autofill.matches(all, "accounts.zz.com", "com.android.chrome").map { it.id })
-        assertEquals(listOf("1", "2"), Autofill.matches(all, "zz.com", "com.android.chrome").map { it.id })
+        // Logins for the exact address only, when there are any: a sub-domain is often another service.
+        assertEquals(listOf("2"), Autofill.matches(all, "accounts.zz.com", "com.android.chrome").map { it.id })
+        assertEquals(listOf("1"), Autofill.matches(all, "zz.com", "com.android.chrome").map { it.id })
+        // None for this address: the site's, the main address's first, then other sub-domains'.
+        assertEquals(listOf("1", "2"), Autofill.matches(all, "mail.zz.com", "com.android.chrome").map { it.id })
         assertTrue(Autofill.matches(all, "zz.com.evil.example", "com.android.chrome").isEmpty())
         // An app is matched only when a login names its package; a browser's own boxes never are.
         assertEquals(listOf("3"), Autofill.matches(all, "", "com.zzother.app").map { it.id })
@@ -122,9 +130,14 @@ class AutofillTest {
         val all = listOf(site, second)
         // The same sign-in again: nothing to do.
         assertNull(Autofill.toSave(all, "zz.com", "com.android.chrome", "", "ZZ@example.com", "zz-pass-1"))
-        // A new password for a known name: that login, changed.
-        val changed = assertNotNull(Autofill.toSave(all, "accounts.zz.com", "com.android.chrome", "", "zz@example.com", "zz-pass-new"))
+        // A new password for a known name at the same address: that login, changed.
+        val changed = assertNotNull(Autofill.toSave(all, "zz.com", "com.android.chrome", "", "zz@example.com", "zz-pass-new"))
         assertFalse(changed.isNew); assertEquals("1", changed.login.id); assertEquals("zz-pass-new", changed.login.password); assertEquals("ZZ Site", changed.login.name)
+        // The main address's login filled on a sub-domain and sent unchanged: nothing to ask.
+        assertNull(Autofill.toSave(all, "staff.zz.com", "com.android.chrome", "", "zz@example.com", "zz-pass-1"))
+        // The same email with another password on a sub-domain: its own new login, the main one untouched.
+        val own = assertNotNull(Autofill.toSave(all, "staff.zz.com", "com.android.chrome", "", "zz@example.com", "zz-pass-staff"))
+        assertTrue(own.isNew); assertEquals("https://staff.zz.com", own.login.url)
         // A new name on the same site: a new login for the page it was typed on.
         val added = assertNotNull(Autofill.toSave(all, "accounts.zz.com", "com.android.chrome", "", " zz3@example.com ", "zz-pass-3"))
         assertTrue(added.isNew); assertEquals("https://accounts.zz.com", added.login.url); assertEquals("zz3@example.com", added.login.username); assertEquals("", added.login.id)

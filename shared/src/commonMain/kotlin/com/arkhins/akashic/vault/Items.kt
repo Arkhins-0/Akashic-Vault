@@ -2,6 +2,25 @@ package com.arkhins.akashic.vault
 
 import kotlinx.serialization.Serializable
 
+/**
+ * A passkey Akashic keeps: a P-256 key a site [rpId] signs in with. Ids are base64url as WebAuthn
+ * writes them; [privateKey] is the key in PKCS#8, base64, sealed with the rest of the vault.
+ */
+@Serializable
+data class Passkey(
+    val credentialId: String,
+    val rpId: String,
+    val userId: String,
+    val userName: String = "",
+    val displayName: String = "",
+    val privateKey: String,
+    val createdAt: Long = 0,
+)
+
+/** A password a login had until [changedAt]. */
+@Serializable
+data class OldPassword(val value: String, val changedAt: Long)
+
 /** A saved sign-in. [totp] is an optional 2FA key (base32 or an otpauth:// link) shown live on the login. */
 @Serializable
 data class LoginItem(
@@ -18,8 +37,12 @@ data class LoginItem(
     val iconId: String = "",
     /** Other addresses the same account signs in at: amazon.com beside amazon.in, or the site's app. */
     val moreUrls: List<String> = emptyList(),
-    /** The account also has a passkey. Only a note: the passkey itself stays with the device or browser that made it. */
+    /** The account also has a passkey. Set by hand for one kept elsewhere, and set for those in [passkeys]. */
     val passkey: Boolean = false,
+    /** Passkeys Akashic made and keeps for this account (Android 14 and later signs in with them). */
+    val passkeys: List<Passkey> = emptyList(),
+    /** The passwords this login had before, newest first: each is kept when it's replaced. */
+    val history: List<OldPassword> = emptyList(),
 ) {
     /** "github.com" from "https://www.github.com/login". For an app (android://…@com.github.android/), its package. */
     fun host(): String {
@@ -34,6 +57,11 @@ data class LoginItem(
 
     /** What the list shows: the name, or the site, or the username. */
     val title: String get() = name.ifBlank { host().ifBlank { username.ifBlank { "Login" } } }
+
+    companion object {
+        /** How many earlier passwords a login keeps. */
+        const val HISTORY = 10
+    }
 }
 
 /**
@@ -324,6 +352,10 @@ data class ApiKeyItem(
 data class VaultPrefs(
     /** Checkup findings (by id) the user said are fine. */
     val ignoredChecks: List<String> = emptyList(),
+    /** What the last leak check found, by login. Nothing of a password is here but a mark that tells a changed one apart. */
+    val leaked: List<Leaked> = emptyList(),
+    /** When passwords were last checked against leaks; 0 for never. */
+    val leaksCheckedAt: Long = 0,
 )
 
 /** A small square picture (PNG, base64) any item can use as its icon. One icon can serve many items. */

@@ -24,6 +24,10 @@ data class PlainExport(
     val bankAccounts: List<BankAccountItem> = emptyList(),
     val paymentApps: List<UpiAppItem> = emptyList(),
     val passcodes: List<PasscodeItem> = emptyList(),
+    val personalIds: List<IdDocItem> = emptyList(),
+    val vehicles: List<VehicleItem> = emptyList(),
+    val contacts: List<ContactItem> = emptyList(),
+    val familyTree: List<FamilyPerson> = emptyList(),
 )
 
 private val exportJson = Json { prettyPrint = true; encodeDefaults = true }
@@ -35,9 +39,10 @@ fun Vault.exportPlain(now: Long): String = exportJson.encodeToString(
         codes = entries.value, passwords = logins.value, apiKeys = apiKeys.value,
         envAndCloud = envFiles.value, keystores = keystores.value, projects = projects.value,
         cards = cards.value, bankAccounts = bankAccounts.value, paymentApps = upiApps.value, passcodes = passcodes.value,
+        personalIds = idDocs.value, vehicles = vehicles.value, contacts = contacts.value, familyTree = family.value,
     ),
 )
 
 /** How many things an export holds, for the confirmation. */
 fun Vault.exportCount(): Int =
-    entries.value.size + logins.value.size + apiKeys.value.size + envFiles.value.size + keystores.value.size + projects.value.size + cards.value.size + bankAccounts.value.size + upiApps.value.size + passcodes.value.size
+    entries.value.size + logins.value.size + apiKeys.value.size + envFiles.value.size + keystores.value.size + projects.value.size + cards.value.size + bankAccounts.value.size + upiApps.value.size + passcodes.value.size + idDocs.value.size + vehicles.value.size + contacts.value.size + family.value.size

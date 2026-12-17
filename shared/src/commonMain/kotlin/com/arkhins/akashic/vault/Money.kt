@@ -27,9 +27,25 @@ data class CardItem(
     val iconId: String = "",
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
+    /** Every kind the card is, when more than one: a debit card that is also prepaid. Empty means just [kind]. */
+    val kinds: List<String> = emptyList(),
+    /** Valid from, as the card prints it: month and four-digit year, 0 when not set. */
+    val fromMonth: Int = 0,
+    val fromYear: Int = 0,
+    /** The A to P grid some banks print on the back of a debit card: 16 values, "" where empty. A secret. */
+    val grid: List<String> = emptyList(),
 ) {
     val title: String get() = name.ifBlank { bank }.ifBlank { "Card" }
-    val kindLabel: String get() = CardKinds.label(kind)
+    /** Its kinds in order, the first one the one it is filed under. */
+    val allKinds: List<String> get() = kinds.filter { it.isNotBlank() }.ifEmpty { listOf(kind) }
+    /** "Debit + Prepaid". */
+    val kindLabel: String get() = allKinds.joinToString(" + ") { CardKinds.label(it) }
+    /** The name a list shows first: the name on the card, else your name for it, else the bank. */
+    val who: String get() = holder.ifBlank { title }
+    val hasGrid: Boolean get() = grid.any { it.isNotBlank() }
+
+    /** "09/24", or "" when no valid-from date is set. */
+    val validFrom: String get() = if (fromMonth in 1..12 && fromYear > 0) "${fromMonth.toString().padStart(2, '0')}/${(fromYear % 100).toString().padStart(2, '0')}" else ""
     val scheme: CardNetwork? get() = CardNetwork.of(network) ?: Cards.network(number)
     val last4: String get() = number.takeLast(4)
 
@@ -43,13 +59,55 @@ data class CardItem(
         return (expYear - y) * 12 + (expMonth - m)
     }
 
-    /** "Credit · Visa · •• 1234": the one quiet line under the title. */
-    fun line(): String = listOfNotNull(kindLabel, scheme?.label, last4.takeIf { it.isNotEmpty() }?.let { "•• $it" }).joinToString(" · ")
+    /** "Credit · Visa · •• 1234 · 08/29": the one quiet line under the title. */
+    fun line(): String = listOfNotNull(kindLabel, scheme?.label, last4.takeIf { it.isNotEmpty() }?.let { "•• $it" }, expiry.takeIf { it.isNotEmpty() }).joinToString(" · ")
+
+    /** "Expired" once its month has passed, "Soon" within its last three months; null otherwise. */
+    fun expiryTag(now: Long): String? {
+        val left = monthsLeft(now) ?: return null
+        return when { left < 0 -> "Expired"; left <= 2 -> "Soon"; else -> null }
+    }
 
     /** The same card: its number when there is one, else the same bank, name and holder. */
     fun sameCardAs(o: CardItem): Boolean =
         if (number.isNotEmpty() || o.number.isNotEmpty()) number == o.number
         else bank.equals(o.bank, true) && name.equals(o.name, true) && holder.equals(o.holder, true)
+}
+
+/** The orders the cards page can show its cards in. */
+enum class CardSort(val id: String, val label: String, val detail: String) {
+    ADDED("added", "Recently added", "Newest first"),
+    CHANGED("changed", "Recently changed", "Last edited first"),
+    KIND("kind", "Kind", "Credit, debit, prepaid, forex"),
+    BANK("bank", "Bank", "Grouped by bank"),
+    AZ("az", "A to Z", "By the name on the card"),
+    ZA("za", "Z to A", "By the name on the card");
+
+    companion object {
+        fun of(id: String) = entries.firstOrNull { it.id == id } ?: ADDED
+
+        private val byName = compareBy<CardItem, String>(String.CASE_INSENSITIVE_ORDER) { it.who }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.bank }
+
+        /** [cards] in [sort]'s order. */
+        fun sorted(cards: List<CardItem>, sort: CardSort): List<CardItem> = when (sort) {
+            ADDED -> cards.sortedByDescending { it.createdAt }
+            CHANGED -> cards.sortedByDescending { it.updatedAt }
+            KIND -> cards.sortedWith(compareBy<CardItem> { c -> CardKinds.all.indexOfFirst { it.first == c.allKinds.first() }.let { if (it < 0) 99 else it } }.then(byName))
+            BANK -> cards.sortedWith(compareBy<CardItem, String>(String.CASE_INSENSITIVE_ORDER) { it.bank.ifBlank { "~" } }.then(byName))
+            AZ -> cards.sortedWith(byName)
+            ZA -> cards.sortedWith(byName.reversed())
+        }
+
+        /** The cards under headings: by their first kind or by bank; one group with no heading for the other orders. */
+        fun groups(cards: List<CardItem>, sort: CardSort): List<Pair<String?, List<CardItem>>> {
+            val list = sorted(cards, sort)
+            return when (sort) {
+                KIND -> list.groupBy { CardKinds.label(it.allKinds.first()) }.toList()
+                BANK -> list.groupBy { it.bank.ifBlank { "No bank" } }.toList()
+                else -> listOf(null to list)
+            }
+        }
+    }
 }
 
 /** What a card is for. */
@@ -295,7 +353,7 @@ object Banks {
         Bank("Jammu & Kashmir Bank", "J&K", 0, "JAKA", listOf("Jammu and Kashmir Bank", "JK Bank"), brand = "madejkbank"),
         Bank("CSB Bank", "CSB", 0, "CSBK", listOf("Catholic Syrian Bank"), brand = "madecsb"),
         Bank("Dhanlaxmi Bank", "DLB", 0, "DLXB", listOf("Dhanlakshmi Bank"), brand = "madedhanlaxmi"),
-        Bank("Nainital Bank", "NTB", 0, "NTBL"),
+        Bank("Nainital Bank", "NTB", 0, "NTBL", brand = "madenainital"),
         // Small finance and payments banks
         Bank("AU Small Finance Bank", "AU", 0xFF6C2C8E, "AUBL", listOf("AU Bank"), brand = "madeaubank"),
         Bank("Ujjivan Small Finance Bank", "Ujjivan", 0xFF00A19B, "UJVN", listOf("Ujjivan Bank"), brand = "madeujjivan"),
@@ -309,8 +367,8 @@ object Banks {
         Bank("Paytm Payments Bank", "Paytm", 0xFF00BAF2, "PYTM", listOf("Paytm Bank"), "paytm"),
         Bank("Airtel Payments Bank", "Airtel", 0xFFE40000, "AIRP", listOf("Airtel Bank"), "airtel"),
         Bank("India Post Payments Bank", "IPPB", 0xFFC8102E, "IPOS", listOf("India Post", "Post Office"), brand = "madeippb"),
-        Bank("Jio Payments Bank", "Jio", 0xFF0F3CC9, "JIOP", listOf("Jio Bank"), "jio"),
-        Bank("Fino Payments Bank", "Fino", 0, "FINO", listOf("Fino Bank")),
+        Bank("Jio Payments Bank", "Jio", 0xFF0F3CC9, "JIOP", listOf("Jio Bank"), "madejiofinance"),
+        Bank("Fino Payments Bank", "Fino", 0, "FINO", listOf("Fino Bank"), brand = "madefino"),
         Bank("NSDL Payments Bank", "NSDL", 0, "NSPB", brand = "madensdl"),
         // Co-operative
         Bank("Saraswat Bank", "Saraswat", 0, "SRCB", listOf("Saraswat Co-operative Bank"), brand = "madesaraswat"),
@@ -340,7 +398,7 @@ object Banks {
         Bank("SBM Bank India", "SBM", 0, "STCB", listOf("SBM Bank"), brand = "madesbm"),
         Bank("Bank of Ceylon", "BoC", 0, "BCEY", brand = "madebankofceylon"),
         // An issuer of cards in India, without accounts or branch codes.
-        Bank("American Express", "Amex", 0xFF2E77BC, "", brand = "americanexpress"),
+        Bank("American Express", "Amex", 0xFF2E77BC, "", brand = "madeamexbank"),
     )
 
     /** The banks offered before anything is typed. */

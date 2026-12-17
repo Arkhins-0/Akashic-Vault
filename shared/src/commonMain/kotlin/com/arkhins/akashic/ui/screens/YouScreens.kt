@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import com.arkhins.akashic.ui.components.Group
 import com.arkhins.akashic.ui.components.Section
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.WbTwilight
@@ -82,6 +84,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -168,10 +172,13 @@ fun YouTab(state: AppState) {
             QuickAction(Icons.Rounded.SystemUpdate, "Update", "Checks for a newer version") { check() },
         ))
         // What Akashic is signed in to: a logo each, the connected ones first and lit.
-        val services = listOf(gitHubTile(state), vercelTile(state), neonTile(state), supabaseTile(state), cloudflareTile(state), netlifyTile(state), firebaseTile(state))
-        val on = services.count { it.detail.startsWith("Signed in") }
-        LayerHeader(Icons.Rounded.Link, Tint.CLOUD, "Services", "$on of ${services.size} connected")
-        ServiceGrid(services.sortedBy { !it.detail.startsWith("Signed in") })
+        // Only with For developers kept: the services are where a developer's secrets come from.
+        if (settings.keeps(VaultSection.DEV)) {
+            val services = listOf(gitHubTile(state), vercelTile(state), neonTile(state), supabaseTile(state), cloudflareTile(state), netlifyTile(state), firebaseTile(state))
+            val on = services.count { it.detail.startsWith("Signed in") }
+            LayerHeader(Icons.Rounded.Link, Tint.CLOUD, "Services", "$on of ${services.size} connected")
+            ServiceGrid(services.sortedBy { !it.detail.startsWith("Signed in") })
+        }
         LayerHeader(Icons.Rounded.Tune, Tint.CODE, "Settings")
         Group {
             row { LinkRow(Icons.Rounded.Shield, Tint.CODE, "Security", "Lock, fingerprint, values", value = if (state.testingMode) "Off" else shortDelay(settings.autoLockSeconds, "Now")) { state.push(Screen.Security) } }
@@ -179,10 +186,22 @@ fun YouTab(state: AppState) {
                 row { LinkRow(Icons.Rounded.Password, Tint.LOGIN, "Autofill", "Fill and save sign-ins in apps and sites", value = if (remember { auto.isOn() }) "On" else "Off") { state.push(Screen.Autofill) } }
             }
             row { LinkRow(Icons.Rounded.Notifications, NT, "Notifications", "What Akashic tells you", value = if (state.unread > 0) "${state.unread} new" else null) { state.push(Screen.Notifications) } }
+            row {
+                val off = VaultSection.entries.count { !settings.keeps(it) }
+                LinkRow(Icons.Rounded.Inventory2, Tint.CODE, "What Akashic keeps", "Sign-ins, money, IDs, vehicles, developer things", value = if (off > 0) "$off off" else null) { state.push(Screen.Keep) }
+            }
             row { LinkRow(Icons.Rounded.Palette, Tint.CLOUD, "Appearance", modeLabel(settings.darkMode), value = settings.theme.label) { state.push(Screen.Appearance) } }
             row { LinkRow(Icons.Rounded.Vibration, Tint.RECOVERY, "Motion and haptics", motionLine(settings.growRows, settings.scrollHaptics)) { state.push(Screen.Motion) } }
             row { LinkRow(Icons.Rounded.Save, Tint.ENV, "Backup", "A file you keep somewhere safe", value = if (settings.lastBackupAt > 0) null else "Never") { state.push(Screen.Backup) } }
             row { LinkRow(Icons.Rounded.Key, Tint.RECOVERY, "Recovery kit", "Get back in without the password") { state.push(Screen.RecoveryKit) } }
+            row {
+                val points by state.vault.pointCount.collectAsState()
+                LinkRow(androidx.compose.material.icons.Icons.Rounded.History, Tint.RECOVERY, "Restore points", "The vault as it was", value = if (points > 0) "$points" else null) { state.push(Screen.Points) }
+            }
+            row {
+                val binned by state.vault.binSize.collectAsState()
+                LinkRow(androidx.compose.material.icons.Icons.Rounded.DeleteOutline, NT, "Bin", "Deleted in the last ${com.arkhins.akashic.vault.Vault.BIN_DAYS} days", value = if (binned > 0) "$binned" else null) { state.push(Screen.Bin) }
+            }
             row { LinkRow(Icons.Rounded.CloudSync, Tint.API, "Account and sync", accountTitle.takeIf { it != "Sync" } ?: accountLine, value = syncedAt) { state.push(Screen.Account) } }
         }
         LayerHeader(Icons.AutoMirrored.Rounded.HelpOutline, Tint.ENV, "Help")
@@ -279,7 +298,9 @@ private fun ServiceGrid(tiles: List<com.arkhins.akashic.ui.components.GridTile>)
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(c.surfaceContainerLowest), contentAlignment = Alignment.Center) {
-                            Icon(t.icon, null, Modifier.size(24.dp), tint = if (lit) brandInk(t.title, c.onSurface) else c.outline)
+                            // Each service by its own logo, in its own colours; dimmed while not signed in.
+                            val full = com.arkhins.akashic.ui.components.ColourLogos.of(t.title)
+                            Icon(full ?: t.icon, null, Modifier.size(26.dp).alpha(if (lit) 1f else 0.5f), tint = if (full != null) Color.Unspecified else brandInk(t.title, c.onSurface))
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(t.title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = if (lit) c.onSurface else c.onSurfaceVariant, maxLines = 1)
@@ -455,6 +476,7 @@ fun SecurityScreen(state: AppState) {
     if (confirmErase) {
         ConfirmSheet(
             "Erase the vault?", "Everything in the vault on this device is deleted and can't be brought back.", "Erase", Icons.Rounded.DeleteForever,
+            typed = "Confirm Delete",
             onCancel = { confirmErase = false },
         ) {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)

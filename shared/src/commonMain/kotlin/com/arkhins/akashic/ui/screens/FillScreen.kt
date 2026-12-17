@@ -39,7 +39,20 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.arkhins.akashic.ui.components.MainButton
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Autorenew
 import com.arkhins.akashic.autofill.Autofill
+import com.arkhins.akashic.autofill.SaveDraft
 import com.arkhins.akashic.ui.AppState
 import com.arkhins.akashic.ui.components.DetailHeader
 import com.arkhins.akashic.ui.components.EmptyState
@@ -56,19 +69,19 @@ import com.arkhins.akashic.vault.LoginItem
  * Akashic shown over another app by the phone's autofill: the lock first when the vault is locked,
  * then the logins to choose from for [where] (a site, or an app's name).
  *
- * With [saving] (the place a sign-in is being saved for) there is nothing to choose: once the vault
- * is open, [onUnlockedToSave] runs.
+ * With [draft] (a sign-in Android handed over to save) there is nothing to choose: once the vault
+ * is open, the sheet to save it (or update a password) shows, and [onSaved] gets what happened.
  */
 @Composable
 fun FillScreen(
     state: AppState,
-    saving: String?,
+    draft: SaveDraft?,
     where: String,
     webDomain: String,
     pkg: String,
     /** Fill straight away when exactly one login is saved for this place: the vault was opened for it. */
     fillOnlyMatch: Boolean,
-    onUnlockedToSave: () -> Unit,
+    onSaved: (String) -> Unit,
     onPick: (LoginItem) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -81,7 +94,7 @@ fun FillScreen(
                     // No vault yet, or one half set up: nothing to fill from, and this is not the place to make one.
                     !state.vault.exists || state.setupInProgress -> LaunchedEffect(Unit) { onClose() }
                     !unlocked -> UnlockScreen(state)
-                    saving != null -> LaunchedEffect(Unit) { onUnlockedToSave() }
+                    draft != null -> SaveSheet(state, draft, where, onSaved, onClose)
                     else -> FillPicker(state, where, webDomain, pkg, fillOnlyMatch, onPick, onClose)
                 }
             }
@@ -157,5 +170,40 @@ private fun FillRow(state: AppState, l: LoginItem, onPick: (LoginItem) -> Unit) 
             )
         }
         Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
+    }
+}
+
+/**
+ * Akashic over a site or an app for a passkey: the lock when the vault is locked, then [onOpen]
+ * once it is open. Nothing else of the vault shows.
+ */
+@Composable
+fun PasskeyGate(state: AppState, onOpen: () -> Unit, onClose: () -> Unit) {
+    val settings by state.settings.state.collectAsState()
+    val unlocked by state.vault.unlocked.collectAsState()
+    AkashicTheme(settings, state.platform.dynamicColors) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                when {
+                    !state.vault.exists || state.setupInProgress -> LaunchedEffect(Unit) { onClose() }
+                    !unlocked -> UnlockScreen(state)
+                    else -> LaunchedEffect(Unit) { onOpen() }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Saving a sign-in Android handed over, once the vault is open: it goes in at once, with no sheet
+ * to check, and [onSaved] gets a line saying what was saved where.
+ */
+@Composable
+private fun SaveSheet(state: AppState, draft: SaveDraft, where: String, onSaved: (String) -> Unit, onClose: () -> Unit) {
+    LaunchedEffect(Unit) {
+        val step = Autofill.toSave(state.vault.logins.value, draft.webDomain, draft.pkg, draft.appName, draft.username, draft.password)
+        if (step == null) { onSaved("Already in Akashic"); return@LaunchedEffect }
+        state.vault.saveLogin(step.login)
+        onSaved(Autofill.savedNote(step, where))
     }
 }

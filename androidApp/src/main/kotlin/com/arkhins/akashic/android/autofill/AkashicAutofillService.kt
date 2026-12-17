@@ -34,8 +34,11 @@ import com.arkhins.akashic.vault.LoginItem
 /** A box on someone else's screen: how Android names it, and what is typed in it now. */
 class Box(val id: AutofillId, val text: String)
 
-/** What a screen holds for a sign-in: the boxes to fill, and whose screen it is. */
-class Seen(val username: Box?, val password: Box?, val webDomain: String, val pkg: String)
+/**
+ * What a screen holds for a sign-in: the boxes to fill, and whose screen it is. [guessed]: the
+ * username box is only the one plain box on a page, taken for one because nothing else is there.
+ */
+class Seen(val username: Box?, val password: Box?, val webDomain: String, val pkg: String, val guessed: Boolean = false)
 
 /** A sign-in the user agreed to save while the vault was locked: kept only until it is unlocked or the app goes. */
 class PendingSave(val webDomain: String, val pkg: String, val appName: String, val username: String, val password: String)
@@ -63,16 +66,28 @@ class AkashicAutofillService : AutofillService() {
         val structure = request.fillContexts.lastOrNull()?.structure ?: return null
         val seen = Screens.read(structure, visibleOnly = true)
         if (seen.pkg == packageName) return null
-        if (seen.username == null && seen.password == null) return null
+        val where = seen.webDomain.ifBlank { seen.pkg }
+        if (com.arkhins.akashic.BuildConfig.DEBUG) runCatching { app.platform.files.write("autofill_debug.txt", Screens.describe(structure)) }
+        if (seen.username == null && seen.password == null) { FillLog.note(app, where, FillLog.NO_BOXES, seen, 0); return null }
         // A browser's own boxes (its address bar, its sync sign-in) belong to no site.
-        if (seen.webDomain.isBlank() && Autofill.isBrowser(seen.pkg)) return null
+        if (seen.webDomain.isBlank() && Autofill.isBrowser(seen.pkg)) { FillLog.note(app, where, FillLog.NO_SITE, seen, 0); return null }
         val vault = app.state.vault
         if (!vault.exists) return null
         // Left open and not looked at since: locked now, as coming back to the app would have.
         app.state.lockIfAway()
 
         val unlocked = vault.unlocked.value
-        val found = if (unlocked) Autofill.matches(vault.logins.value, seen.webDomain, seen.pkg) else emptyList()
+        val settings = app.state.settings.state.value
+        // Locked, with "Fill while locked" on: the logins come from the sealed copy, each behind a fingerprint unless that is off.
+        val fromCopy = !unlocked && settings.fillWhileLocked && LockedFill.usable(this)
+        val pool = when {
+            unlocked -> vault.logins.value
+            fromCopy -> LockedFill.read(this).orEmpty()
+            else -> emptyList()
+        }
+        val found = Autofill.matches(pool, seen.webDomain, seen.pkg)
+        val gate = fromCopy && settings.fillFingerprint
+        FillLog.note(app, where, if (!unlocked && !fromCopy) FillLog.LOCKED else if (found.isEmpty()) FillLog.NOTHING_SAVED else FillLog.OFFERED, seen, found.size)
         val specs = if (Build.VERSION.SDK_INT >= 30) Fill.specs(request) else emptyList()
         val out = FillResponse.Builder()
         var filled = false
@@ -80,17 +95,17 @@ class AkashicAutofillService : AutofillService() {
         if (seen.password != null) {
             // The keyboard's strip has only so many places: the last one is always the way into Akashic.
             val room = if (specs.isEmpty()) 4 else (specs.size - 1).coerceIn(0, 4)
-            found.take(room).forEachIndexed { i, l -> out.addDataset(Fill.login(this, seen, l, specs.getOrNull(i))); filled = true }
+            found.take(room).forEachIndexed { i, l -> out.addDataset(Fill.login(this, seen, l, specs.getOrNull(i), gate)); filled = true }
             out.addDataset(Fill.opener(this, seen, locked = !unlocked, spec = specs.getOrNull(found.take(room).size)))
             filled = true
         } else {
             // A lone name or email box: only what is known for this place is offered, so a search or a
             // newsletter box never gets an Akashic line under it.
             found.filter { it.username.isNotBlank() }.take(if (specs.isEmpty()) 4 else specs.size.coerceAtMost(4)).forEachIndexed { i, l ->
-                out.addDataset(Fill.login(this, seen, l, specs.getOrNull(i))); filled = true
+                out.addDataset(Fill.login(this, seen, l, specs.getOrNull(i), gate)); filled = true
             }
         }
-        val save = Fill.saveInfo(seen)
+        val save = Fill.saveInfo(this, seen)
         if (save != null) out.setSaveInfo(save)
         return if (filled || save != null) out.build() else null
     }
@@ -111,15 +126,26 @@ class AkashicAutofillService : AutofillService() {
         if (pending == null || !app.state.vault.exists) { callback.onSuccess(); return }
 
         app.state.lockIfAway()
-        if (app.state.vault.unlocked.value) {
-            Fill.say(this, Fill.store(app, pending))
-            callback.onSuccess()
-        } else {
-            // Locked: Akashic opens to be unlocked, and saves once it is.
-            Fill.waiting = pending
-            val intent = Intent(this, AutofillActivity::class.java).putExtra(AutofillActivity.EXTRA_SAVE, true)
-            callback.onSuccess(Fill.pending(this, intent).intentSender)
+        // Already saved just like this (typed by hand rather than filled): nothing to ask.
+        val known = if (app.state.vault.unlocked.value) app.state.vault.logins.value
+        else if (app.state.settings.state.value.fillWhileLocked) LockedFill.read(this) else null
+        if (known != null && Autofill.toSave(known, pending.webDomain, pending.pkg, pending.appName, pending.username, pending.password) == null) {
+            callback.onSuccess(); return
         }
+        // Open: saved at once, with a line saying what went in where. No sheet to check.
+        if (app.state.vault.unlocked.value) {
+            val step = Autofill.toSave(app.state.vault.logins.value, pending.webDomain, pending.pkg, pending.appName, pending.username, pending.password)
+            if (step != null) {
+                app.state.vault.saveLogin(step.login)
+                val where = if (pending.webDomain.isNotBlank()) Autofill.site(Autofill.hostOf(pending.webDomain)) else pending.appName
+                Fill.say(this, Autofill.savedNote(step, where), long = true)
+            }
+            callback.onSuccess(); return
+        }
+        // Locked: Akashic opens to unlock, then saves at once the same way.
+        Fill.waiting = pending
+        val intent = Intent(this, AutofillActivity::class.java).putExtra(AutofillActivity.EXTRA_SAVE, true)
+        callback.onSuccess(Fill.pending(this, intent).intentSender)
     }
 }
 
@@ -147,6 +173,8 @@ object Screens {
                         idName = n.idEntry.orEmpty(),
                         hint = n.hint.orEmpty(),
                         inputType = n.inputType,
+                        browserGuess = html["computed-autofill-hints"].orEmpty()
+                            .ifBlank { html["crowdsourcing-autofill-hints"].orEmpty() },
                     ),
                 )
             }
@@ -163,7 +191,32 @@ object Screens {
         } else {
             fields.firstOrNull { Autofill.role(it.field) == FieldRole.USERNAME }
         }
-        return Seen(username?.let(::box), password?.let(::box), domain, pkg)
+        // The first screen of a page's sign-in often has one box and calls it nothing useful
+        // ("input-7"): on a page with no other box, that one is taken for the username.
+        val guess = if (username == null && password == null && domain.isNotEmpty()) fields.singleOrNull()?.takeIf { Autofill.mayBeUsername(it.field) } else null
+        return Seen((username ?: guess)?.let(::box), password?.let(::box), domain, pkg, guessed = guess != null)
+    }
+
+    /**
+     * Test builds only: how the screen describes each of its nodes, to see why a box isn't
+     * recognised. Never what is typed or shown in a box: only its kind, names and hints.
+     */
+    fun describe(structure: AssistStructure): String {
+        val out = StringBuilder("pkg=${structure.activityComponent?.packageName} windows=${structure.windowNodeCount}\n")
+        fun walk(n: AssistStructure.ViewNode, depth: Int) {
+            val html = n.htmlInfo
+            val interesting = n.autofillId != null && (n.autofillType != View.AUTOFILL_TYPE_NONE || html?.tag?.equals("input", true) == true || n.inputType != 0)
+            if (interesting || n.webDomain != null) {
+                val attrs = html?.attributes.orEmpty().filter { (it.first ?: "") != "value" }.joinToString(",") { "${it.first}=${(it.second ?: "").take(40)}" }
+                out.append("  ".repeat(depth.coerceAtMost(6)))
+                    .append("type=${n.autofillType} vis=${n.visibility} input=0x${Integer.toHexString(n.inputType)} class=${n.className?.substringAfterLast('.')}")
+                    .append(" id=${n.idEntry} hints=${n.autofillHints?.joinToString("/")} hint=${n.hint?.take(40)} web=${n.webDomain}")
+                    .append(" tag=${html?.tag} attrs=[$attrs] opts=${n.autofillOptions?.size}\n")
+            }
+            for (i in 0 until n.childCount) walk(n.getChildAt(i), depth + 1)
+        }
+        for (i in 0 until structure.windowNodeCount) walk(structure.getWindowNodeAt(i).rootViewNode, 0)
+        return out.toString()
     }
 
     private fun box(f: Found): Box {
@@ -223,9 +276,22 @@ object Fill {
         return b
     }
 
-    /** A saved login, filled at a tap. */
-    fun login(context: Context, seen: Seen, l: LoginItem, spec: InlinePresentationSpec?): Dataset {
+    /**
+     * A saved login, filled at a tap. With [gate] (the vault locked, the fingerprint switch on) the
+     * values aren't in it: the tap opens the fingerprint check, and the login comes back from there.
+     */
+    fun login(context: Context, seen: Seen, l: LoginItem, spec: InlinePresentationSpec?, gate: Boolean = false): Dataset {
         val b = builder(context, l.title, l.username.ifBlank { "No username" }, spec)
+        if (gate) {
+            val intent = Intent(context, FingerprintFillActivity::class.java)
+                .putExtra(FingerprintFillActivity.EXTRA_LOGIN, l.id)
+                .putExtra(FingerprintFillActivity.EXTRA_TITLE, l.title).putExtra(FingerprintFillActivity.EXTRA_LINE, l.username)
+                .putExtra(AutofillActivity.EXTRA_USER_BOX, seen.username?.id).putExtra(AutofillActivity.EXTRA_PASS_BOX, seen.password?.id)
+            seen.username?.let { b.setValue(it.id, null) }
+            seen.password?.let { b.setValue(it.id, null) }
+            b.setAuthentication(pending(context, intent).intentSender)
+            return b.build()
+        }
         seen.username?.let { b.setValue(it.id, AutofillValue.forText(l.username)) }
         seen.password?.let { b.setValue(it.id, AutofillValue.forText(l.password)) }
         return b.build()
@@ -237,7 +303,7 @@ object Fill {
             .putExtra(AutofillActivity.EXTRA_WEB, seen.webDomain).putExtra(AutofillActivity.EXTRA_PKG, seen.pkg)
             .putExtra(AutofillActivity.EXTRA_USER_BOX, seen.username?.id).putExtra(AutofillActivity.EXTRA_PASS_BOX, seen.password?.id)
             .putExtra(AutofillActivity.EXTRA_WAS_LOCKED, locked)
-        val b = builder(context, if (locked) "Unlock Akashic" else "Choose a login", if (locked) "To fill this sign-in" else "From Akashic", spec)
+        val b = builder(context, if (locked) "Unlock Akashic" else "Choose a login", if (locked) "To choose any login" else "From Akashic", spec)
         // No values yet: they come back from Akashic once a login is chosen there.
         seen.username?.let { b.setValue(it.id, null) }
         seen.password?.let { b.setValue(it.id, null) }
@@ -258,7 +324,7 @@ object Fill {
      * the name when there is one. With only a name box (the first screen of a two-screen sign-in):
      * the name, held until the screen with the password comes.
      */
-    fun saveInfo(seen: Seen): SaveInfo? {
+    fun saveInfo(context: Context, seen: Seen): SaveInfo? {
         val pass = seen.password
         val user = seen.username
         return when {
@@ -266,10 +332,26 @@ object Fill {
                 .apply { if (user != null) setOptionalIds(arrayOf(user.id)) }
                 // Many apps and all pages keep one screen and only hide the boxes after a sign-in.
                 .setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
+                .setCustomDescription(saveLine(context, seen))
+                // "Continue": Akashic's own sheet comes next, to check the username and password.
+                .apply { if (Build.VERSION.SDK_INT >= 30) setPositiveAction(SaveInfo.POSITIVE_BUTTON_STYLE_CONTINUE) }
                 .build()
-            user != null -> SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(user.id)).setFlags(SaveInfo.FLAG_DELAY_SAVE).build()
+            // A box only taken for the username is never offered for saving on its own.
+            user != null && !seen.guessed -> SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(user.id)).setFlags(SaveInfo.FLAG_DELAY_SAVE).build()
             else -> null
         }
+    }
+
+    /** What Android's save bar shows: the site or app, and the username as typed. */
+    private fun saveLine(context: Context, seen: Seen): android.service.autofill.CustomDescription {
+        val views = RemoteViews(context.packageName, R.layout.autofill_save)
+        val where = if (seen.webDomain.isNotBlank()) Autofill.site(Autofill.hostOf(seen.webDomain)) else appName(context, seen.pkg)
+        views.setTextViewText(R.id.autofill_save_where, where)
+        val b = android.service.autofill.CustomDescription.Builder(views)
+        seen.username?.let { u ->
+            b.addChild(R.id.autofill_save_user, android.service.autofill.CharSequenceTransformation.Builder(u.id, java.util.regex.Pattern.compile("^(.+)$"), "$1").build())
+        }
+        return b.build()
     }
 
     /** An app's name as its icon is labelled, or a readable one from its package when Android won't say. */
@@ -277,15 +359,9 @@ object Fill {
         runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrNull()
             ?: (Autofill.siteOfPackage(pkg)?.substringBefore('.') ?: pkg.substringAfterLast('.')).replaceFirstChar { it.uppercase() }
 
-    /** Writes a sign-in into the open vault and says what happened. */
-    fun store(app: AkashicApplication, p: PendingSave): String {
-        val vault = app.state.vault
-        val step = Autofill.toSave(vault.logins.value, p.webDomain, p.pkg, p.appName, p.username, p.password) ?: return "Already in Akashic"
-        vault.saveLogin(step.login)
-        return if (step.isNew) "Saved in Akashic" else "Updated in Akashic"
-    }
-
-    fun say(context: Context, text: String) {
-        android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context.applicationContext, text, Toast.LENGTH_SHORT).show() }
+    fun say(context: Context, text: String, long: Boolean = false) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            Toast.makeText(context.applicationContext, text, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+        }
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Apps
@@ -133,7 +134,7 @@ internal fun LazyListScope.upiList(state: AppState, query: String, rows: Boolean
         // Found by what you hand out: the app, your name for it, an ID, its bank, a UPI number. Never a PIN.
         val shown = remember(apps, q) {
             apps.filter { a ->
-                q.isEmpty() || a.title.contains(q, true) || a.app.contains(q, true) || a.holder.contains(q, true) ||
+                q.isEmpty() || a.title.contains(q, true) || a.app.contains(q, true) || a.holder.contains(q, true) || a.bankName.contains(q, true) ||
                     a.upiIds.any { it.address.contains(q, true) || it.bank.contains(q, true) } || (q.all(Char::isDigit) && a.upiNumbers.any { q in it })
             }
         }
@@ -237,10 +238,11 @@ fun UpiViewScreen(state: AppState, id: String) {
             Section(if (a.upiNumbers.size == 1) "UPI number" else "UPI numbers")
             Group { a.upiNumbers.forEach { n -> row { FieldRow("UPI number", n, mono = true, icon = Icons.Rounded.Tag, tint = Tint.UPI) { copy("UPI number", n) } } } }
         }
-        if (a.holder.isNotEmpty() || a.phone.isNotEmpty() || a.email.isNotEmpty() || a.appPin.isNotEmpty() || a.contact.isNotEmpty()) {
+        if (a.holder.isNotEmpty() || a.bankName.isNotEmpty() || a.phone.isNotEmpty() || a.email.isNotEmpty() || a.appPin.isNotEmpty() || a.contact.isNotEmpty()) {
             Section("This app")
             Group {
                 if (a.holder.isNotEmpty()) row { FieldRow("Name payers see", a.holder, icon = Icons.Rounded.Person, tint = Tint.UPI) { copy("Name", a.holder) } }
+                if (a.bankName.isNotEmpty()) row { FieldRow("Banking name", a.bankName, icon = Icons.Rounded.AccountBalance, tint = Tint.BANK) { copy("Banking name", a.bankName) } }
                 if (a.phone.isNotEmpty()) row { FieldRow("Registered mobile", a.phone, icon = Icons.Rounded.Smartphone, tint = Tint.LOGIN) { copy("Mobile", a.phone) } }
                 if (a.email.isNotEmpty()) row { FieldRow("Signed in with", a.email, icon = Icons.Rounded.Mail, tint = Tint.LOGIN) { copy("Email", a.email) } }
                 if (a.appPin.isNotEmpty()) row { FieldRow("App passcode", a.appPin, secret = true, shown = "app" in shown, mono = true, onToggle = { toggle("app") }, icon = Icons.Rounded.Lock, tint = Tint.PASSCODE) }
@@ -306,7 +308,7 @@ internal fun PayQrBody(state: AppState, a: UpiAppItem, id: UpiId, at: Int, onPic
 
 /** The squares of a QR code, each a whole number of pixels so no hairline shows between them. */
 @Composable
-private fun QrSquares(grid: List<BooleanArray>) {
+internal fun QrSquares(grid: List<BooleanArray>) {
     Canvas(Modifier.fillMaxWidth().aspectRatio(1f)) {
         val n = grid.size
         val cell = kotlin.math.floor(size.minDimension / n)
@@ -353,6 +355,7 @@ fun UpiEditScreen(state: AppState, id: String?) {
     var appFromId by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var holder by remember { mutableStateOf(existing?.holder ?: "") }
+    var bankName by remember { mutableStateOf(existing?.bankName ?: "") }
     var phone by remember { mutableStateOf(existing?.phone ?: "") }
     var email by remember { mutableStateOf(existing?.email ?: "") }
     // One empty line of each is always there to type into; empty ones aren't saved.
@@ -372,7 +375,7 @@ fun UpiEditScreen(state: AppState, id: String?) {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         val saved = state.vault.saveUpiApp(
             (existing ?: UpiAppItem()).copy(
-                app = app.trim(), name = name.trim(), holder = holder.trim(), phone = phone.trim(), email = email.trim(),
+                app = app.trim(), name = name.trim(), holder = holder.trim(), bankName = bankName.trim(), phone = phone.trim(), email = email.trim(),
                 upiIds = ids.map { it.copy(bank = it.bank.trim()) }.filter { it.address.isNotBlank() || it.bank.isNotBlank() || it.pin.isNotEmpty() },
                 upiNumbers = numbers.filter { it.isNotBlank() }.distinct(),
                 appPin = appPin, contact = contact.trim(), notes = notes.trim(), iconId = iconId,
@@ -431,7 +434,8 @@ fun UpiEditScreen(state: AppState, id: String?) {
         }
         Section("This app")
         Group {
-            row { FormField(Icons.Rounded.Person, Tint.UPI, "Name payers see", holder, { holder = it }, "As your bank has it", capitalize = true) }
+            row { FormField(Icons.Rounded.Person, Tint.UPI, "Name payers see", holder, { holder = it }, "What the app shows them, like Sam R", capitalize = true) }
+            row { FormField(Icons.Rounded.AccountBalance, Tint.BANK, "Banking name", bankName, { bankName = it }, "The name on the bank account", capitalize = true) }
             row { FormField(Icons.Rounded.Smartphone, Tint.LOGIN, "Registered mobile", phone, { phone = it }, "The SIM the app is tied to", keyboardType = KeyboardType.Phone) }
             row { FormField(Icons.Rounded.Mail, Tint.LOGIN, "Signed in with", email, { email = it.trim() }, "Like the Google account of Google Pay", keyboardType = KeyboardType.Email) }
             row { FormSecret(Icons.Rounded.Lock, Tint.PASSCODE, "App passcode", appPin, { appPin = it }, "What the app asks for when it opens") }

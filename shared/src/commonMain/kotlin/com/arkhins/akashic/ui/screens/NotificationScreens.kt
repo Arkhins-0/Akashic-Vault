@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -106,6 +107,7 @@ internal fun AlertKind.icon(): ImageVector = when (this) {
     AlertKind.BACKUP_OLD -> Icons.Rounded.Save
     AlertKind.UPDATE -> Icons.Rounded.SystemUpdate
     AlertKind.TOKEN_NEW -> Icons.Rounded.Key
+    AlertKind.BIRTHDAY -> Icons.Rounded.Cake
 }
 
 internal fun AlertKind.tint(): Tint = when (this) {
@@ -115,6 +117,7 @@ internal fun AlertKind.tint(): Tint = when (this) {
     AlertKind.BACKUP_OLD -> Tint.ENV
     AlertKind.UPDATE -> Tint.PROJECT
     AlertKind.TOKEN_NEW -> Tint.API
+    AlertKind.BIRTHDAY -> Tint.CONTACT
 }
 
 /** The bell on the Home page: opens Notifications, with a dot while something is new. */

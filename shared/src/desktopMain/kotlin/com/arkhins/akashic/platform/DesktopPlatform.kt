@@ -156,6 +156,31 @@ class DesktopPlatform(
 
     override val dynamicColors: (@Composable (dark: Boolean) -> ColorScheme)? = null
 
+    /**
+     * Hands the PDF to Windows to print with the computer's PDF app, or opens it there to print when
+     * Windows can't print it straight away. The copy is deleted when the app closes.
+     */
+    override val printPdf: (String, ByteArray) -> Unit = { name, bytes ->
+        runCatching {
+            val dir = java.nio.file.Files.createTempDirectory("akashic-print").toFile().apply { deleteOnExit() }
+            val safe = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "copy.pdf" }
+            val file = File(dir, safe).apply { writeBytes(bytes); deleteOnExit() }
+            val desktop = java.awt.Desktop.getDesktop()
+            val printed = desktop.isSupported(java.awt.Desktop.Action.PRINT) && runCatching { desktop.print(file) }.isSuccess
+            if (!printed) desktop.open(file)
+        }
+    }
+
+    /** Opens the file in the app Windows uses for its kind. The copy is deleted when the app closes. */
+    override val openFile: (String, ByteArray, String) -> Unit = { name, bytes, _ ->
+        runCatching {
+            val dir = java.nio.file.Files.createTempDirectory("akashic-open").toFile().apply { deleteOnExit() }
+            val safe = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "file" }
+            val file = File(dir, safe).apply { writeBytes(bytes); deleteOnExit() }
+            java.awt.Desktop.getDesktop().open(file)
+        }
+    }
+
     private fun chooseFile(title: String, filter: String): File? {
         val dialog = FileDialog(window(), title, FileDialog.LOAD)
         dialog.file = filter

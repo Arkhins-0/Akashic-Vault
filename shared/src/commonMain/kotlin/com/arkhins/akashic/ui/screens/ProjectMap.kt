@@ -50,6 +50,15 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -84,7 +93,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arkhins.akashic.dev.EnvFormat
+import com.arkhins.akashic.dev.EnvFormats
 import com.arkhins.akashic.dev.LinkGroup
+import com.arkhins.akashic.dev.envFormat
 import com.arkhins.akashic.dev.ValueLinks
 import com.arkhins.akashic.dev.childLabel
 import com.arkhins.akashic.dev.fullPlace
@@ -154,14 +166,45 @@ private val LINK_COLOURS = listOf(Color(0xFF8B5CF6), Color(0xFF0EA5E9), Color(0x
 
 private fun norm(s: String) = s.lowercase().filter { it != ' ' && it != '_' && it != '-' }
 
-/** The groups of a set of values: each set its own icon, titled by its environment. */
+/**
+ * The groups of a set of values: each set its own icon, titled by its environment. A set holding
+ * both secrets and plain values (variables) shows them as two icons, never mixed.
+ */
 private fun setGroups(state: AppState, sets: List<EnvFile>, prefix: String, icon: (EnvFile) -> ImageVector, tint: (EnvFile) -> Tint): List<MapGroup> =
-    sets.map { s ->
-        MapGroup(
-            "$prefix:${s.id}", s.childLabel().ifBlank { s.serviceShort }, icon(s), tint(s),
-            s.entries.filter { !it.gone && it.key.isNotBlank() }.map { e -> MapRow(e.key, s.fullPlace(), s.id, e.key) { state.push(Screen.EnvView(s.id)) } },
+    sets.flatMap { s ->
+        val live = s.entries.filter { !it.gone && it.key.isNotBlank() }
+        val title = s.childLabel().ifBlank { s.serviceShort }
+        fun rows(of: List<com.arkhins.akashic.vault.EnvEntry>) = of.map { e -> MapRow(e.key, s.fullPlace(), s.id, e.key) { state.push(Screen.EnvView(s.id)) } }
+        val (plain, secret) = live.partition { it.plain }
+        if (plain.isEmpty() || secret.isEmpty()) listOf(MapGroup("$prefix:${s.id}", title, icon(s), tint(s), rows(live)))
+        else listOf(
+            MapGroup("$prefix:${s.id}", "$title secrets", Icons.Rounded.Lock, tint(s), rows(secret)),
+            MapGroup("$prefix:${s.id}:v", "$title variables", Icons.Rounded.Tune, tint(s), rows(plain)),
         )
     }
+
+/** Each .env file its own icon, told apart by its stage: production, beta, staging, test, local. */
+private fun envFileIcon(s: EnvFile): ImageVector {
+    val st = s.environment.lowercase()
+    return when {
+        s.envFormat == EnvFormat.PROPERTIES -> Icons.Rounded.Settings
+        listOf("example", "sample", "template").any { it in st } -> Icons.Rounded.ContentCopy
+        "prod" in st || st == "live" || st == "main" -> Icons.Rounded.RocketLaunch
+        "beta" in st || "alpha" in st -> Icons.Rounded.Science
+        "stag" in st || "preview" in st || "uat" in st -> Icons.Rounded.Layers
+        "test" in st || "ci" == st -> Icons.Rounded.BugReport
+        st in setOf("", "dev", "development", "local") -> Icons.Rounded.Code
+        else -> Icons.Rounded.Description
+    }
+}
+
+/** Each .env file as an icon of its own, named as the file is: ".env", ".env.beta". */
+private fun envGroups(state: AppState, files: List<EnvFile>, owner: String): List<MapGroup> = files.map { s ->
+    MapGroup(
+        "e:$owner:${s.id}", EnvFormats.fileName(s), envFileIcon(s), Tint.ENV,
+        s.entries.filter { !it.gone && it.key.isNotBlank() }.map { e -> MapRow(e.key, EnvFormats.fileName(s), s.id, e.key) { state.push(Screen.EnvView(s.id)) } },
+    )
+}
 
 private fun buildMap(state: AppState, tree: com.arkhins.akashic.dev.ProjectTree): MapNode {
     fun hosting(h: com.arkhins.akashic.dev.HostingNode, owner: String) = MapNode(
@@ -171,14 +214,14 @@ private fun buildMap(state: AppState, tree: com.arkhins.akashic.dev.ProjectTree)
     )
     val apps = tree.apps.filter { it.listed || !it.isEmpty }.map { a ->
         val groups = buildList {
-            if (a.actions.isNotEmpty()) add(MapGroup(
-                "a:${a.id}", "Actions", Icons.Rounded.Bolt, Tint.CLOUD,
-                a.actions.flatMap { s -> s.entries.filter { !it.gone && it.key.isNotBlank() }.map { e -> MapRow(e.key, s.scopeName().ifBlank { "Repository" }, s.id, e.key) { state.push(Screen.EnvView(s.id)) } } },
-            ))
-            if (a.envFiles.isNotEmpty()) add(MapGroup(
-                "e:${a.id}", ".env files", Icons.Rounded.Description, Tint.ENV,
-                a.envFiles.flatMap { s -> s.entries.filter { !it.gone && it.key.isNotBlank() }.map { e -> MapRow(e.key, s.childLabel(), s.id, e.key) { state.push(Screen.EnvView(s.id)) } } },
-            ))
+            // GitHub keeps secrets and variables apart, and so does the map.
+            fun actionRows(plain: Boolean) = a.actions.flatMap { s ->
+                s.entries.filter { !it.gone && it.key.isNotBlank() && it.plain == plain }
+                    .map { e -> MapRow(e.key, s.scopeName().ifBlank { "Repository" }, s.id, e.key) { state.push(Screen.EnvView(s.id)) } }
+            }
+            actionRows(false).takeIf { it.isNotEmpty() }?.let { add(MapGroup("a:${a.id}", "Secrets", Icons.Rounded.Lock, Tint.CLOUD, it)) }
+            actionRows(true).takeIf { it.isNotEmpty() }?.let { add(MapGroup("av:${a.id}", "Variables", Icons.Rounded.Tune, Tint.CLOUD, it)) }
+            addAll(envGroups(state, a.envFiles, a.id))
             if (a.keystores.isNotEmpty()) add(MapGroup(
                 "k:${a.id}", "Signing keys", Icons.Rounded.VerifiedUser, Tint.KEYSTORE,
                 a.keystores.map { k -> MapRow(k.name, k.fileName, k.id, k.fileName.ifBlank { k.name }) { state.push(Screen.KeystoreView(k.id)) } },
@@ -196,10 +239,7 @@ private fun buildMap(state: AppState, tree: com.arkhins.akashic.dev.ProjectTree)
     val sh = tree.shared
     val cloud = sh.cloud.map { hosting(it, "shared") }
     val loose = buildList {
-        if (sh.envFiles.isNotEmpty()) add(MapGroup(
-            "e:shared", ".env files", Icons.Rounded.Description, Tint.ENV,
-            sh.envFiles.flatMap { s -> s.entries.filter { !it.gone && it.key.isNotBlank() }.map { e -> MapRow(e.key, s.childLabel(), s.id, e.key) { state.push(Screen.EnvView(s.id)) } } },
-        ))
+        addAll(envGroups(state, sh.envFiles, "shared"))
         if (sh.keystores.isNotEmpty()) add(MapGroup(
             "k:shared", "Signing keys", Icons.Rounded.VerifiedUser, Tint.KEYSTORE,
             sh.keystores.map { k -> MapRow(k.name, k.fileName, k.id, k.fileName.ifBlank { k.name }) { state.push(Screen.KeystoreView(k.id)) } },

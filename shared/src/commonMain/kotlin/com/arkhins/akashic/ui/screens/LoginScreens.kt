@@ -83,6 +83,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -226,6 +228,7 @@ fun LoginDetailScreen(state: AppState, id: String) {
     if (l == null) { LaunchedEffect(Unit) { state.popIf(Screen.LoginDetail(id)) }; return }
     var showPassword by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var dropping by remember { mutableStateOf<com.arkhins.akashic.vault.Passkey?>(null) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
 
@@ -235,6 +238,9 @@ fun LoginDetailScreen(state: AppState, id: String) {
     }
 
     val reuse = remember(logins, id) { Sites.reuse(logins)[id] }
+    val prefs by state.vault.prefs.collectAsState()
+    val leak = remember(prefs.leaked, l.password) { com.arkhins.akashic.vault.LeakCheck.standing(listOf(l), prefs.leaked)[l.id] }
+    var showHistory by remember { mutableStateOf(false) }
     var showReuse by remember { mutableStateOf(false) }
     var codeInfo by remember { mutableStateOf(false) }
     val draft = l.otpDraft()
@@ -263,6 +269,9 @@ fun LoginDetailScreen(state: AppState, id: String) {
                 },
             )
         }
+        leak?.let { n ->
+            Group { row { LinkRow(Icons.Rounded.WarningAmber, Tint.DANGER, "This password is in known leaks", "It was ${leakTimes(n)}. Change it on the site", danger = true) } }
+        }
         reuse?.let { r ->
             Group { row { LinkRow(Icons.Rounded.WarningAmber, Tint.API, reuseTitle(r), onClick = { showReuse = true }) } }
         }
@@ -274,13 +283,51 @@ fun LoginDetailScreen(state: AppState, id: String) {
             }
             if (l.url.isNotEmpty()) row { FieldRow("Website", l.url, icon = Icons.Rounded.Language, tint = Tint.LOGIN) { copy("Website", l.url) } }
             l.moreUrls.forEach { u -> row { FieldRow("Also at", u, icon = Icons.Rounded.Language, tint = Tint.LOGIN) { copy("Website", u) } } }
-            if (l.passkey) row { LinkRow(Icons.Rounded.Fingerprint, Tint.LOGIN, "Has a passkey") }
+            l.passkeys.forEach { pk ->
+                row {
+                    LinkRow(Icons.Rounded.Fingerprint, Tint.LOGIN, "Passkey in Akashic", "${pk.rpId} \u00b7 made ${com.arkhins.akashic.keystore.formatDate(pk.createdAt)}") { dropping = pk }
+                }
+            }
+            if (l.passkey && l.passkeys.isEmpty()) row { LinkRow(Icons.Rounded.Fingerprint, Tint.LOGIN, "Has a passkey") }
+            if (l.history.isNotEmpty()) row { LinkRow(androidx.compose.material.icons.Icons.Rounded.History, Tint.LOGIN, "Previous passwords", value = "${l.history.size}") { showHistory = true } }
         }
         if (l.notes.isNotEmpty()) { Section("Notes"); NotesCard(l.notes) }
     }
 
     if (showReuse) ReuseSheet(state, l, logins) { showReuse = false }
+    if (showHistory) com.arkhins.akashic.ui.components.KitSheet(
+        "Previous passwords", Tint.LOGIN, androidx.compose.material.icons.Icons.Rounded.History, { showHistory = false }, subtitle = l.title,
+        actions = {
+            ToolbarAction(androidx.compose.material.icons.Icons.Rounded.DeleteSweep, "Forget them", danger = true) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                state.vault.saveLogin(l.copy(history = emptyList()))
+                showHistory = false
+                state.say(scope, "Previous passwords forgotten")
+            }
+        },
+    ) { _ ->
+        var open by remember { mutableStateOf(-1) }
+        l.history.forEachIndexed { i, old ->
+            FieldRow(
+                "Until ${com.arkhins.akashic.keystore.formatDate(old.changedAt)}", old.value, secret = true, shown = open == i,
+                onToggle = { open = if (open == i) -1 else i }, icon = Icons.Rounded.Lock, tint = Tint.LOGIN,
+            ) { copy("Password", old.value) }
+        }
+    }
     if (codeInfo && draft != null) LoginCodeSheet(l.title, draft.toEntry("login-$id", 0)) { codeInfo = false }
+    dropping?.let { pk ->
+        ConfirmDelete(
+            title = "Delete this passkey?",
+            body = "You can't sign in to ${pk.rpId} with it any more. Add another passkey on the site before deleting this one.",
+            onCancel = { dropping = null },
+        ) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            val left = l.passkeys.filter { it.credentialId != pk.credentialId }
+            state.vault.saveLogin(l.copy(passkeys = left, passkey = left.isNotEmpty() || l.passkey))
+            dropping = null
+            state.say(scope, "Passkey deleted")
+        }
+    }
     if (confirmDelete) {
         ConfirmDelete(
             title = "Delete ${l.title}?",
@@ -299,8 +346,8 @@ fun LoginDetailScreen(state: AppState, id: String) {
 private fun copyIcon(): @Composable () -> Unit = { Icon(Icons.Rounded.ContentCopy, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary) }
 
 @Composable
-fun ConfirmDelete(title: String, body: String, confirm: String = "Delete", onCancel: () -> Unit, onConfirm: () -> Unit) {
-    com.arkhins.akashic.ui.components.ConfirmSheet(title, body, confirm, Icons.Rounded.DeleteOutline, danger = true, onCancel = onCancel, onConfirm = onConfirm)
+fun ConfirmDelete(title: String, body: String, confirm: String = "Delete", typed: String? = null, onCancel: () -> Unit, onConfirm: () -> Unit) {
+    com.arkhins.akashic.ui.components.ConfirmSheet(title, body, confirm, Icons.Rounded.DeleteOutline, danger = true, typed = typed, onCancel = onCancel, onConfirm = onConfirm)
 }
 
 @Composable

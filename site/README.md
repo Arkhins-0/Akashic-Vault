@@ -33,7 +33,7 @@ Any static host works: Vercel, Cloudflare Pages, Netlify or GitHub Pages. Set th
 
 ## Downloads
 
-The buttons download the files themselves; visitors never land on GitHub. In the HTML they point at the current beta's file (`releases/download/beta-0.0.0.1/akashic-beta.apk`). When the page loads, `assets/js/downloads.js` asks GitHub for the releases, picks the newest stable one (or the newest beta while there is none) and swaps in its files and version. Update the HTML link when a new beta or the first stable release comes out, so the button works without the script too.
+The buttons download the files themselves; visitors never land on GitHub. In the HTML the Android button points at the latest stable release's file (`releases/latest/download/akashic-release.apk`), so it works without the script too. When the page loads, `assets/js/downloads.js` asks GitHub for the releases, picks the newest stable one (or the newest beta while there is none) and swaps in its files and version.
 
 Files are matched by name: `*.apk` for Android (names containing alpha or debug are skipped), `*.msi` and `*.exe` for Windows.
 

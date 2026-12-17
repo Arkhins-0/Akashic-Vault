@@ -237,7 +237,10 @@ class ScreenshotTest {
      */
     @Test fun renderSite() {
         fun v(dark: DarkMode = DarkMode.LIGHT, phone: Boolean = true) = sampleVault(phone = phone, dark = dark, site = true).also { s ->
-            s.settings.update { it.copy(seenVersion = "0.0.0") } // no "Akashic updated" notice on the site
+            // No "Akashic updated" notice on the site, and the sky at a set hour so the pictures don't depend on when this ran.
+            s.settings.update { it.copy(seenVersion = "0.0.0", skyMinute = if (dark == DarkMode.DARK) 21 * 60 + 30 else 10 * 60 + 30) }
+            plantFamily(s, "Sam Rivera", "Alex Rivera", "Maria Rivera", "Leo Rivera", "Dan Rivera", "Rosa Rivera", "Nina Rivera", "Eva Rivera", "Mia Rivera")
+            plantPeople(s)
             val m = s.vault
             fun card(bank: String, kind: String, number: String, month: Int, year: Int) =
                 m.saveCard(com.arkhins.akashic.vault.CardItem(bank = bank, kind = kind, number = number, holder = "Sam Rivera", expMonth = month, expYear = year))
@@ -278,6 +281,35 @@ class ScreenshotTest {
         phone("unlock") { it.lock() }
         phone("recovery") { it.push(Screen.Category("recovery")) }
         phone("security", 1300) { it.tab = Tab.YOU; it.push(Screen.Security) }
+        // The family tree, and what keeps things from being lost.
+        phone("tree", 1000) { it.push(Screen.Yggdrasil()) }
+        phone("tree-person", 1300) { s -> s.push(Screen.Yggdrasil(s.vault.family.value.first { it.name == "Dan Rivera" }.id)) }
+        phone("you", 1500) { it.tab = Tab.YOU }
+        phone("bin") { s ->
+            s.vault.delete(s.vault.logins.value.last().id); s.vault.delete(s.vault.apiKeys.value.last().id); s.vault.delete(s.vault.cards.value.last().id)
+            s.tab = Tab.YOU; s.push(Screen.Bin)
+        }
+        phone("points") { s ->
+            s.vault.keepPoint("Daily", force = true)
+            s.vault.delete(s.vault.logins.value.last().id); s.vault.keepPoint("Before a sync", force = true)
+            s.vault.delete(s.vault.cards.value.last().id); s.vault.keepPoint("Before an import", force = true)
+            s.tab = Tab.YOU; s.push(Screen.Points)
+        }
+        phone("d-tree", 1000, DarkMode.DARK) { it.push(Screen.Yggdrasil()) }
+        // People and papers.
+        phone("contacts", 1100) { it.push(Screen.Category("contacts")) }
+        phone("contact", 1300) { s -> s.push(Screen.ContactView(s.vault.contacts.value.first { it.first == "Nina" }.id)) }
+        phone("ids", 1000) { it.push(Screen.Category("ids")) }
+        phone("id", 1300) { s -> s.push(Screen.IdView(s.vault.idDocs.value.first { it.kind == com.arkhins.akashic.vault.IdKinds.PASSPORT }.id)) }
+        phone("vehicle", 1500) { s -> s.push(Screen.VehicleView(s.vault.vehicles.value.first().id)) }
+        // A leaked password, found by the check.
+        phone("leaks", 1000) { s ->
+            val l = s.vault.logins.value.last()
+            s.vault.savePrefs(s.vault.prefs.value.copy(leaked = listOf(com.arkhins.akashic.vault.Leaked(l.id, com.arkhins.akashic.vault.LeakCheck.mark(l.password), 52_256)), leaksCheckedAt = com.arkhins.akashic.platform.nowMillis()))
+            s.push(Screen.Category("passwords", "leaked"))
+        }
+        phone("d-contacts", 1100, DarkMode.DARK) { it.push(Screen.Category("contacts")) }
+        phone("d-vehicle", 1300, DarkMode.DARK) { s -> s.push(Screen.VehicleView(s.vault.vehicles.value.first().id)) }
         // The wall: the same app in dark, each a page not shown above.
         phone("d-home", 1250, DarkMode.DARK)
         phone("d-codes", 1300, DarkMode.DARK) { s -> s.push(Screen.CodeView(s.vault.entries.value.first { it.issuer == "Google" }.id)) }
@@ -657,6 +689,143 @@ class ScreenshotTest {
     }
 
     /** What a list looks like while it is still loading. */
+    /** A made-up family of nine around [me]: parents, a brother, the father's parents and brother, his two wives and a cousin. */
+    private fun plantFamily(state: AppState, me: String, dad: String, mum: String, brother: String, uncle: String, gran: String, aunt: String, aunt2: String, cousin: String) {
+        val how = com.arkhins.akashic.vault.FamilyEdits.How.entries.associateBy { it.name }
+        var n = 0
+        val newId = { "zzs${++n}" }
+        var clock = 1_000L
+        var t = emptyList<com.arkhins.akashic.vault.FamilyPerson>()
+        fun add(name: String, g: String, h: String, base: String? = null, order: Int = 0, year: Int = 0, isMe: Boolean = false, other: String? = null): String {
+            val id = newId()
+            t = com.arkhins.akashic.vault.FamilyEdits.add(t, com.arkhins.akashic.vault.FamilyPerson(id = id, name = name, gender = g, me = isMe, born = com.arkhins.akashic.vault.FamilyDate(year)), how.getValue(h), base, other, order, 0, 0, newId, ++clock)
+            return id
+        }
+        fun place(id: String, order: Int) { t = com.arkhins.akashic.vault.FamilyEdits.change(t, t.first { it.id == id }, order, newId = newId, now = ++clock) }
+        val i = add(me, "m", "ALONE", year = 2004, isMe = true)
+        val d = add(dad, "m", "PARENT", i, year = 1972)
+        add(mum, "f", "PARENT", i, year = 1981)
+        add(brother, "m", "SIBLING", i, order = 1, year = 1999)
+        place(i, 2)
+        val u = add(uncle, "m", "SIBLING", d, order = 2, year = 1978)
+        place(d, 1)
+        add(gran, "f", "PARENT", d, year = 1948)
+        val w = add(aunt, "f", "SPOUSE", u, year = 1980)
+        add(aunt2, "f", "SPOUSE", u, year = 1986)
+        add(cousin, "f", "CHILD", u, order = 1, year = 2008, other = w)
+        state.vault.setFamily(t)
+    }
+
+    /** Made-up people, papers and a car, for the site's pictures. */
+    private fun plantPeople(state: AppState) {
+        val m = state.vault
+        fun day(y: Int, mo: Int, d: Int) = java.time.LocalDate.of(y, mo, d).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        m.saveContactLabel(com.arkhins.akashic.vault.ContactLabel(name = "Family", colour = "rose", icon = "family"))
+        m.saveContactLabel(com.arkhins.akashic.vault.ContactLabel(name = "Work", colour = "sky", icon = "work"))
+        m.saveContactLabel(com.arkhins.akashic.vault.ContactLabel(name = "Friends", colour = "amber", icon = "friends"))
+        fun person(first: String, last: String, phone: String, mail: String, label: String, company: String = "", job: String = "", born: com.arkhins.akashic.vault.ContactDate? = null, star: Boolean = false) =
+            m.saveContact(com.arkhins.akashic.vault.ContactItem(
+                first = first, last = last, phones = listOf(com.arkhins.akashic.vault.Labeled(phone, "Mobile")), emails = listOf(com.arkhins.akashic.vault.Labeled(mail, "Home")),
+                company = company, jobTitle = job, birthday = born, labels = listOf(label), starred = star,
+            ))
+        person("Nina", "Rivera", "+12025550143", "nina@example.com", "Family", born = com.arkhins.akashic.vault.ContactDate(12, 20, 1972), star = true)
+        person("Leo", "Rivera", "+12025550178", "leo@example.com", "Family", born = com.arkhins.akashic.vault.ContactDate(6, 3, 2001))
+        person("Maria", "Rivera", "+12025550111", "maria@example.com", "Family", born = com.arkhins.akashic.vault.ContactDate(2, 9, 1970), star = true)
+        person("Asha", "Mehta", "+12025550126", "asha@example.com", "Work", "Example Labs", "Designer")
+        person("Ben", "Carter", "+12025550152", "ben@example.com", "Work", "Example Labs", "Engineer")
+        person("Chloe", "Park", "+12025550167", "chloe@example.com", "Friends", born = com.arkhins.akashic.vault.ContactDate(9, 14))
+        person("Omar", "Haddad", "+12025550189", "omar@example.com", "Friends")
+        person("Priya", "Nair", "+12025550134", "priya@example.com", "Work", "Example Bank", "Manager")
+        val k = com.arkhins.akashic.vault.IdKinds
+        m.saveIdDoc(com.arkhins.akashic.vault.IdDocItem(kind = k.PASSPORT, number = "Z0000001", name = "Sam Rivera", dob = day(1996, 4, 12), gender = "Male", issuer = "Passport Office", issuedOn = day(2022, 5, 2), validTill = day(2032, 5, 1)))
+        m.saveIdDoc(com.arkhins.akashic.vault.IdDocItem(kind = k.PAN, number = "ABCDE1234F", name = "Sam Rivera", dob = day(1996, 4, 12)))
+        m.saveIdDoc(com.arkhins.akashic.vault.IdDocItem(kind = k.DL, number = "KA0120220000001", name = "Sam Rivera", dob = day(1996, 4, 12), issuer = "RTO", issuedOn = day(2022, 1, 10), validTill = day(2042, 1, 9)))
+        m.saveIdDoc(com.arkhins.akashic.vault.IdDocItem(kind = k.VOTER, number = "ABC1234567", name = "Sam Rivera", dob = day(1996, 4, 12)))
+        m.saveVehicle(com.arkhins.akashic.vault.VehicleItem(
+            number = "KA01AB1234", kind = "car", maker = "Maruti Suzuki", model = "Swift", variant = "ZXi", colour = "Red", fuel = "petrol", year = 2022,
+            owner = "Sam Rivera", regDate = day(2022, 3, 14), regValidTill = day(2037, 3, 13), rto = "Example RTO", vehicleClass = "Motor Car (LMV)", seats = 5, norms = "BS VI",
+            insurer = "Example General Insurance", policyNumber = "POL0000001234", policyType = "Comprehensive", insuredFrom = day(2026, 3, 14), insuredTill = day(2027, 3, 13), ncb = "25%",
+            pucNumber = "PUC0000123", pucTill = day(2027, 1, 20),
+            services = listOf(com.arkhins.akashic.vault.ServiceVisit(day(2026, 9, 5), 21_400, "Example Motors", "4,250", "Oil and filters")),
+        ))
+    }
+
+    /** The bin, restore points, a login's earlier passwords and the leak check, and the files the tree and the recovery kit write. */
+    @Test fun renderKeep() {
+        fun v(dark: DarkMode = DarkMode.DARK) = sampleVault(dark = dark).also { s -> s.settings.update { it.copy(seenVersion = "0.0.0") } }
+        shoot("710-bin-dark", v().also { s ->
+            s.vault.delete(s.vault.logins.value.last().id); s.vault.delete(s.vault.entries.value.last().id); s.vault.delete(s.vault.apiKeys.value.last().id)
+            s.push(Screen.Bin)
+        })
+        shoot("711-bin-empty-light", v(DarkMode.LIGHT).also { it.push(Screen.Bin) })
+        shoot("712-points-dark", v().also { s ->
+            s.vault.keepPoint("Daily", force = true)
+            s.vault.delete(s.vault.logins.value.last().id); s.vault.keepPoint("Before a sync", force = true)
+            s.vault.delete(s.vault.apiKeys.value.last().id); s.vault.keepPoint("Before deleting many", force = true)
+            s.push(Screen.Points)
+        })
+        fun leaky(dark: DarkMode = DarkMode.DARK) = v(dark).also { s ->
+            var l = s.vault.saveLogin(com.arkhins.akashic.vault.LoginItem(name = "ZZ Old Forum", url = "https://forum.example.com", username = "zz@example.com", password = "zz-first-pass"))
+            l = s.vault.saveLogin(l.copy(password = "zz-second-pass"))
+            l = s.vault.saveLogin(l.copy(password = "password1"))
+            s.vault.savePrefs(s.vault.prefs.value.copy(leaked = listOf(com.arkhins.akashic.vault.Leaked(l.id, com.arkhins.akashic.vault.LeakCheck.mark(l.password), 2_413_945)), leaksCheckedAt = com.arkhins.akashic.platform.nowMillis()))
+        }
+        shoot("713-login-history-leak-dark", leaky().also { s -> s.push(Screen.LoginDetail(s.vault.logins.value.first { it.name == "ZZ Old Forum" }.id)) }, heightDp = 1100)
+        shoot("714-passwords-leaked-dark", leaky().also { s -> s.push(Screen.Category("passwords", "leaked")) })
+        shoot("715-home-leaked-light", leaky(DarkMode.LIGHT), heightDp = 1200)
+        shoot("716-you-dark", v().also { s -> s.vault.delete(s.vault.logins.value.last().id); s.vault.keepPoint("Daily", force = true); s.tab = Tab.YOU }, heightDp = 1600)
+        // The files, for a look in a browser.
+        val s = v().also { plantFamily(it, "ZZ Arun", "ZZ Mohan Kumar", "ZZ Latha", "ZZ Kiran", "ZZ Senthil", "ZZ Paati", "ZZ Meena", "ZZ Devi", "ZZ Anu") }
+        val people = s.vault.family.value
+        File(out, "zz-family.html").writeText(com.arkhins.akashic.vault.FamilyHtml.page(people, emptyMap(), intArrayOf(2026, 12, 18), "18 Dec 2026"))
+        File(out, "zz-family.ged").writeText(com.arkhins.akashic.vault.Gedcom.write(people))
+        File(out, "zz-emergency-sheet.html").writeText(com.arkhins.akashic.vault.EmergencyKit.page("ABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2", "18 Dec 2026", "you@example.com"))
+        val rs = v()
+        shoot("717-recovery-code-dark", rs, heightDp = 900) {
+            com.arkhins.akashic.ui.theme.AkashicTheme(rs.settings.state.value, null) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.background)) {
+                    com.arkhins.akashic.ui.screens.RecoveryCodeShown(rs, "ABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2", "Recovery kit", "Your new code. The old one no longer works.", doneLabel = "Done") {}
+                }
+            }
+        }
+    }
+
+    /** The family tree, with made-up people: the map by day and night, a person's sheet, and the page that changes one. */
+    @Test fun renderFamily() {
+        fun tree(dark: DarkMode): AppState {
+            val state = sampleVault(dark = dark)
+            var n = 0
+            val newId = { "zzf${++n}" }
+            var clock = 1_000L
+            var t = emptyList<com.arkhins.akashic.vault.FamilyPerson>()
+            fun add(name: String, g: String, how: com.arkhins.akashic.vault.FamilyEdits.How, base: String? = null, order: Int = 0, year: Int = 0, me: Boolean = false, other: String? = null): String {
+                val id = newId()
+                t = com.arkhins.akashic.vault.FamilyEdits.add(t, com.arkhins.akashic.vault.FamilyPerson(id = id, name = name, gender = g, me = me, born = com.arkhins.akashic.vault.FamilyDate(year)), how, base, other, order, 0, 0, newId, ++clock)
+                return id
+            }
+            fun place(id: String, order: Int) { t = com.arkhins.akashic.vault.FamilyEdits.change(t, t.first { it.id == id }, order, newId = newId, now = ++clock) }
+            val me = add("ZZ Arun", "m", com.arkhins.akashic.vault.FamilyEdits.How.ALONE, year = 2004, me = true)
+            val dad = add("ZZ Mohan Kumar", "m", com.arkhins.akashic.vault.FamilyEdits.How.PARENT, me, year = 1972)
+            add("ZZ Latha", "f", com.arkhins.akashic.vault.FamilyEdits.How.PARENT, me, year = 1981)
+            add("ZZ Kiran", "m", com.arkhins.akashic.vault.FamilyEdits.How.SIBLING, me, order = 1, year = 1999)
+            place(me, 2)
+            val uncle = add("ZZ Senthil", "m", com.arkhins.akashic.vault.FamilyEdits.How.SIBLING, dad, order = 4, year = 1978)
+            place(dad, 1)
+            add("ZZ Paati", "f", com.arkhins.akashic.vault.FamilyEdits.How.PARENT, dad, year = 1948)
+            val wife = add("ZZ Meena", "f", com.arkhins.akashic.vault.FamilyEdits.How.SPOUSE, uncle, year = 1980)
+            add("ZZ Devi", "f", com.arkhins.akashic.vault.FamilyEdits.How.SPOUSE, uncle, year = 1986)
+            add("ZZ Anu", "f", com.arkhins.akashic.vault.FamilyEdits.How.CHILD, uncle, order = 1, year = 2008, other = wife)
+            state.vault.setFamily(t)
+            return state
+        }
+        fun AppState.named(name: String) = vault.family.value.first { it.name == name }.id
+        shoot("700-tree-light", tree(DarkMode.LIGHT).also { it.push(Screen.Yggdrasil()) })
+        shoot("701-tree-dark", tree(DarkMode.DARK).also { it.push(Screen.Yggdrasil()) })
+        shoot("702-tree-person-light", tree(DarkMode.LIGHT).also { s -> s.push(Screen.Yggdrasil(s.named("ZZ Senthil"))) }, heightDp = 1300)
+        shoot("703-tree-edit-light", tree(DarkMode.LIGHT).also { s -> s.push(Screen.FamilyEdit(s.named("ZZ Mohan Kumar"))) }, heightDp = 1700)
+        shoot("704-tree-new-brother-dark", tree(DarkMode.DARK).also { s -> s.push(Screen.FamilyEdit(null, s.named("ZZ Mohan Kumar"), "sibling")) }, heightDp = 1500)
+    }
+
     @Test fun renderSkeleton() {
         shootPart("271-skeleton-light", DarkMode.LIGHT, 380) { com.arkhins.akashic.ui.components.SkeletonRows(4, after = 0) }
         shootPart("272-skeleton-dark", DarkMode.DARK, 380) { com.arkhins.akashic.ui.components.SkeletonRows(4, after = 0) }

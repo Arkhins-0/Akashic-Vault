@@ -8,3 +8,13 @@
 -keep class org.bouncycastle.jce.provider.** { *; }
 -keep class org.bouncycastle.jcajce.provider.** { *; }
 -keep class org.bouncycastle.pqc.jcajce.provider.** { *; }
+
+# JJ2000 opens the Aadhaar QR's JPEG 2000 photo. Its viewer and command-line parts use AWT, which
+# Android lacks and the app never calls; keep the decoder itself whole.
+-dontwarn java.awt.**
+-dontwarn javax.imageio.**
+-dontwarn jj2000.disp.**
+-dontwarn java.applet.**
+-keep class jj2000.j2k.** { *; }
+-keep class colorspace.** { *; }
+-keep class icc.** { *; }

@@ -23,8 +23,8 @@ android {
         targetSdk = 35
         // Three numbers; each build adds the commit it came from: 1.0.0+a347d5f, 1.0.0-beta+a347d5f.
         // Raise versionCode with every build you publish: the updater compares it.
-        versionCode = 10
-        versionName = "1.1.0"
+        versionCode = 11
+        versionName = "1.2.0"
     }
     // The release signing key, from local.properties next to settings.gradle.kts (never committed),
     // beside sdk.dir and github.clientId, so one file holds everything that is this computer's own:
@@ -117,4 +117,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     // Autofill: a saved login as a chip on the keyboard's strip (Android 11 and later).
     implementation("androidx.autofill:autofill:1.1.0")
+    // Passkeys: Akashic as the device's passkey manager (Android 14 and later).
+    implementation("androidx.credentials:credentials:1.3.0")
 }

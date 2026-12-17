@@ -114,9 +114,10 @@ fun PullRefresh(modifier: Modifier = Modifier, syncs: Boolean = true, content: @
                 if (refreshing || state == null) return@pullToRefresh
                 refreshing = true
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                scope.launch {
+                val own = holder.action
+                // A sync belongs to the app, not to this page: leaving the page doesn't stop it half way.
+                (if (own != null) scope else state.appScope).launch {
                     try {
-                        val own = holder.action
                         // A page's reload shows its own loading in the page; the ring only has to say "heard".
                         if (own != null) { own(); delay(600) } else state.say(state.appScope, syncAndTell(state))
                     } finally { refreshing = false }

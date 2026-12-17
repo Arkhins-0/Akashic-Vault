@@ -5,6 +5,7 @@ import com.arkhins.akashic.ui.components.sinkAway
 
 import com.arkhins.akashic.ui.components.SoftNote
 import com.arkhins.akashic.ui.components.LinkRow
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.runtime.rememberCoroutineScope
 import com.arkhins.akashic.ui.components.SectionAction
@@ -37,6 +38,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -67,6 +72,7 @@ import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -145,6 +151,9 @@ enum class Category(val id: String, val title: String, val one: String, val many
     CARDS("cards", "Cards", "card", "cards", Tint.CARD, Icons.Rounded.CreditCard, "Credit and debit cards, in their bank's colours"),
     BANKS("banks", "Bank accounts", "account", "accounts", Tint.BANK, Icons.Rounded.AccountBalance, "Account numbers, IFSC and who to call"),
     UPI("upi", "UPI apps", "app", "apps", Tint.UPI, Icons.Rounded.CurrencyRupee, "Google Pay, PhonePe, Paytm: their UPI IDs, numbers and PINs"),
+    IDS("ids", "Personal IDs", "document", "documents", Tint.ID, Icons.Rounded.Badge, "Aadhaar, PAN, licence, passport and certificates"),
+    VEHICLES("vehicles", "Vehicles", "vehicle", "vehicles", Tint.VEHICLE, Icons.Rounded.DirectionsCar, "RC, insurance, PUC, tax and service"),
+    CONTACTS("contacts", "Contacts", "person", "people", Tint.CONTACT, Icons.Rounded.Contacts, "People, their numbers, birthdays and labels"),
     API("api", "API keys", "key", "keys", Tint.API, Icons.Rounded.Code, "API keys and access tokens"),
     ENV("env", "Env files", "file", "files", Tint.ENV, Icons.Rounded.Description, ".env files for each environment"),
     KEYSTORES("keystores", "Keystores", "keystore", "keystores", Tint.KEYSTORE, Icons.Rounded.VerifiedUser, "Signing keys and their certificates"),
@@ -183,7 +192,10 @@ fun rememberTotal(state: AppState): Int {
     val banks by state.vault.bankAccounts.collectAsState()
     val pay by state.vault.upiApps.collectAsState()
     val passcodes by state.vault.passcodes.collectAsState()
-    return codes.size + logins.size + envs.size + stores.size + keys.size + projects.size + cards.size + banks.size + pay.size + passcodes.size
+    val ids by state.vault.idDocs.collectAsState()
+    val vehicles by state.vault.vehicles.collectAsState()
+    val contacts by state.vault.contacts.collectAsState()
+    return codes.size + logins.size + envs.size + stores.size + keys.size + projects.size + cards.size + banks.size + pay.size + passcodes.size + ids.size + vehicles.size + contacts.size
 }
 
 /** How many items each category holds. */
@@ -199,8 +211,14 @@ fun rememberCounts(state: AppState): Map<Category, Int> {
     val banks by state.vault.bankAccounts.collectAsState()
     val pay by state.vault.upiApps.collectAsState()
     val passcodes by state.vault.passcodes.collectAsState()
-    return remember(codes, logins, envs, stores, projects, keys, cards, banks, pay, passcodes) {
+    val ids by state.vault.idDocs.collectAsState()
+    val vehicles by state.vault.vehicles.collectAsState()
+    val contacts by state.vault.contacts.collectAsState()
+    return remember(codes, logins, envs, stores, projects, keys, cards, banks, pay, passcodes, ids, vehicles, contacts) {
         mapOf(
+            Category.IDS to ids.size,
+            Category.VEHICLES to vehicles.size,
+            Category.CONTACTS to contacts.size,
             Category.CARDS to cards.size,
             Category.BANKS to banks.size,
             Category.UPI to pay.size,
@@ -245,6 +263,7 @@ fun categoryOf(s: Service): Category = when (s) {
 
 /** Opens a category: the Codes tab for codes, its own page for the rest. */
 fun AppState.open(c: Category, filter: String = "") {
+    settings.update { it.copy(kindOpens = it.kindOpens + (c.id to (it.kindOpens[c.id] ?: 0) + 1)) }
     if (c == Category.CODES) tab = Tab.CODES else push(Screen.Category(c.id, filter))
 }
 
@@ -263,9 +282,25 @@ private fun rememberAttention(state: AppState, onRecovery: (String) -> Unit): Li
     val sets by state.vault.envFiles.collectAsState()
     val projects by state.vault.projects.collectAsState()
     val gone by state.vercel.gone.collectAsState()
+    val ids by state.vault.idDocs.collectAsState()
+    val vehicles by state.vault.vehicles.collectAsState()
     val now = remember { nowMillis() }
-    return remember(codes, logins, stores, keys, settings.lastBackupAt, account, sets, projects, gone) {
+    val leaks by state.vault.prefs.collectAsState()
+    return remember(codes, logins, stores, keys, settings.lastBackupAt, account, sets, projects, gone, ids, vehicles, leaks.leaked) {
         buildList {
+            // Papers that run out: a licence or passport, a vehicle's insurance, PUC, tax or fitness.
+            ids.filter { it.validTill > 0 }.forEach { d ->
+                val (line, due) = com.arkhins.akashic.vault.Dates.status(d.validTill, now, 60)
+                if (due != com.arkhins.akashic.vault.Dates.Due.OK) add(Attention("i" + d.id, idIcon(d.kind), Tint.ID, d.title, line,
+                    if (due == com.arkhins.akashic.vault.Dates.Due.EXPIRED) "Expired" else "Soon") { state.push(Screen.IdView(d.id)) })
+            }
+            vehicles.forEach { v ->
+                v.deadlines().forEach { (what, till) ->
+                    val (line, due) = com.arkhins.akashic.vault.Dates.status(till, now)
+                    if (due != com.arkhins.akashic.vault.Dates.Due.OK) add(Attention("v" + v.id + what, vehicleIcon(v.kind), Tint.VEHICLE, "${v.title} · $what", line,
+                        if (due == com.arkhins.akashic.vault.Dates.Due.EXPIRED) "Expired" else "Soon") { state.push(Screen.VehicleView(v.id)) })
+                }
+            }
             // Vercel projects that were deleted there while something here still points at them.
             goneInUse(gone.filterNot { it.quiet }, projects, sets).forEach { g ->
                 add(Attention("g" + g.id, com.arkhins.akashic.ui.components.Brands.Vercel, Tint.DANGER, g.name,
@@ -302,6 +337,11 @@ private fun rememberAttention(state: AppState, onRecovery: (String) -> Unit): Li
                 if (x.second != Expiry.OK) add(Attention("a" + a.id, Category.API.icon, Tint.API, a.title, x.first,
                     if (x.second == Expiry.EXPIRED) "Expired" else "Soon") { state.push(Screen.ApiKeyView(a.id)) })
             }
+            val leaked = com.arkhins.akashic.vault.LeakCheck.standing(logins, leaks.leaked).size
+            if (leaked > 0) add(Attention("leaked", Category.PASSWORDS.icon, Tint.DANGER,
+                if (leaked == 1) "1 password is in a known leak" else "$leaked passwords are in known leaks", "Change them on the site", "Leaked") {
+                state.open(Category.PASSWORDS, "leaked")
+            })
             val weak = logins.count { PasswordHealth.isWeak(it.password) }
             if (weak > 0) add(Attention("weak", Category.PASSWORDS.icon, Tint.LOGIN,
                 if (weak == 1) "1 weak password" else "$weak weak passwords", "Short or easy to guess. Change them on the site", "Weak") {
@@ -330,9 +370,21 @@ private fun rememberAttention(state: AppState, onRecovery: (String) -> Unit): Li
 class Found(val id: String, val category: Category, val title: String, val detail: String, val iconId: String, /** The bank, for a card or an account: its logo is the picture. */ val bank: String = "",
     /** The variable names inside a set: searched, and shown as the reason when one of them is the match. */ val names: List<String> = emptyList(),
     /** Other text that is searched but not shown: a site's address, notes, aliases, values that aren't secret. Never a secret. */ val more: String = "",
+    /**
+     * Secret values, each with what it is ("password", "value of STRIPE_KEY"): found only by a whole
+     * pasted value of [VALUE_SEARCH] characters or more, and never shown, so a key of unknown home can
+     * be traced without letting anyone fish for a password a letter at a time.
+     */
+    val values: List<Pair<String, String>> = emptyList(),
     val open: () -> Unit)
 
-private fun Found.with(detail: String) = Found(id, category, title, detail, iconId, bank, names, more, open)
+/** The fewest characters a search needs before it looks inside secret values. */
+const val VALUE_SEARCH = 8
+
+private fun Found.with(detail: String) = Found(id, category, title, detail, iconId, bank, names, more, values, open)
+
+/** A value as it is compared: spaces and dashes left out, so a card number matches however it is grouped. */
+private fun bare(s: String) = s.filterNot { it.isWhitespace() || it == '-' }
 
 @Composable
 private fun rememberEverything(state: AppState, onRecovery: (String) -> Unit): List<Found> {
@@ -346,27 +398,45 @@ private fun rememberEverything(state: AppState, onRecovery: (String) -> Unit): L
     val banks by state.vault.bankAccounts.collectAsState()
     val pay by state.vault.upiApps.collectAsState()
     val passcodes by state.vault.passcodes.collectAsState()
-    return remember(codes, logins, envs, stores, projects, keys, cards, banks, pay, passcodes) {
+    val ids by state.vault.idDocs.collectAsState()
+    val vehicles by state.vault.vehicles.collectAsState()
+    val contacts by state.vault.contacts.collectAsState()
+    return remember(codes, logins, envs, stores, projects, keys, cards, banks, pay, passcodes, ids, vehicles, contacts) {
         buildList {
+            contacts.forEach { c -> add(Found(c.id, Category.CONTACTS, c.name.ifBlank { c.company.ifBlank { "No name" } }, c.line().ifBlank { c.emails.firstOrNull()?.value ?: c.work }, "", "",
+                more = (listOf(c.nickname, c.company, c.jobTitle, c.notes) + c.labels + c.emails.map { it.value } + c.phones.map { it.value.filter(Char::isDigit) }).joinToString(" ")) { state.push(Screen.ContactView(c.id)) }) }
+            // A document by its kind and the name on it; an Aadhaar never by its number.
+            ids.forEach { d -> add(Found(d.id, Category.IDS, d.title, d.line().ifBlank { d.kindInfo.label }, "", d.kind,
+                more = listOf(d.kindInfo.label, d.issuer, d.notes, if (d.kind == com.arkhins.akashic.vault.IdKinds.AADHAAR) "" else d.number).joinToString(" "),
+                values = listOf(d.kindInfo.numberLabel to d.number) + d.more.map { it.label.ifBlank { "detail" } to it.value }) { state.push(Screen.IdView(d.id)) }) }
+            vehicles.forEach { v -> add(Found(v.id, Category.VEHICLES, v.title, v.line(), v.iconId, v.maker,
+                more = listOf(v.number, v.owner, v.insurer, v.policyNumber, v.notes).joinToString(" "),
+                values = listOf("chassis number" to v.chassis, "engine number" to v.engine, "FASTag ID" to v.fastagId, "PUC number" to v.pucNumber)) { state.push(Screen.VehicleView(v.id)) }) }
             // A UPI ID is what you hand out, so it is searched; a PIN or a passcode never is.
             pay.forEach { a -> add(Found(a.id, Category.UPI, a.title, listOf(a.app.takeIf { !it.equals(a.title, true) }.orEmpty(), a.line(), a.holder).filter { it.isNotBlank() }.joinToString(" · "), a.iconId, a.app) { state.push(Screen.UpiView(a.id)) }) }
             passcodes.forEach { p -> add(Found(p.id, Category.PASSCODES, p.title, p.line().ifBlank { "Passcode" }, p.iconId, p.app) { state.push(Screen.PasscodeView(p.id)) }) }
             // Only what a list shows is searched: the bank, your name for it and the last four digits, never a whole number.
-            cards.forEach { k -> add(Found(k.id, Category.CARDS, k.title, listOf(k.bank.takeIf { it != k.title }.orEmpty(), k.line(), k.holder).filter { it.isNotBlank() }.joinToString(" · "), k.iconId, k.bank) { state.push(Screen.CardView(k.id)) }) }
-            banks.forEach { a -> add(Found(a.id, Category.BANKS, a.title, listOf(a.bank.takeIf { it != a.title }.orEmpty(), a.line(), a.holder).filter { it.isNotBlank() }.joinToString(" · "), a.iconId, a.bank) { state.push(Screen.BankView(a.id)) }) }
-            codes.forEach { e -> add(Found(e.id, Category.CODES, e.title, listOf("2FA code", e.account).filter { it.isNotBlank() }.joinToString(" · "), e.iconId) { state.tab = Tab.CODES }) }
+            cards.forEach { k -> add(Found(k.id, Category.CARDS, k.title, listOf(k.bank.takeIf { it != k.title }.orEmpty(), k.line(), k.holder).filter { it.isNotBlank() }.joinToString(" · "), k.iconId, k.bank, values = listOf("card number" to k.number)) { state.push(Screen.CardView(k.id)) }) }
+            banks.forEach { a -> add(Found(a.id, Category.BANKS, a.title, listOf(a.bank.takeIf { it != a.title }.orEmpty(), a.line(), a.holder).filter { it.isNotBlank() }.joinToString(" · "), a.iconId, a.bank,
+                values = listOf("account number" to a.number, "customer ID" to a.customerId, "IFSC" to a.ifsc, "MICR" to a.micr, "SWIFT" to a.swift)) { state.push(Screen.BankView(a.id)) }) }
+            codes.forEach { e -> add(Found(e.id, Category.CODES, e.title, listOf("2FA code", e.account).filter { it.isNotBlank() }.joinToString(" · "), e.iconId,
+                values = listOf("2FA secret key" to e.secret) + e.backupCodes.map { "recovery code" to it.code }) { state.tab = Tab.CODES }) }
             codes.filter { it.backupCodes.isNotEmpty() }.forEach { e -> add(Found("r" + e.id, Category.RECOVERY, "${e.title} recovery codes", "${e.backupLeft} of ${e.backupCodes.size} left", e.iconId) { onRecovery(e.id) }) }
-            logins.forEach { l -> add(Found(l.id, Category.PASSWORDS, l.title, listOf("Login", l.username).filter { it.isNotBlank() }.joinToString(" · "), l.iconId, more = l.url + " " + l.notes) { state.push(Screen.LoginDetail(l.id)) }) }
-            keys.forEach { a -> add(Found(a.id, Category.API, a.title, listOf(a.kindLabel, a.service).filter { it.isNotBlank() }.joinToString(" · "), a.iconId, more = a.url + " " + a.notes) { state.push(Screen.ApiKeyView(a.id)) }) }
+            logins.forEach { l -> add(Found(l.id, Category.PASSWORDS, l.title, listOf("Login", l.username).filter { it.isNotBlank() }.joinToString(" · "), l.iconId, more = l.url + " " + l.notes,
+                values = listOf("password" to l.password, "2FA secret key" to l.totp)) { state.push(Screen.LoginDetail(l.id)) }) }
+            keys.forEach { a -> add(Found(a.id, Category.API, a.title, listOf(a.kindLabel, a.service).filter { it.isNotBlank() }.joinToString(" · "), a.iconId, more = a.url + " " + a.notes,
+                values = listOf("key" to a.key, "key ID" to a.keyId, "secret" to a.secret)) { state.push(Screen.ApiKeyView(a.id)) }) }
             envs.forEach { f ->
                 val c = categoryOf(f.serviceKind)
                 // Every variable name is searched, and the values that aren't secret (a project ID, a package name).
                 add(Found(f.id, c, f.fullName(), f.scopeName(), f.iconId,
                     names = f.entries.filter { !it.gone }.map { it.key },
                     more = (f.entries.filter { !it.secret }.map { it.value } + f.entries.map { it.comment } + listOf(f.project, f.environment, f.repo)).joinToString(" "),
+                    values = f.entries.filter { it.secret && !it.gone }.map { "value of ${it.key}" to it.value },
                 ) { state.push(Screen.EnvView(f.id)) })
             }
-            stores.forEach { k -> add(Found(k.id, Category.KEYSTORES, k.name, "${k.signing.label} · ${k.fileName}", k.iconId, more = (k.aliases.map { it.alias } + listOf(k.format, k.repo, k.notes)).joinToString(" ")) { state.push(Screen.KeystoreView(k.id)) }) }
+            stores.forEach { k -> add(Found(k.id, Category.KEYSTORES, k.name, "${k.signing.label} · ${k.fileName}", k.iconId, more = (k.aliases.map { it.alias } + listOf(k.format, k.repo, k.notes)).joinToString(" "),
+                values = listOf("store password" to k.storePassword) + k.aliases.map { "password of ${it.alias}" to it.keyPassword }) { state.push(Screen.KeystoreView(k.id)) }) }
             projects.forEach { p -> add(Found(p.id, Category.PROJECTS, p.name, (listOf("Project") + p.allRepos).joinToString(" · "), p.iconId, more = p.notes) { state.push(Screen.ProjectView(p.id)) }) }
         }
     }
@@ -375,6 +445,7 @@ private fun rememberEverything(state: AppState, onRecovery: (String) -> Unit): L
 private fun List<Found>.matching(q: String): List<Found> {
     val t = q.trim()
     if (t.isEmpty()) return emptyList()
+    val value = bare(t).takeIf { it.length >= VALUE_SEARCH }
     return mapNotNull { f ->
         if (f.title.contains(t, true) || f.detail.contains(t, true)) return@mapNotNull f
         // Found by something inside it: the row says what, so it explains itself.
@@ -382,6 +453,8 @@ private fun List<Found>.matching(q: String): List<Found> {
         when {
             names.isNotEmpty() -> f.with(names.take(3).joinToString(", ") + if (names.size > 3) " +${names.size - 3}" else "")
             f.more.contains(t, true) -> f.with(listOf(f.detail, "found inside").filter { it.isNotBlank() }.joinToString(" · "))
+            // A pasted key or number: the row names what it matched, never the value.
+            value != null -> f.values.firstOrNull { (_, v) -> v.isNotBlank() && bare(v).contains(value, ignoreCase = true) }?.let { (what, _) -> f.with("Matches its $what") }
             else -> null
         }
     }.sortedWith(compareBy({ it.category.ordinal }, { !it.title.startsWith(t, true) }, { it.title.lowercase() }))
@@ -404,6 +477,9 @@ private fun FoundRow(state: AppState, f: Found, trailing: (@Composable () -> Uni
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (f.category == Category.UPI) PayLogo(state, f.iconId, f.bank, 40.dp)
+        else if (f.category == Category.IDS) TintTile(idIcon(f.bank), Tint.ID, 40.dp)
+        else if (f.category == Category.VEHICLES) VehicleLogo(state, f.iconId, f.bank, "car", 40.dp)
+        else if (f.category == Category.CONTACTS) state.vault.contacts.value.firstOrNull { it.id == f.id }?.let { ContactAvatar(it, 40.dp) } ?: TintTile(Category.CONTACTS.icon, Tint.CONTACT, 40.dp)
         else if (f.category == Category.CARDS || f.category == Category.BANKS || f.category == Category.PASSCODES) BankLogo(state, f.iconId, f.bank, 40.dp, f.category.tint, f.category.icon)
         else ItemLogo(state, f.iconId, f.title, f.category, 40)
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
@@ -443,6 +519,7 @@ fun HomeTab(state: AppState) {
     var recoveryFor by remember { mutableStateOf<String?>(null) }
     val counts = rememberCounts(state)
     val attention = rememberAttention(state) { recoveryFor = it }
+    val soonBirthdays = rememberSoonBirthdays(state)
     val everything = rememberEverything(state) { recoveryFor = it }
     val settings by state.settings.state.collectAsState()
     val total = rememberTotal(state)
@@ -503,13 +580,14 @@ fun HomeTab(state: AppState) {
                 }
             }
         }
+        if (soonBirthdays.isNotEmpty() && settings.keeps(VaultSection.CONTACTS)) item { HomeBirthdays(state, soonBirthdays) }
         // Your work: each project, with its apps a tap away. Every other kind is on the Vault tab.
-        item {
+        if (settings.keeps(VaultSection.DEV)) item {
             LayerHeader(Icons.Rounded.Folder, Tint.PROJECT, "Projects", "your sites and apps") {
                 SectionAction(Icons.Rounded.Add, "Add a project", Tint.PROJECT) { state.push(Screen.ProjectEdit(null)) }
             }
         }
-        if (projects.isEmpty()) item { SoftNote("A project keeps a site's or app's repo, hosting and keys in one place. Tap + to start one.", Tint.PROJECT, Icons.Rounded.Folder) }
+        if (projects.isEmpty() && settings.keeps(VaultSection.DEV)) item { SoftNote("A project keeps a site's or app's repo, hosting and keys in one place. Tap + to start one.", Tint.PROJECT, Icons.Rounded.Folder) }
         items(projects.sortedBy { it.name.lowercase() }, key = { it.id }) { p -> ProjectStartCard(state, p) }
         if (recent.isNotEmpty()) {
             item { LayerHeader(Icons.Rounded.History, Tint.NEUTRAL, "Recently used") }
@@ -589,6 +667,9 @@ fun VaultTab(state: AppState) {
     val counts = rememberCounts(state)
     val everything = rememberEverything(state) { recoveryFor = it }
     val results = remember(everything, query) { everything.matching(query) }
+    val settings by state.settings.state.collectAsState()
+    val total = rememberTotal(state)
+    val peeks = rememberPeeks(state)
 
     PullRefresh(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -596,10 +677,10 @@ fun VaultTab(state: AppState) {
             contentPadding = PaddingValues(bottom = 112.dp),
         ) {
             item {
-                PageHeader("Vault", subtitle = "Everything, by kind") {}
+                PageHeader("Vault", subtitle = if (total == 1) "1 thing" else "$total things") {}
             }
             item {
-                SearchRow(query, "Search everything", { query = it }) {
+                SearchRow(query, "Search, or paste a key", { query = it }) {
                     SearchSquare(Icons.Rounded.SwapHoriz, "Encode and decode", tint = Tint.API) { state.push(Screen.Codec) }
                     SearchSquare(Icons.Rounded.Add, "Add", main = true) { showAdd = true }
                 }
@@ -608,21 +689,35 @@ fun VaultTab(state: AppState) {
                 if (results.isEmpty()) item { EmptyState(Icons.Rounded.Search, "Nothing found", "Nothing in the vault matches \"${query.trim()}\".") }
                 else foundByKind(state, results)
             } else {
-                // Every kind as a tile: what signs you in, then what a developer keeps (projects first, as their root).
-                item { LayerHeader(Icons.Rounded.Lock, Tint.LOGIN, "Sign-ins", "codes and passwords") }
-                item { KindTiles(state, listOf(Category.CODES, Category.PASSWORDS, Category.RECOVERY, Category.PASSCODES), counts, 2) }
-                item { LayerHeader(Icons.Rounded.AccountBalanceWallet, Tint.CARD, "Money", "cards, bank accounts and UPI") }
-                item { KindTiles(state, listOf(Category.CARDS, Category.BANKS, Category.UPI), counts, 3) }
-                item { LayerHeader(Icons.Rounded.Code, Tint.API, "For developers", "projects and their secrets") }
-                item { ProjectsTile(state, counts[Category.PROJECTS] ?: 0) }
-                item { KindTiles(state, listOf(Category.ENV, Category.KEYSTORES, Category.API), counts, 3) }
-                // Every service the app knows has a tile of its own; anything else sits under Other.
-                item { LayerHeader(Icons.Rounded.Cloud, Tint.CLOUD, "Services", "each one's secrets and settings") }
+                // Each section as a bento: the kind you open most is the big tile, with one useful line.
+                val opens = settings.kindOpens
+                item { LayerHeader(Icons.Rounded.Lock, Tint.LOGIN, "Sign-ins") }
+                item { KindBento(state, listOf(Category.PASSWORDS, Category.CODES, Category.RECOVERY, Category.PASSCODES), counts, opens, peeks) }
+                if (settings.keeps(VaultSection.MONEY)) {
+                    item { LayerHeader(Icons.Rounded.AccountBalanceWallet, Tint.CARD, "Money") }
+                    item { KindBento(state, listOf(Category.CARDS, Category.BANKS, Category.UPI), counts, opens, peeks) }
+                }
+                // Your own papers and your vehicles, each a section that can be turned off on its own.
+                val personal = listOfNotNull(
+                    Category.CONTACTS.takeIf { settings.keeps(VaultSection.CONTACTS) },
+                    Category.IDS.takeIf { settings.keeps(VaultSection.IDS) }, Category.VEHICLES.takeIf { settings.keeps(VaultSection.VEHICLES) },
+                )
+                if (personal.isNotEmpty()) {
+                    item { LayerHeader(Icons.Rounded.Badge, Tint.ID, "Personal") }
+                    item { KindBento(state, personal, counts, opens, peeks) }
+                    if (settings.keeps(VaultSection.CONTACTS)) item { YggdrasilBar(state) }
+                }
+                // Projects, env files, keys and keystores as a bento; every service as a small square under them.
+                if (settings.keeps(VaultSection.DEV)) {
+                    item { LayerHeader(Icons.Rounded.Code, Tint.API, "Developer") }
+                    item { KindBento(state, listOf(Category.PROJECTS, Category.ENV, Category.API, Category.KEYSTORES), counts, opens, peeks) }
+                    item { LayerHeader(Icons.Rounded.Cloud, Tint.CLOUD, "Services") }
+                    item { KindSquares(state, SERVICE_CATEGORIES, counts) }
+                }
                 item {
-                    KindTiles(state, listOf(
-                        Category.GITHUB, Category.VERCEL, Category.FIREBASE, Category.SUPABASE, Category.NEON, Category.CLOUDFLARE,
-                        Category.NETLIFY, Category.WINDOWS, Category.CLOUD,
-                    ), counts, 3)
+                    Group(Modifier.padding(top = 14.dp)) {
+                        row { LinkRow(Icons.Rounded.Tune, Tint.NEUTRAL, "What Akashic keeps", "Turn sections on or off") { state.push(Screen.Keep) } }
+                    }
                 }
             }
         }
@@ -634,20 +729,25 @@ fun VaultTab(state: AppState) {
 /** Everything that can be added, each in its kind's colour. */
 @Composable
 fun AddAnythingSheet(state: AppState, onDismiss: () -> Unit) {
+    val settings by state.settings.state.collectAsState()
     KitSheet("Add to the vault", Tint.CODE, Icons.Rounded.Add, onDismiss) { close ->
         fun go(s: Screen) = close { state.push(s) }
-        val first = listOf(
+        val money = settings.keeps(VaultSection.MONEY)
+        val first = listOfNotNull(
             GridTile(Icons.Rounded.QrCodeScanner, Tint.CODE, "2FA code", "Scan a QR or type the key") {
                 go(if (state.platform.qrScanner != null) Screen.Scanner else Screen.AddManual)
             },
             GridTile(Icons.Rounded.Key, Tint.LOGIN, "Login", "A site and its password") { go(Screen.LoginEdit(null)) },
             GridTile(Icons.Rounded.Support, Tint.RECOVERY, "Recovery codes", "For one of your 2FA codes") { close { state.open(Category.RECOVERY) } },
-            GridTile(Icons.Rounded.CreditCard, Tint.CARD, "Card", "Credit, debit or prepaid") { go(Screen.CardEdit(null)) },
-            GridTile(Icons.Rounded.AccountBalance, Tint.BANK, "Bank account", "Number, IFSC and contacts") { go(Screen.BankEdit(null)) },
-            GridTile(Icons.Rounded.CurrencyRupee, Tint.UPI, "UPI app", "Google Pay, PhonePe, Paytm") { go(Screen.UpiEdit(null)) },
+            GridTile(Icons.Rounded.CreditCard, Tint.CARD, "Card", "Credit, debit or prepaid") { go(Screen.CardEdit(null)) }.takeIf { money },
+            GridTile(Icons.Rounded.AccountBalance, Tint.BANK, "Bank account", "Number, IFSC and contacts") { go(Screen.BankEdit(null)) }.takeIf { money },
+            GridTile(Icons.Rounded.CurrencyRupee, Tint.UPI, "UPI app", "Google Pay, PhonePe, Paytm") { go(Screen.UpiEdit(null)) }.takeIf { money },
             GridTile(Icons.Rounded.Dialpad, Tint.PASSCODE, "Passcode", "The PIN an app or site asks for") { go(Screen.PasscodeEdit(null)) },
+            GridTile(Icons.Rounded.Badge, Tint.ID, "Personal ID", "Aadhaar, PAN, licence…") { go(Screen.IdEdit(null)) }.takeIf { settings.keeps(VaultSection.IDS) },
+            GridTile(Icons.Rounded.DirectionsCar, Tint.VEHICLE, "Vehicle", "RC, insurance, PUC") { go(Screen.VehicleEdit(null)) }.takeIf { settings.keeps(VaultSection.VEHICLES) },
+            GridTile(Icons.Rounded.Contacts, Tint.CONTACT, "Contact", "A number, email, birthday") { go(Screen.ContactEdit(null)) }.takeIf { settings.keeps(VaultSection.CONTACTS) },
         )
-        TileGrid(first + addTiles(state, "", close))
+        TileGrid(first + if (settings.keeps(VaultSection.DEV)) addTiles(state, "", close) else emptyList())
     }
 }
 
@@ -659,6 +759,7 @@ fun CategoryScreen(state: AppState, kind: String, startFilter: String) {
     var query by remember(kind) { mutableStateOf("") }
     var filter by remember(kind) { mutableStateOf(startFilter) }
     var showAdd by remember(kind) { mutableStateOf(false) }
+    var leakCheck by remember { mutableStateOf(false) }
     var recoveryFor by remember { mutableStateOf<String?>(null) }
     val counts = rememberCounts(state)
     val n = counts[cat] ?: 0
@@ -666,6 +767,7 @@ fun CategoryScreen(state: AppState, kind: String, startFilter: String) {
     val rows = cat.id in settings.listRows
     // Worked out here, once, so the list itself can be lazy.
     val passwords = if (cat == Category.PASSWORDS) rememberPasswordPage(state, query, filter) else null
+    val contactPage = if (cat == Category.CONTACTS) rememberContactPage(state, query, filter) else null
 
     PullRefresh(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars), contentPadding = PaddingValues(bottom = 112.dp)) {
@@ -678,6 +780,14 @@ fun CategoryScreen(state: AppState, kind: String, startFilter: String) {
                     ListViewToggle(rows) {
                         state.settings.update { s -> s.copy(listRows = if (rows) s.listRows - cat.id else s.listRows + cat.id) }
                     }
+                    if (cat == Category.PASSWORDS) {
+                        Spacer(Modifier.width(8.dp))
+                        com.arkhins.akashic.ui.components.ToolbarAction(androidx.compose.material.icons.Icons.Rounded.Policy, "Check for leaks") { leakCheck = true }
+                    }
+                    if (cat == Category.IDS || cat == Category.VEHICLES) {
+                        Spacer(Modifier.width(8.dp))
+                        com.arkhins.akashic.ui.components.ToolbarAction(androidx.compose.material.icons.Icons.Rounded.Print, "A4 copies") { state.push(Screen.PrintIds()) }
+                    }
                 }
             }
             when (cat) {
@@ -687,6 +797,9 @@ fun CategoryScreen(state: AppState, kind: String, startFilter: String) {
                 Category.BANKS -> bankList(state, query, rows)
                 Category.UPI -> upiList(state, query, rows)
                 Category.PASSCODES -> passcodeList(state, query, rows)
+                Category.IDS -> idList(state, query, rows, filter) { filter = it }
+                Category.VEHICLES -> vehicleList(state, query, rows)
+                Category.CONTACTS -> contactList(state, contactPage!!, query, filter) { filter = it }
                 Category.API -> apiList(state, query, filter, rows) { filter = it }
                 Category.ENV -> envList(state, query, rows)
                 Category.KEYSTORES -> keystoreList(state, query, rows)
@@ -711,6 +824,9 @@ fun CategoryScreen(state: AppState, kind: String, startFilter: String) {
                 Category.BANKS -> state.push(Screen.BankEdit(null))
                 Category.UPI -> state.push(Screen.UpiEdit(null))
                 Category.PASSCODES -> state.push(Screen.PasscodeEdit(null))
+                Category.IDS -> state.push(Screen.IdEdit(null, filter))
+                Category.VEHICLES -> state.push(Screen.VehicleEdit(null))
+                Category.CONTACTS -> state.push(Screen.ContactEdit(null))
                 Category.WINDOWS -> state.push(Screen.EnvEdit(null, Service.WINDOWS.id))
                 Category.CLOUD -> state.push(Screen.EnvEdit(null, Service.OTHER.id))
                 else -> showAdd = true
@@ -718,6 +834,7 @@ fun CategoryScreen(state: AppState, kind: String, startFilter: String) {
         }
     }
     if (showAdd) CategoryAddSheet(state, cat) { showAdd = false }
+    if (leakCheck) LeakCheckSheet(state, { leakCheck = false }) { filter = "leaked" }
     recoveryFor?.let { id -> RecoveryCodesSheet(state, id) { recoveryFor = null } }
 }
 
@@ -795,6 +912,8 @@ private fun LazyListScope.empty(cat: Category, query: String, body: String) {
 /** The Passwords page's list, worked out once per change; [passwordList] draws it lazily. */
 private class PasswordPage(
     val any: Boolean,
+    /** A leak check has found something, so the list can be narrowed to it. */
+    val leaks: Boolean,
     val empty: String?,
     /** Groups in order: a heading (a letter, or "Today") and its entries. */
     val groups: List<Pair<String?, List<VaultEntry>>>,
@@ -805,9 +924,11 @@ private class PasswordPage(
 private fun rememberPasswordPage(state: AppState, query: String, filter: String): PasswordPage {
     val logins by state.vault.logins.collectAsState()
     val settings by state.settings.state.collectAsState()
+    val prefs by state.vault.prefs.collectAsState()
     val rows = Category.PASSWORDS.id in settings.listRows
     val sort = LoginSort.of(settings.loginsSort)
-    return remember(logins, query, filter, sort, rows) {
+    return remember(logins, query, filter, sort, rows, prefs.leaked) {
+        val leaked = com.arkhins.akashic.vault.LeakCheck.standing(logins, prefs.leaked).keys
         val reused = PasswordHealth.reused(logins)
         val weak = logins.filter { PasswordHealth.isWeak(it.password) }.map { it.id }.toSet()
         val q = query.trim()
@@ -817,10 +938,11 @@ private fun rememberPasswordPage(state: AppState, query: String, filter: String)
                     "2fa" -> l.totp.isNotBlank()
                     "weak" -> l.id in weak
                     "reused" -> l.id in reused
+                    "leaked" -> l.id in leaked
                     else -> true
                 }
         }
-        fun warnOf(l: LoginItem) = when { l.id in weak -> "Weak"; l.id in reused -> "Reused"; else -> null }
+        fun warnOf(l: LoginItem) = when { l.id in leaked -> "Leaked"; l.id in weak -> "Weak"; l.id in reused -> "Reused"; else -> null }
         fun entry(s: Site): VaultEntry {
             val one = s.logins.singleOrNull()
             val shownIcon = s.logins.firstOrNull { it.iconId.isNotBlank() } ?: s.logins.first()
@@ -832,7 +954,7 @@ private fun rememberPasswordPage(state: AppState, query: String, filter: String)
                     EntryTag("2FA", Tint.CODE).takeIf { s.logins.any { l -> l.totp.isNotBlank() } },
                     EntryTag("Passkey", Tint.LOGIN).takeIf { s.logins.any { l -> l.passkey } },
                 ),
-                warn = s.logins.mapNotNull(::warnOf).let { w -> w.firstOrNull { it == "Weak" } ?: w.firstOrNull() },
+                warn = s.logins.mapNotNull(::warnOf).let { w -> w.firstOrNull { it == "Leaked" } ?: w.firstOrNull { it == "Weak" } ?: w.firstOrNull() },
                 logo = { ItemLogo(state, shownIcon.iconId, web ?: s.title, Category.PASSWORDS, it.value.toInt()) },
                 onClick = { state.push(if (one != null) Screen.LoginDetail(one.id) else Screen.Site(s.key)) },
             )
@@ -863,10 +985,10 @@ private fun rememberPasswordPage(state: AppState, query: String, filter: String)
         }
         val empty = when {
             logins.isEmpty() -> null
-            shown.isEmpty() -> when (filter) { "weak" -> "No weak passwords."; "reused" -> "No password is used on two sites."; else -> "No login matches." }
+            shown.isEmpty() -> when (filter) { "weak" -> "No weak passwords."; "reused" -> "No password is used on two sites."; "leaked" -> "None of these passwords is in a known leak."; else -> "No login matches." }
             else -> null
         }
-        PasswordPage(logins.isNotEmpty(), empty, groups, sort.short)
+        PasswordPage(logins.isNotEmpty(), leaked.isNotEmpty() || filter == "leaked", empty, groups, sort.short)
     }
 }
 
@@ -875,7 +997,7 @@ private fun LazyListScope.passwordList(state: AppState, page: PasswordPage, filt
         var showSort by remember { mutableStateOf(false) }
         Column {
             if (page.any) Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { FilterChips(listOf("" to "All", "2fa" to "With 2FA", "weak" to "Weak", "reused" to "Reused"), filter, onFilter) }
+                Box(Modifier.weight(1f)) { FilterChips(listOfNotNull("" to "All", ("leaked" to "Leaked").takeIf { page.leaks }, "2fa" to "With 2FA", "weak" to "Weak", "reused" to "Reused"), filter, onFilter) }
                 Box(Modifier.padding(end = 16.dp, bottom = 10.dp)) { SortButton(page.sortShort) { showSort = true } }
             }
             when {

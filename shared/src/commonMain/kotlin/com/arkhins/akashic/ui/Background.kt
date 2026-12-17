@@ -47,6 +47,11 @@ data class WatchList(
     val told: List<String> = emptyList(),
     /** How many items the vault holds: an empty vault isn't reminded to back up. */
     val items: Int = 0,
+    /**
+     * People with a birthday or anniversary, cut down to what a reminder needs (name, one number, the days),
+     * so reminders come while the vault is locked. Empty with birthday reminders off.
+     */
+    val birthdays: List<com.arkhins.akashic.vault.ContactItem> = emptyList(),
 )
 
 /** Something the hourly check found. */
@@ -149,6 +154,40 @@ internal suspend fun githubValues(client: GitHubClient, token: String, target: A
 /** One environment (and preview branch) of a Vercel project. */
 internal suspend fun vercelValues(client: VercelClient, token: String, project: String, team: String?, target: String, branch: String): List<RemoteValue> =
     client.envs(token, project, team).filter { it.usedIn(target, branch) }.map { it.remote() }
+
+/** The least of each person a birthday reminder needs, for the watch list. */
+internal fun birthdayMarks(people: List<com.arkhins.akashic.vault.ContactItem>, anniversaries: Boolean): List<com.arkhins.akashic.vault.ContactItem> =
+    people.filter { c -> c.birthday?.valid == true || (anniversaries && c.anniversary != null) }.map { c ->
+        com.arkhins.akashic.vault.ContactItem(
+            id = c.id, first = c.name, phones = c.phones.take(1), birthday = c.birthday?.takeIf { it.valid },
+            events = if (anniversaries) listOfNotNull(c.anniversary) else emptyList(),
+        )
+    }
+
+/**
+ * Birthday reminders, once a day from the minute set in Contacts settings: whoever is due on the days picked.
+ * Reads the vault when it's open and the watch list's copy when it's locked. Run often; it does its work once a day.
+ */
+suspend fun birthdayCheck(state: AppState) {
+    val s = state.settings.state.value
+    if (!s.birthdayReminders || AlertKind.BIRTHDAY.name in s.notifyOff) return
+    val now = com.arkhins.akashic.platform.localNow()
+    val stamp = "${now[0]}-${now[1].toString().padStart(2, '0')}-${now[2].toString().padStart(2, '0')}"
+    if (s.birthdayToldOn == stamp || now[3] < s.birthdayAt) return
+    val people = if (state.vault.unlocked.value) state.vault.contacts.value
+        else state.platform.deviceBox?.read()?.let(Background::decode)?.birthdays ?: return
+    state.settings.update { it.copy(birthdayToldOn = stamp) }
+    val today = com.arkhins.akashic.vault.Birthdays.Day(now[0], now[1], now[2])
+    com.arkhins.akashic.vault.Birthdays.due(people, today, s.birthdayDays.toSet(), s.birthdayAnniversaries).forEach { u ->
+        val (title, text) = com.arkhins.akashic.vault.Birthdays.notice(u)
+        val open = "contact:${u.contact.id}"
+        if (s.birthdayNames) state.alert(AlertKind.BIRTHDAY, title, text, open)
+        else {
+            val what = if (u.anniversary) "An anniversary" else "A birthday"
+            state.alert(AlertKind.BIRTHDAY, when (u.inDays) { 0 -> "$what today"; 1 -> "$what tomorrow"; else -> "$what in ${u.inDays} days" }, "Open Akashic to see whose", open)
+        }
+    }
+}
 
 /**
  * One hourly look, started by the device while Akashic isn't in front. With the vault open (the

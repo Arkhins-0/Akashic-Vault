@@ -16,6 +16,7 @@ import com.arkhins.akashic.vault.AddResult
 import com.arkhins.akashic.vault.SettingsStore
 import com.arkhins.akashic.vault.Vault
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 enum class Tab(val label: String) { HOME("Home"), CODES("Codes"), VAULT("Vault"), YOU("You") }
@@ -37,6 +38,10 @@ sealed interface Screen {
     data object Account : Screen
     data object ChangePassword : Screen
     data object RecoveryKit : Screen
+    /** What was deleted in the last 30 days. */
+    data object Bin : Screen
+    /** The vault as it was at earlier moments. */
+    data object Points : Screen
     data class LoginDetail(val id: String) : Screen
     /** id null = new login. */
     data class LoginEdit(val id: String?, val url: String = "", val name: String = "") : Screen
@@ -75,6 +80,30 @@ sealed interface Screen {
     /** id null = a new payment app. */
     data class UpiEdit(val id: String?) : Screen
     data class PasscodeView(val id: String) : Screen
+    /** One personal document: Aadhaar, PAN, a licence, a certificate. */
+    data class IdView(val id: String) : Screen
+    /** id null = a new document, of [kind] when given (else it asks which). */
+    data class IdEdit(val id: String?, val kind: String = "") : Screen
+    data class VehicleView(val id: String) : Screen
+    /** id null = a new vehicle. */
+    data class VehicleEdit(val id: String?) : Screen
+    data class ContactView(val id: String) : Screen
+    /** id null = a new contact. */
+    data class ContactEdit(val id: String?) : Screen
+    /** Contacts' labels, as folders. */
+    data object ContactLabels : Screen
+    /** Contacts settings: birthday reminders, the country code, the chat app. */
+    data object ContactSettings : Screen
+    /** Everything a developer keeps: projects, env files, keys, keystores and each service. */
+    data object Developer : Screen
+    /** Yggdrasil, the family tree; [focus] is the person to open on it ("" for you). */
+    data class Yggdrasil(val focus: String = "") : Screen
+    /** A person in the tree; id null = someone new, added to [base] as [how] (parent, spouse, child, sibling, me). */
+    data class FamilyEdit(val id: String?, val base: String = "", val how: String = "") : Screen
+    /** A4 copies of documents and RCs to save, share or print; [start] is the one it opened from ("" for all). */
+    data class PrintIds(val start: String = "") : Screen
+    /** Settings → What Akashic keeps: each section of the vault on or off. */
+    data object Keep : Screen
     /** id null = a new app's passcodes. */
     data class PasscodeEdit(val id: String?) : Screen
     data class ApiKeyEdit(val id: String?, val projectId: String = "", val kind: String = "key", val repo: String = "") : Screen
@@ -86,6 +115,10 @@ sealed interface Screen {
     /** id null = new project. */
     data class ProjectEdit(val id: String?) : Screen
     data object Backup : Screen
+    /** Backup → passwords as a CSV file a browser imports. */
+    data object ExportPasswords : Screen
+    /** Backup → 2FA codes as QR codes or a file another authenticator imports. */
+    data object ExportCodes : Screen
     data class KeystoreView(val id: String) : Screen
     /** The GitHub connection: sign in, sign out, import repos. */
     data object GitHub : Screen
@@ -187,6 +220,8 @@ class AppState(val platform: Platform) {
     val cloudflare = com.arkhins.akashic.sync.CloudflareAccount(vault, platform.http)
     val netlify = com.arkhins.akashic.sync.NetlifyAccount(vault, platform.http)
     val firebase = com.arkhins.akashic.sync.FirebaseAccount(vault, platform.http, platform.googleAccess)
+    /** The vault's contacts kept the same as Google Contacts, through the same Google authorization. */
+    val googleContacts = com.arkhins.akashic.sync.GoogleContactsAccount(vault, platform.http, platform.googleAccess) { settings.state.value.contactCountry }
     /** Live reads of a connected database. Nothing they return is saved. */
     val db = com.arkhins.akashic.sync.DbLive(neon, supabase)
     /** Looks at GitHub and Vercel for changes to the sets that sync with them. */
@@ -276,6 +311,9 @@ class AppState(val platform: Platform) {
             is Screen.BankView -> s.id
             is Screen.UpiView -> s.id
             is Screen.PasscodeView -> s.id
+            is Screen.IdView -> s.id
+            is Screen.VehicleView -> s.id
+            is Screen.ContactView -> s.id
             is Screen.EnvView -> s.id
             is Screen.KeystoreView -> s.id
             is Screen.ProjectView -> s.id
@@ -385,6 +423,7 @@ class AppState(val platform: Platform) {
         cloudflare.forget()
         netlify.forget()
         firebase.forget()
+        googleContacts.forget()
         db.forget()
         comparing = null
         newKey = null
@@ -482,13 +521,24 @@ class AppState(val platform: Platform) {
      */
     suspend fun saveWatchList() {
         val box = platform.deviceBox ?: return
-        if (!settings.state.value.backgroundChecks) { if (box.read() != null) box.write(null); return }
+        val s = settings.state.value
+        if (!s.backgroundChecks && !s.birthdayReminders) { if (box.read() != null) box.write(null); return }
         if (!vault.unlocked.value) return
         val old = box.read()?.let(Background::decode)
         val salt = old?.salt ?: com.arkhins.akashic.platform.Crypto.randomBytes(16).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
-        val list = com.arkhins.akashic.ui.screens.watchList(this, salt, old?.told.orEmpty())
+        // Birthdays alone keep no sign-ins: only the hourly check needs those.
+        val base = if (s.backgroundChecks) com.arkhins.akashic.ui.screens.watchList(this, salt, old?.told.orEmpty()) else WatchList(salt, items = vault.savedCount())
+        val list = base.copy(birthdays = if (s.birthdayReminders) birthdayMarks(vault.contacts.value, s.birthdayAnniversaries) else emptyList())
         // Locked while the list was being made: the sign-ins it read may already be gone.
-        if (vault.unlocked.value && settings.state.value.backgroundChecks && list != old) box.write(Background.encode(list))
+        val now = settings.state.value
+        if (vault.unlocked.value && (now.backgroundChecks || now.birthdayReminders) && list != old) box.write(Background.encode(list))
+    }
+
+    /** Turns birthday reminders on or off: the device's daily wake-up, and the names kept for it. */
+    suspend fun setBirthdays(on: Boolean) {
+        settings.update { it.copy(birthdayReminders = on, deviceNotifications = it.deviceNotifications || on) }
+        platform.birthdays?.invoke(on)
+        saveWatchList()
     }
 
     /** Turns the hourly check on or off: the device's wake-up, and the box it reads from. */
@@ -509,6 +559,10 @@ class AppState(val platform: Platform) {
             open.startsWith("set:") -> {
                 val id = open.removePrefix("set:")
                 Tab.VAULT to (if (vault.envFiles.value.any { it.id == id }) Screen.EnvView(id) else null)
+            }
+            open.startsWith("contact:") -> {
+                val id = open.removePrefix("contact:")
+                Tab.VAULT to (if (vault.contacts.value.any { it.id == id }) Screen.ContactView(id) else Screen.Category("contacts"))
             }
             open == "checkup" -> Tab.HOME to Screen.Checkup
             open == "account" -> Tab.YOU to Screen.Account
@@ -531,6 +585,8 @@ class AppState(val platform: Platform) {
 
     companion object {
         const val DEBUG_KEY = "debug-key.txt"
+        /** The job the leak check runs under. */
+        const val LEAK_JOB = "leak-check"
         /** The key of the tabs page; each tab keeps its own state inside it. */
         const val ROOT_KEY = "root"
     }
@@ -634,9 +690,68 @@ class AppState(val platform: Platform) {
      */
     @Suppress("UNUSED_PARAMETER")
     fun say(scope: CoroutineScope, message: String) {
+        // Said right after a delete: the message carries an Undo, which brings the item back from the bin.
+        val undo = vault.binned.value?.takeIf { it !== undoOffered && com.arkhins.akashic.platform.nowMillis() - it.at < 2500 }
+        if (undo != null) { undoOffered = undo; sayUndo(message) { fromBin(undo) }; return }
         appScope.launch(jobDispatcher) {
             snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar(message)
+        }
+    }
+
+    /** The delete an Undo was last offered for, so each is offered once. */
+    private var undoOffered: com.arkhins.akashic.vault.BinEvent? = null
+
+    private fun fromBin(ev: com.arkhins.akashic.vault.BinEvent): String = when (val n = vault.restoreFromBin(ev.ids)) {
+        0 -> "That didn't come back: it's no longer in the bin"
+        1 -> "Back in the vault"
+        else -> "$n back in the vault"
+    }
+
+    /** How far the leak check is: requests done, of how many. */
+    var leakStep by mutableStateOf(0 to 0)
+        private set
+
+    /**
+     * Looks every password up in the passwords known from leaks (Have I Been Pwned), and keeps which logins
+     * were found. Only the first 5 characters of each password's hash leave the device.
+     */
+    fun checkLeaks() {
+        val http = platform.http
+        if (http == null) { say(appScope, "Akashic can't reach the internet on this device"); return }
+        leakStep = 0 to 0
+        run(LEAK_JOB, failed = "The leak check didn't finish") {
+            val logins = vault.logins.value.filter { it.password.isNotEmpty() }
+            val counts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                com.arkhins.akashic.vault.LeakCheck(http).counts(logins.map { it.password }) { done, of -> leakStep = done to of }
+            }
+            val found = logins.mapNotNull { l -> counts[l.password]?.takeIf { it > 0 }?.let { com.arkhins.akashic.vault.Leaked(l.id, com.arkhins.akashic.vault.LeakCheck.mark(l.password), it) } }
+            if (!vault.savePrefs(vault.prefs.value.copy(leaked = found, leaksCheckedAt = com.arkhins.akashic.platform.nowMillis()))) throw IllegalStateException("the vault locked meanwhile")
+            say(appScope, when (found.size) { 0 -> "None of your passwords is in a known leak"; 1 -> "1 login's password is in a known leak"; else -> "${found.size} logins' passwords are in known leaks" })
+        }
+    }
+
+    /** A message with an Undo beside it. [undo] puts things back and gives the words to say after. */
+    fun sayUndo(message: String, undo: () -> String) {
+        appScope.launch(jobDispatcher) {
+            snackbar.currentSnackbarData?.dismiss()
+            val r = snackbar.showSnackbar(message, actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Long)
+            if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                val said = runCatching(undo).getOrElse { "That didn't come back: " + (it.message ?: it::class.simpleName) }
+                snackbar.showSnackbar(said)
+            }
+        }
+    }
+
+    /** Offers an Undo for a delete that said nothing itself. Runs for as long as the app does. */
+    suspend fun watchBin() {
+        vault.binned.collectLatest { ev ->
+            if (ev == null) return@collectLatest
+            kotlinx.coroutines.delay(600)
+            if (ev !== undoOffered && vault.binned.value === ev) {
+                undoOffered = ev
+                sayUndo(if (ev.ids.size == 1) "Moved to the bin" else "${ev.ids.size} moved to the bin") { fromBin(ev) }
+            }
         }
     }
 

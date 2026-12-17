@@ -12,6 +12,7 @@ import androidx.fragment.app.FragmentActivity
 import com.arkhins.akashic.BuildConfig
 import com.arkhins.akashic.android.AkashicApplication
 import com.arkhins.akashic.autofill.Autofill
+import com.arkhins.akashic.autofill.SaveDraft
 import com.arkhins.akashic.platform.ActivityHost
 import com.arkhins.akashic.ui.screens.FillScreen
 import com.arkhins.akashic.vault.LoginItem
@@ -43,25 +44,29 @@ class AutofillActivity : FragmentActivity(), ActivityHost {
         val waiting = Fill.waiting
         if (save && waiting == null) { finish(); return }
 
+        val draft = if (save) waiting?.let { w -> SaveDraft(w.webDomain, w.pkg, w.appName, w.username, w.password) } else null
         setContent {
             FillScreen(
                 state = app.state,
-                saving = if (save) waiting?.let { w -> w.appName.ifBlank { w.webDomain } } else null,
-                where = if (web.isNotBlank()) Autofill.hostOf(web) else Fill.appName(this, pkg),
+                draft = draft,
+                where = when {
+                    draft != null -> if (draft.webDomain.isNotBlank()) Autofill.site(Autofill.hostOf(draft.webDomain)) else draft.appName
+                    web.isNotBlank() -> Autofill.hostOf(web)
+                    else -> Fill.appName(this, pkg)
+                },
                 webDomain = web, pkg = pkg,
                 // Unlocked just now with one login for this place: that is the one that was asked for.
                 fillOnlyMatch = wasLocked,
-                onUnlockedToSave = { saveWaiting() },
+                onSaved = { said -> saved(said) },
                 onPick = { done(it, web, pkg) },
                 onClose = { setResult(RESULT_CANCELED); finish() },
             )
         }
     }
 
-    private fun saveWaiting() {
-        val w = Fill.waiting
+    private fun saved(said: String) {
         Fill.waiting = null
-        if (w != null) Fill.say(this, Fill.store(app, w))
+        Fill.say(this, said, long = true)
         finish()
     }
 

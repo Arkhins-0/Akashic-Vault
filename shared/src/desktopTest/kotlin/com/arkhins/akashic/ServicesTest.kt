@@ -352,7 +352,8 @@ class ServicesTest {
         listOf("whatsapp", "telegram", "instagram", "appstore", "auth0", "behance", "1password", "trello", "zoom", "gmail", "supabase", "clickup", "grafana", "linear").forEach { slug ->
             assertTrue(real.getValue(slug).paths.none { it.color == black }, slug)
         }
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF25D366), real.getValue("whatsapp").paths.first().color)
+        // WhatsApp is its app icon now: the green square first, green, not black.
+        real.getValue("whatsapp").paths.first().color.let { assertTrue(it.green > 0.7f && it.green > it.red && it.green > it.blue, "$it") }
         // Brands whose mark really is black stay black.
         assertTrue(real.getValue("apple").paths.all { it.color == black })
         real.values.forEach { it.image }

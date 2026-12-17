@@ -20,24 +20,29 @@ import org.jetbrains.compose.resources.ExperimentalResourceApi
  * gilbarbara/logos (CC0) and svgl, made by the logo script into files/color_logos.txt, each fitted
  * to a 24 × 24 box. The logos belong to their owners and only say which service an item is for.
  */
-class Wordmark(val width: Float, val height: Float, val background: Color, internal val paths: List<Part>) {
+class Wordmark(
+    val width: Float, val height: Float, val background: Color, internal val paths: List<Part>,
+    /** A whole app icon (its own rounded square and ground), not a mark to set on a white disc. */
+    val app: Boolean = false,
+) {
     class Part(val color: Color, val alpha: Float, val evenOdd: Boolean, val d: String)
 
     val image: ImageVector by lazy { draw { it } }
 
     /**
-     * The logo for a dark tile: its black and grey parts in white, the way GitHub and Vercel show
-     * theirs on a dark page. Coloured parts keep their colour, however dark (Firebase's deep orange,
-     * PayPal's navy). A logo that already has white in it (a white letter on a black square) is left
-     * alone, or the two would run together.
+     * The logo for a dark tile: its black, grey and very dark navy parts in white, the way GitHub,
+     * Vercel, RuPay and Paytm show theirs on a dark page. Other coloured parts keep their colour
+     * (Firebase's deep orange, Paytm's light blue). A logo that already has white in it (a white
+     * letter on a black square) is left alone, or the two would run together.
      */
     val onDark: ImageVector by lazy {
         val hasLight = paths.any { it.color.luminance() > 0.8f }
         if (hasLight || paths.none { it.color.nearBlack() }) image else draw { if (it.nearBlack()) Color.White else it }
     }
 
-    /** Black or a dark grey, with no colour to speak of. */
-    private fun Color.nearBlack(): Boolean = luminance() < 0.2f && maxOf(red, green, blue) - minOf(red, green, blue) < 0.15f
+    /** Black or a dark grey with no colour to speak of, or a colour so dark it can't be seen on a dark tile. */
+    private fun Color.nearBlack(): Boolean =
+        luminance() < 0.045f || (luminance() < 0.2f && maxOf(red, green, blue) - minOf(red, green, blue) < 0.15f)
 
     /** True when every part is white or near it: nothing of it would show on a light tile. */
     val allLight: Boolean by lazy { paths.all { it.color.luminance() > 0.85f } }
@@ -60,7 +65,10 @@ object Wordmarks {
     /** Every full-colour logo by brand slug, once read; null until then. */
     val all = MutableStateFlow<Map<String, Wordmark>?>(null)
 
-    /** Reads the file: "@slug|width|height|RRGGBB" heads each logo, then "AARRGGBB|evenodd|path" lines. */
+    /**
+     * Reads the file: "@slug|width|height|RRGGBB" heads each logo ("|app" after it for a whole app
+     * icon), then "AARRGGBB|evenodd|path" lines.
+     */
     fun parse(text: String): Map<String, Wordmark> {
         val out = HashMap<String, Wordmark>()
         var slug: String? = null
@@ -68,7 +76,7 @@ object Wordmarks {
         val parts = mutableListOf<Wordmark.Part>()
         fun close() {
             val s = slug ?: return
-            if (parts.isNotEmpty()) out[s] = Wordmark(head[1].toFloat(), head[2].toFloat(), Color(0xFF000000 or head[3].toLong(16)), parts.toList())
+            if (parts.isNotEmpty()) out[s] = Wordmark(head[1].toFloat(), head[2].toFloat(), Color(0xFF000000 or head[3].toLong(16)), parts.toList(), head.getOrNull(4) == "app")
             parts.clear()
         }
         text.lineSequence().forEach { line ->

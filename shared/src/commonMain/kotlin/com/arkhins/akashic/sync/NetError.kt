@@ -8,10 +8,16 @@ package com.arkhins.akashic.sync
  */
 class NetworkException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-/** What to say when a request to [service] threw [e]: the real reason, never just "no connection". */
-fun requestFailed(service: String, e: Throwable): String =
-    if (e is NetworkException) "Couldn't reach $service. ${e.message}"
+/**
+ * What to say when a request to [service] threw [e]: the real reason, never just "no connection".
+ * Work that was stopped (the page it ran for was left, the vault locked) isn't a failure: that goes on
+ * up as it is, so nothing is told about a request nobody is waiting for any more.
+ */
+fun requestFailed(service: String, e: Throwable): String {
+    if (e is kotlinx.coroutines.CancellationException) throw e
+    return if (e is NetworkException) "Couldn't reach $service. ${e.message}"
     else "The request to $service failed: ${e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName ?: "unknown error"}."
+}
 
 /** The usual name of an HTTP status. */
 fun statusName(status: Int): String = when (status) {

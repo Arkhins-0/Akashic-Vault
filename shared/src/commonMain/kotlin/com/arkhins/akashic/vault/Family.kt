@@ -1,0 +1,421 @@
+package com.arkhins.akashic.vault
+
+import kotlinx.serialization.Serializable
+
+/** A day, any part of it left 0 when it isn't known: "1968", "Aug 1968" or "14 Aug 1968". */
+@Serializable
+data class FamilyDate(val year: Int = 0, val month: Int = 0, val day: Int = 0) {
+    val known: Boolean get() = year > 0 || (month in 1..12 && day in 1..31)
+    /** "14 Aug 1968", "Aug 1968", "1968", "14 Aug"; "" when nothing is known. */
+    fun show(): String {
+        val m = if (month in 1..12) Contacts.MONTHS[month - 1] else ""
+        return listOfNotNull(day.takeIf { it in 1..31 && m.isNotEmpty() }?.toString(), m.ifEmpty { null }, year.takeIf { it > 0 }?.toString())
+            .joinToString(" ")
+    }
+}
+
+/** Where the map's square sits on a photo: its left and top edge and its side, each a share of the photo (0 to 1). */
+@Serializable
+data class PhotoSquare(val left: Float = 0f, val top: Float = 0f, val side: Float = 1f)
+
+/** One photo of a person, kept whole whatever its shape, with a caption ("Wedding · 1994"). */
+@Serializable
+data class FamilyPhoto(
+    val id: String = "",
+    val image: Attachment,
+    val caption: String = "",
+    /** The part shown on the map, when this is the photo the map uses. */
+    val square: PhotoSquare? = null,
+)
+
+/**
+ * Someone in the family tree. Brothers and sisters aren't stored: they're the people who share a parent. A person
+ * nobody knows yet ("Velu's 1st son") is kept with [known] off, so the birth order around them stays right.
+ */
+@Serializable
+data class FamilyPerson(
+    val id: String = "",
+    /** Off for "?": no name or photo, yet gender, age, relation and birth order still count. */
+    val known: Boolean = true,
+    val name: String = "",
+    /** "m", "f", "t" (trans), or "" when it isn't known. */
+    val gender: String = "",
+    /** The person the tree is centred on: you. One person has it. */
+    val me: Boolean = false,
+    /** Up to two ids: father and mother, in any order. */
+    val parents: List<String> = emptyList(),
+    val spouses: List<String> = emptyList(),
+    /** 1 for the first child of their parents, 2 for the second…; 0 when not known. */
+    val birthOrder: Int = 0,
+    /** Their place among their husband's or wife's marriages: 1 for the first, 2 for the second; 0 for by when they were added. */
+    val wedOrder: Int = 0,
+    val born: FamilyDate = FamilyDate(),
+    /** The birth year was worked out from "about N years old", so ages show with a "~". */
+    val bornAbout: Boolean = false,
+    val died: Boolean = false,
+    val diedOn: FamilyDate = FamilyDate(),
+    /** The contact this person is, for call and chat. */
+    val contactId: String = "",
+    val photos: List<FamilyPhoto> = emptyList(),
+    /** The words for how they're related, set by hand; blank means worked out. */
+    val relationEn: String = "",
+    val relationTa: String = "",
+    val notes: String = "",
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0,
+) {
+    /** The name, or "Unknown" for a "?". */
+    val shown: String get() = if (known) name.ifBlank { "No name" } else "Unknown"
+    /** The photo the map shows: the one with a square, else the first. */
+    val mapPhoto: FamilyPhoto? get() = photos.firstOrNull { it.square != null } ?: photos.firstOrNull()
+}
+
+/** How someone is related to you, in English and Tamil: the word, and the path it comes from. */
+data class Relation(
+    /** "Uncle". */
+    val en: String,
+    /** "Periyappa". */
+    val ta: String,
+    /** "Father's elder brother"; the same as [en] for one step. */
+    val pathEn: String,
+    /** "Appa's anna". */
+    val pathTa: String,
+    val side: FamilySide,
+    /** The steps from you: U up to a parent, D down to a child, S to a spouse, B to a brother or sister. */
+    val steps: String,
+)
+
+enum class FamilySide { YOU, FATHER, MOTHER, SPOUSE, CHILDREN, OTHER }
+
+object Family {
+    /** Each person's father and mother, children, spouses and brothers and sisters, looked up once. */
+    class Index(val people: List<FamilyPerson>) {
+        val byId: Map<String, FamilyPerson> = people.associateBy { it.id }
+        val children: Map<String, List<FamilyPerson>> = buildMap<String, MutableList<FamilyPerson>> {
+            for (p in people) for (parent in p.parents.distinct()) getOrPut(parent) { mutableListOf() } += p
+        }.mapValues { (_, kids) -> inOrder(kids) }
+        val spouses: Map<String, List<String>> = buildMap<String, MutableSet<String>> {
+            for (p in people) for (s in p.spouses) if (s != p.id && s in byId.keys) {
+                getOrPut(p.id) { linkedSetOf() } += s
+                getOrPut(s) { linkedSetOf() } += p.id
+            }
+        }.mapValues { it.value.toList() }
+
+        fun parents(p: FamilyPerson): List<FamilyPerson> = p.parents.mapNotNull { byId[it] }
+        fun childrenOf(id: String): List<FamilyPerson> = children[id].orEmpty()
+        fun spousesOf(id: String): List<FamilyPerson> = spouses[id].orEmpty().mapNotNull { byId[it] }
+        /** [id]'s husbands or wives in order of marriage: the order set, else when they were added. */
+        fun marriages(id: String): List<FamilyPerson> =
+            spousesOf(id).sortedWith(compareBy<FamilyPerson> { if (it.wedOrder > 0) it.wedOrder else Int.MAX_VALUE }.thenBy { it.createdAt })
+        /** Brothers and sisters, by birth order: anyone sharing a parent. */
+        fun siblings(p: FamilyPerson): List<FamilyPerson> =
+            inOrder(p.parents.flatMap { childrenOf(it) }.distinctBy { it.id }.filter { it.id != p.id })
+        /** The children of two parents together (or one parent alone), in birth order. */
+        fun childrenOf(parents: Collection<String>): List<FamilyPerson> {
+            val set = parents.toSet()
+            return inOrder(people.filter { it.parents.isNotEmpty() && it.parents.toSet() == set })
+        }
+    }
+
+    /** "2nd wife", "1st husband": where someone married more than once, which marriage this one is. */
+    fun marriageTag(index: Index, p: FamilyPerson): String? {
+        for (s in index.spousesOf(p.id)) {
+            val all = index.marriages(s.id)
+            if (all.size >= 2) return ordinal(all.indexOfFirst { it.id == p.id } + 1) + " " + when (p.gender) { "m" -> "husband"; "f" -> "wife"; else -> "spouse" }
+        }
+        return null
+    }
+
+    private val byBirth = compareBy<FamilyPerson> { if (it.born.year > 0) it.born.year * 10000 + it.born.month * 100 + it.born.day else Int.MAX_VALUE }.thenBy { it.createdAt }
+
+    /**
+     * Each child's place in the line: their birth order, and for one whose order isn't known yet a place nobody
+     * holds (they're one of those), the earliest born first. 0 when there's no place to give them.
+     */
+    fun seats(kids: List<FamilyPerson>): Map<String, Int> {
+        val taken = kids.map { it.birthOrder }.filter { it > 0 }.toSet()
+        val unplaced = kids.filter { it.birthOrder <= 0 }.sortedWith(byBirth).map { it.id }
+        if (unplaced.isEmpty() || taken.isEmpty()) return kids.associate { it.id to it.birthOrder.coerceAtLeast(0) }
+        val open = (1..taken.max()).filter { it !in taken }.takeLast(unplaced.size)
+        return kids.associate { k -> k.id to if (k.birthOrder > 0) k.birthOrder else open.getOrNull(unplaced.indexOf(k.id)) ?: 0 }
+    }
+
+    /** Children in birth order: the number when set, an open place when it isn't, else by when they were born. */
+    fun inOrder(kids: List<FamilyPerson>): List<FamilyPerson> {
+        val seat = seats(kids)
+        return kids.sortedWith(compareBy<FamilyPerson> { seat[it.id]?.takeIf { s -> s > 0 } ?: Int.MAX_VALUE }.then(byBirth))
+    }
+
+    /** "1st", "2nd", "3rd", "4th", "11th", "21st". */
+    fun ordinal(n: Int): String {
+        val suffix = if (n % 100 in 11..13) "th" else when (n % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }
+        return "$n$suffix"
+    }
+
+    /** The letter on the map: "M", "F", "T", or "" when not known. */
+    fun genderLetter(g: String): String = when (g) { "m" -> "M"; "f" -> "F"; "t" -> "T"; else -> "" }
+
+    /** Their age today ([today] is year, month, day), or at their death; null when the birth year isn't known. */
+    fun age(p: FamilyPerson, today: IntArray): Int? {
+        if (p.born.year <= 0) return null
+        val end = if (p.died) p.diedOn.takeIf { it.year > 0 } ?: return null else FamilyDate(today[0], today[1], today[2])
+        var years = end.year - p.born.year
+        if (p.born.month in 1..12 && end.month in 1..12) {
+            val before = end.month < p.born.month || (end.month == p.born.month && p.born.day in 1..31 && end.day in 1..31 && end.day < p.born.day)
+            if (before) years--
+        }
+        return years.coerceAtLeast(0)
+    }
+
+    /** The tag on a photo's corner: "58M", "~68M", "†53M", "†", "M", or "". */
+    fun tag(p: FamilyPerson, today: IntArray): String {
+        val age = age(p, today)
+        val number = when {
+            age == null -> ""
+            p.bornAbout && !p.died -> "~$age"
+            else -> "$age"
+        }
+        return (if (p.died) "†" else "") + number + genderLetter(p.gender)
+    }
+
+    /** "About [age] in [year]" kept as a birth year, so the age goes up by itself each year. */
+    fun bornFromAge(age: Int, thisYear: Int): FamilyDate = FamilyDate(year = (thisYear - age).coerceAtLeast(1))
+
+    /** "Velu's 1st son", "Meena's daughter", or "" without a parent. */
+    fun childLine(index: Index, p: FamilyPerson): String {
+        val parents = index.parents(p)
+        if (parents.isEmpty()) return ""
+        val kind = when (p.gender) { "m" -> "son"; "f" -> "daughter"; else -> "child" }
+        val order = if (p.birthOrder > 0) ordinal(p.birthOrder) + " " else ""
+        // Named after a parent who has a name; with only "?" parents it's just "4th son".
+        val named = parents.filter { it.known && it.name.isNotBlank() }
+        val parent = named.firstOrNull { it.gender == "m" } ?: named.firstOrNull() ?: return "$order$kind".replaceFirstChar { it.uppercase() }
+        return "${parent.shown}'s $order$kind"
+    }
+
+    /**
+     * The birth-order places among [parents]' children, 1 to [upTo], that nobody fills yet: adding the 3rd son
+     * leaves 1 and 2 open, and each becomes a "?" so the order stays right.
+     */
+    fun gaps(index: Index, parents: Collection<String>, upTo: Int, except: String? = null): List<Int> {
+        val taken = index.childrenOf(parents).filter { it.id != except }.map { it.birthOrder }.toSet()
+        return (1..upTo).filter { it !in taken }
+    }
+
+    /** One unknown child per place in [orders], ready to save. */
+    fun placeholders(parents: List<String>, orders: List<Int>, newId: () -> String, now: Long): List<FamilyPerson> =
+        orders.map { FamilyPerson(id = newId(), known = false, parents = parents, birthOrder = it, createdAt = now, updatedAt = now) }
+
+    /** You, your parents and theirs up the tree, your spouses, children and theirs down it: the line drawn in colour. */
+    fun myLine(index: Index): Set<String> {
+        val me = index.people.firstOrNull { it.me } ?: return emptySet()
+        val out = mutableSetOf(me.id)
+        val up = ArrayDeque(listOf(me))
+        while (up.isNotEmpty()) for (parent in index.parents(up.removeFirst())) if (out.add(parent.id)) up += parent
+        val down = ArrayDeque(listOf(me.id))
+        while (down.isNotEmpty()) for (kid in index.childrenOf(down.removeFirst())) if (out.add(kid.id)) down += kid.id
+        index.spousesOf(me.id).forEach { out += it.id }
+        return out
+    }
+
+    /** Is [a] older than [b]? Birth order first when they share parents, then the dates; null when nobody knows. */
+    fun elder(a: FamilyPerson, b: FamilyPerson): Boolean? {
+        if (a.birthOrder > 0 && b.birthOrder > 0 && a.parents.any { it in b.parents } && a.birthOrder != b.birthOrder) return a.birthOrder < b.birthOrder
+        if (a.born.year > 0 && b.born.year > 0) {
+            if (a.born.year != b.born.year) return a.born.year < b.born.year
+            if (a.born.month > 0 && b.born.month > 0 && a.born.month != b.born.month) return a.born.month < b.born.month
+            if (a.born.month == b.born.month && a.born.day > 0 && b.born.day > 0 && a.born.day != b.born.day) return a.born.day < b.born.day
+        }
+        return null
+    }
+
+    private class Hop(val step: Char, val from: FamilyPerson, val to: FamilyPerson)
+
+    /** The shortest way from you to [id]: up to parents, across to brothers, sisters and spouses, down to children. */
+    private fun path(index: Index, id: String): List<Hop>? {
+        val me = index.people.firstOrNull { it.me } ?: return null
+        if (id == me.id) return emptyList()
+        val came = mutableMapOf<String, Hop?>(me.id to null)
+        val queue = ArrayDeque(listOf(me))
+        while (queue.isNotEmpty()) {
+            val p = queue.removeFirst()
+            val next = index.parents(p).map { Hop('U', p, it) } + index.siblings(p).map { Hop('B', p, it) } +
+                index.spousesOf(p.id).map { Hop('S', p, it) } + index.childrenOf(p.id).map { Hop('D', p, it) }
+            for (h in next) {
+                if (h.to.id in came) continue
+                came[h.to.id] = h
+                if (h.to.id == id) {
+                    val hops = mutableListOf<Hop>()
+                    var at: Hop? = h
+                    while (at != null) { hops += at; at = came[at.from.id] }
+                    return hops.reversed()
+                }
+                queue += h.to
+            }
+        }
+        return null
+    }
+
+    /** How [id] is related to you, worked out from the tree; null when there's no you or no way to them. */
+    fun relation(index: Index, id: String): Relation? {
+        val hops = path(index, id) ?: return null
+        val steps = hops.joinToString("") { it.step.toString() }
+        val target = index.byId[id] ?: return null
+        val me = index.people.firstOrNull { it.me } ?: return null
+        val side = when {
+            hops.isEmpty() -> FamilySide.YOU
+            steps[0] == 'U' -> when (hops[0].to.gender) { "m" -> FamilySide.FATHER; "f" -> FamilySide.MOTHER; else -> FamilySide.OTHER }
+            steps[0] == 'S' -> FamilySide.SPOUSE
+            steps[0] == 'D' -> FamilySide.CHILDREN
+            else -> FamilySide.OTHER
+        }
+        val pathEn = hops.mapIndexed { i, h -> wordEn(h).let { if (i == 0) it.replaceFirstChar { c -> c.uppercase() } else it } }.joinToString("'s ")
+        val pathTa = hops.mapIndexed { i, h -> wordTa(h).let { if (i == 0) it else it.lowercase() } }.joinToString("'s ")
+        // A parent's husband or wife is a step-parent only when the other parent is someone else who is known.
+        val step = steps != "US" || index.parents(me).count { !FamilyEdits.bare(it) } >= 2
+        val en = (if (step) titleEn(steps, hops, target) else null) ?: spell(steps, hops, pathEn.ifEmpty { "You" }, { s, h -> titleEn(s, h, h.last().to) }, ::wordEn)
+        val ta = titleTa(steps, hops, target, me) ?: spell(steps, hops, pathTa.ifEmpty { "Neenga" }, { s, h -> titleTa(s, h, h.last().to, me) }) { wordTa(it).lowercase() }
+        return Relation(if (hops.isEmpty()) "You" else en, if (hops.isEmpty()) "Neenga" else ta, pathEn.ifEmpty { "You" }, pathTa.ifEmpty { "Neenga" }, side, steps)
+    }
+
+    /**
+     * Someone there's no one word for: the longest start of the way to them that has a word, then the rest
+     * step by step. "Grandfather's wife", not "Father's father's wife".
+     */
+    private fun spell(steps: String, hops: List<Hop>, whole: String, title: (String, List<Hop>) -> String?, word: (Hop) -> String): String {
+        for (n in steps.length - 1 downTo 2) {
+            val start = title(steps.take(n), hops.take(n)) ?: continue
+            return (listOf(start) + hops.drop(n).map(word)).joinToString("'s ")
+        }
+        return whole
+    }
+
+    /** The words shown for [p]: theirs set by hand when there are any, else worked out. */
+    fun words(p: FamilyPerson, worked: Relation?, tamil: Boolean): String =
+        if (tamil) p.relationTa.ifBlank { worked?.ta.orEmpty() } else p.relationEn.ifBlank { worked?.en.orEmpty() }
+
+    private fun g(p: FamilyPerson, m: String, f: String, n: String) = when (p.gender) { "m" -> m; "f" -> f; else -> n }
+
+    private fun wordEn(h: Hop): String = when (h.step) {
+        'U' -> g(h.to, "father", "mother", "parent")
+        'D' -> g(h.to, "son", "daughter", "child")
+        'S' -> g(h.to, "husband", "wife", "spouse")
+        else -> when (elder(h.to, h.from)) { true -> "elder "; false -> "younger "; null -> "" } + g(h.to, "brother", "sister", "sibling")
+    }
+
+    private fun wordTa(h: Hop): String = when (h.step) {
+        'U' -> g(h.to, "Appa", "Amma", "Petror")
+        'D' -> g(h.to, "Magan", "Magal", "Pillai")
+        'S' -> g(h.to, "Kanavar", "Manaivi", "Thunai")
+        else -> sibTa(h.to, elder(h.to, h.from))
+    }
+
+    private fun sibTa(p: FamilyPerson, elder: Boolean?): String = when (p.gender) {
+        "m" -> when (elder) { true -> "Anna"; false -> "Thambi"; null -> "Sagodharan" }
+        "f" -> when (elder) { true -> "Akka"; false -> "Thangai"; null -> "Sagodhari" }
+        else -> "Udanpirappu"
+    }
+
+    private fun greats(n: Int) = "Great-".repeat((n - 2).coerceAtLeast(0))
+
+    private fun titleEn(steps: String, hops: List<Hop>, t: FamilyPerson): String? {
+        if (steps.isNotEmpty() && steps.all { it == 'U' }) return when (steps.length) {
+            1 -> g(t, "Father", "Mother", "Parent")
+            else -> greats(steps.length) + g(t, "Grandfather", "Grandmother", "Grandparent").let { if (steps.length > 2) it.lowercase() else it }
+        }
+        if (steps.isNotEmpty() && steps.all { it == 'D' }) return when (steps.length) {
+            1 -> g(t, "Son", "Daughter", "Child")
+            else -> greats(steps.length) + g(t, "Grandson", "Granddaughter", "Grandchild").let { if (steps.length > 2) it.lowercase() else it }
+        }
+        return when (steps) {
+            "S" -> g(t, "Husband", "Wife", "Spouse")
+            "B" -> g(t, "Brother", "Sister", "Sibling")
+            "UB", "UBS" -> g(t, "Uncle", "Aunt", "Parent's sibling")
+            "UUB", "UUBS" -> g(t, "Grand-uncle", "Grand-aunt", "Grand-relative")
+            "UBD" -> "Cousin"
+            "UBDS" -> "Cousin-in-law"
+            "UBDD" -> g(t, "Cousin's son", "Cousin's daughter", "Cousin's child")
+            "BD", "SBD" -> g(t, "Nephew", "Niece", "Sibling's child")
+            "BDD" -> g(t, "Grand-nephew", "Grand-niece", "Sibling's grandchild")
+            "BS", "SB" -> g(t, "Brother-in-law", "Sister-in-law", "Sibling-in-law")
+            "SBS" -> g(t, "Co-brother", "Co-sister", "Co-sibling-in-law")
+            "SU" -> g(t, "Father-in-law", "Mother-in-law", "Parent-in-law")
+            "SUU" -> g(t, "Grandfather-in-law", "Grandmother-in-law", "Grandparent-in-law")
+            "DS" -> g(t, "Son-in-law", "Daughter-in-law", "Child-in-law")
+            "SD" -> g(t, "Stepson", "Stepdaughter", "Stepchild")
+            "US" -> g(t, "Stepfather", "Stepmother", "Step-parent")
+            "BDS" -> g(t, "Nephew-in-law", "Niece-in-law", "Sibling's child-in-law")
+            else -> null
+        }
+    }
+
+    private fun titleTa(steps: String, hops: List<Hop>, t: FamilyPerson, me: FamilyPerson): String? {
+        val sideMale = hops.firstOrNull()?.to?.gender == "m"
+        return when (steps) {
+            "U" -> g(t, "Appa", "Amma", "Petror")
+            "UU" -> g(t, "Thatha", "Paati", "Thatha/Paati")
+            "UUU" -> g(t, "Kollu thatha", "Kollu paati", "Kollu thatha/paati")
+            "D" -> g(t, "Magan", "Magal", "Pillai")
+            "DD" -> g(t, "Peran", "Pethi", "Peran/Pethi")
+            "DDD" -> g(t, "Kollu peran", "Kollu pethi", "Kollu peran/pethi")
+            "S" -> g(t, "Kanavar", "Manaivi", "Thunai")
+            "B" -> sibTa(t, elder(t, me)).takeIf { t.gender == "m" || t.gender == "f" }
+            "UB" -> {
+                val parent = hops[0].to
+                val older = elder(t, parent)
+                when {
+                    sideMale && t.gender == "m" -> when (older) { true -> "Periyappa"; false -> "Chithappa"; null -> null }
+                    sideMale && t.gender == "f" -> "Athai"
+                    !sideMale && parent.gender == "f" && t.gender == "m" -> "Mama"
+                    !sideMale && parent.gender == "f" && t.gender == "f" -> when (older) { true -> "Periyamma"; false -> "Chithi"; null -> null }
+                    else -> null
+                }
+            }
+            "UBS" -> {
+                val parent = hops[0].to
+                val sib = hops[1].to
+                val older = elder(sib, parent)
+                when {
+                    sideMale && sib.gender == "m" -> when (older) { true -> "Periyamma"; false -> "Chithi"; null -> null }
+                    sideMale && sib.gender == "f" -> "Mama"
+                    parent.gender == "f" && sib.gender == "m" -> "Athai"
+                    parent.gender == "f" && sib.gender == "f" -> when (older) { true -> "Periyappa"; false -> "Chithappa"; null -> null }
+                    else -> null
+                }
+            }
+            "UBD" -> {
+                val parent = hops[0].to
+                val sib = hops[1].to
+                // Father's brother's and mother's sister's children are called brother and sister; the others are cross cousins.
+                val parallel = parent.gender.isNotEmpty() && parent.gender == sib.gender
+                if (parallel) sibTa(t, elder(t, me)).takeIf { t.gender == "m" || t.gender == "f" }
+                else g(t, "Machan", "Machini", "Machan/Machini")
+            }
+            "UUB" -> g(t, "Thatha", "Paati", "Thatha/Paati")
+            "BD", "SBD" -> g(t, "Marumagan", "Marumagal", "Marumagan/Marumagal")
+            "BS" -> {
+                val sib = hops[0].to
+                val older = elder(sib, me)
+                when {
+                    sib.gender == "m" && older == true -> "Anni"
+                    sib.gender == "f" && older == true -> "Mama"
+                    sib.gender == "f" && older == false -> "Machan"
+                    else -> null
+                }
+            }
+            "SB" -> {
+                val spouse = hops[0].to
+                when {
+                    t.gender == "m" -> "Machan"
+                    t.gender == "f" && spouse.gender == "m" -> "Naathanaar"
+                    t.gender == "f" -> "Machini"
+                    else -> null
+                }
+            }
+            "SU" -> g(t, "Maamanaar", "Maamiyaar", "Maamanaar/Maamiyaar")
+            "DS" -> g(t, "Maappillai", "Marumagal", "Maappillai/Marumagal")
+            "US" -> g(t, "Chithappa", "Chithi", "Chithappa/Chithi")
+            else -> null
+        }
+    }
+}

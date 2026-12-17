@@ -24,8 +24,10 @@ data class UpiAppItem(
     val app: String = "",
     /** Your own name for it ("Mum's PhonePe"); blank shows the app. */
     val name: String = "",
-    /** The name payers see. */
+    /** The name payers see: the one the app shows them, often shortened. */
     val holder: String = "",
+    /** The banking name: the name on the bank account behind it, which can differ from [holder]. */
+    val bankName: String = "",
     /** The mobile number the app is registered on: its SIM has to be in the phone. */
     val phone: String = "",
     /** The account the app is signed in with, like the Google account of Google Pay. */

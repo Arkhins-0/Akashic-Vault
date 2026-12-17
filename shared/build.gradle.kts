@@ -39,6 +39,8 @@ kotlin {
                 implementation("org.bouncycastle:bcpkix-jdk18on:1.79")
                 // Reads a QR code on the desktop, and draws one to pay a UPI ID on both.
                 implementation("com.google.zxing:core:3.5.3")
+                // Opens the JPEG 2000 photo inside an Aadhaar Secure QR (pure Java, Apache 2.0); only its decoder is used.
+                implementation("edu.ucar:jj2000:5.2")
             }
         }
         val androidMain by getting {
@@ -64,6 +66,8 @@ kotlin {
             dependsOn(jvmShared)
             dependencies {
                 implementation(compose.desktop.common)
+                // Draws a kept PDF's pages for the A4 copies; Android has its own PDF reader.
+                implementation("org.apache.pdfbox:pdfbox:3.0.3")
             }
         }
         val desktopTest by getting {

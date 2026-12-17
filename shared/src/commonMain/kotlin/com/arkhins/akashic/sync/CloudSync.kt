@@ -34,6 +34,7 @@ class CloudSync(private val vault: Vault, private val account: Account, private 
         val c = cloud ?: return@withLock
         val uid = account.verifiedUid()
         if (uid == null) { _state.value = SyncState.Off; return@withLock }
+        val before = _state.value
         _state.value = SyncState.Working
         _state.value = try {
             val token = account.idToken() ?: throw CloudException("You were signed out. Sign in again.")
@@ -49,6 +50,10 @@ class CloudSync(private val vault: Vault, private val account: Account, private 
                     SyncState.Synced(nowMillis())
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Stopped half way: not a failure. It says what it said before, and the next sync finishes the job.
+            _state.value = if (before is SyncState.Working) SyncState.Off else before
+            throw e
         } catch (e: CloudException) {
             SyncState.Failed(e.message ?: "Sync failed.")
         } catch (e: AuthException) {

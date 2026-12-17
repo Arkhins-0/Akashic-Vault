@@ -25,7 +25,9 @@ class CloudException(message: String) : Exception(message)
  *   vaults/{uid}               chunks, updatedAt, device, size
  *   vaults/{uid}/chunks/{n}    data: one piece of the file (documents hold up to 1 MiB)
  *
- * Every read and write is one batchGet or commit call, so a copy is always written whole.
+ * A copy goes up in commits of at most [PER_COMMIT] pieces (Firestore takes 10 MiB a request),
+ * the record with its size last, so a reader that comes in between sees the size disagree and
+ * waits for the next sync instead of reading half of each.
  */
 class CloudVault(private val app: FirebaseApp, private val http: Http) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -39,16 +41,37 @@ class CloudVault(private val app: FirebaseApp, private val http: Http) {
         val meta = batchGet(listOf(metaName(uid)), idToken).firstOrNull() ?: return null
         val chunks = meta.int("chunks").toInt()
         val parts = batchGet((0 until chunks).map { chunkName(uid, it) }, idToken)
-        if (parts.size != chunks || parts.any { it == null }) throw CloudException("The cloud copy is incomplete. Sync again.")
-        return CloudCopy(parts.joinToString("") { it!!.str("data") }, meta.int("updatedAt"), meta.str("device"), chunks)
+        if (parts.size != chunks || parts.any { it == null }) throw CloudException("The cloud copy is incomplete. Sync tries again by itself.")
+        val text = parts.joinToString("") { it!!.str("data") }
+        val size = meta.int("size")
+        if (size > 0 && text.length.toLong() != size) throw CloudException("The cloud copy is being sent from another device right now. Sync tries again by itself.")
+        return CloudCopy(text, meta.int("updatedAt"), meta.str("device"), chunks)
     }
 
-    /** Replaces the cloud copy with [text] in one commit, removing pieces the old copy had beyond the new ones. */
+    /**
+     * Replaces the cloud copy with [text], removing pieces the old copy had beyond the new ones. Big
+     * vaults go in several commits; the last one carries the record that says how big the copy is.
+     */
     suspend fun write(uid: String, idToken: String, text: String, device: String, updatedAt: Long, oldChunks: Int) {
         val pieces = text.chunked(CHUNK)
+        val groups = pieces.withIndex().toList().chunked(PER_COMMIT)
+        groups.dropLast(1).forEach { group ->
+            call("$root:commit", buildJsonObject {
+                putJsonArray("writes") {
+                    group.forEach { (i, piece) ->
+                        addJsonObject {
+                            putJsonObject("update") {
+                                put("name", chunkName(uid, i))
+                                putJsonObject("fields") { putJsonObject("data") { put("stringValue", piece) } }
+                            }
+                        }
+                    }
+                }
+            }, idToken)
+        }
         val body = buildJsonObject {
             putJsonArray("writes") {
-                pieces.forEachIndexed { i, piece ->
+                groups.lastOrNull().orEmpty().forEach { (i, piece) ->
                     addJsonObject {
                         putJsonObject("update") {
                             put("name", chunkName(uid, i))
@@ -125,5 +148,7 @@ class CloudVault(private val app: FirebaseApp, private val http: Http) {
     companion object {
         /** Characters per piece: well under Firestore's 1 MiB per document. */
         const val CHUNK = 800_000
+        /** Pieces per commit: 8 of them stay well under Firestore's 10 MiB a request. */
+        const val PER_COMMIT = 8
     }
 }

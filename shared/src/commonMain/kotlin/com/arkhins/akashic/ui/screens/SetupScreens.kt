@@ -52,6 +52,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -326,8 +327,18 @@ fun RecoveryCodeShown(
     onDone: () -> Unit,
 ) {
     var saved by remember { mutableStateOf(false) }
+    var sheetSaved by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    fun saveSheet() {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        val account = (state.account.state.value as? com.arkhins.akashic.sync.AccountState.SignedIn)?.email.orEmpty()
+        val page = com.arkhins.akashic.vault.EmergencyKit.page(code, com.arkhins.akashic.keystore.formatDate(com.arkhins.akashic.platform.nowMillis()), account)
+        state.platform.saveTextFile("akashic-emergency-sheet.html", page) { ok ->
+            if (ok) sheetSaved = true
+            state.say(scope, if (ok) "Emergency sheet saved. Open it to print" else "The sheet wasn't saved")
+        }
+    }
     fun copy() {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         state.platform.clipboard.copySecret(code, clearAfterMillis = 60_000)
@@ -353,6 +364,10 @@ fun RecoveryCodeShown(
             }
             SectionAction(Icons.Rounded.ContentCopy, "Copy code", Tint.RECOVERY) { copy() }
         }
-        Group { row { FormToggle(Icons.Rounded.CheckCircle, Tint.RECOVERY, "I saved it somewhere safe", saved) { saved = it } } }
+        Group {
+            row { com.arkhins.akashic.ui.components.LinkRow(androidx.compose.material.icons.Icons.Rounded.Print, Tint.RECOVERY, "Emergency sheet", "A page to print: the code and the way back in") { saveSheet() } }
+            row { FormToggle(Icons.Rounded.CheckCircle, Tint.RECOVERY, "I saved it somewhere safe", saved) { saved = it } }
+        }
+        if (sheetSaved) com.arkhins.akashic.ui.components.SoftNote("The saved file holds the code in plain text. Print it, then delete the file.", Tint.API, androidx.compose.material.icons.Icons.Rounded.WarningAmber)
     }
 }

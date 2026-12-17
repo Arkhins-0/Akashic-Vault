@@ -141,6 +141,7 @@ object Sites {
             notes = same.map { it.notes.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n\n"),
             iconId = keep.iconId.ifBlank { same.firstOrNull { it.iconId.isNotBlank() }?.iconId.orEmpty() },
             passkey = same.any { it.passkey },
+            passkeys = same.flatMap { it.passkeys }.distinctBy { it.credentialId },
         )
     }
 }

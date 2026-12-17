@@ -1,5 +1,6 @@
 package com.arkhins.akashic.ui.components
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
@@ -278,6 +279,9 @@ fun BrandLogo(logo: Logo, name: String, size: Dp, tint: Tint, shape: Shape = Cir
     }
 }
 
+/** Brands drawn white on their own colour in dark mode, as they show themselves on dark pages. */
+private val WHITE_ON_OWN_IN_DARK = setOf("visa")
+
 /**
  * [brand] on a white disc, like the service's own app icon: the logo in its own colours when the
  * app carries it (Google's four-colour G), else the one-colour mark in the brand's colour.
@@ -285,12 +289,25 @@ fun BrandLogo(logo: Logo, name: String, size: Dp, tint: Tint, shape: Shape = Cir
 @Composable
 fun BrandDisc(brand: Brand, size: Dp, shape: Shape = CircleShape) {
     val full = rememberColorLogo(brand)
-    val mark = brand.color.let { if (it.luminance() > 0.75f) androidx.compose.ui.graphics.lerp(it, Color.Black, 0.35f) else it }
-    Box(Modifier.size(size).clip(shape).background(Color.White), contentAlignment = Alignment.Center) {
+    // In dark mode a brand that shows itself white on its own colour (Visa) does so here too.
+    val own = isDark() && full == null && brand.slug in WHITE_ON_OWN_IN_DARK
+    val mark = if (own) Color.White else brand.color.let { if (it.luminance() > 0.75f) androidx.compose.ui.graphics.lerp(it, Color.Black, 0.35f) else it }
+    Box(Modifier.size(size).clip(shape).background(if (own) brand.color else Color.White), contentAlignment = Alignment.Center) {
+        // An app's own icon fills the disc, as the app shows on a phone's home screen.
+        if (full != null && full.app) Image(full.image, null, Modifier.fillMaxSize())
         // A wide logo (a bank's name beside its mark) gets the disc's width, or it would be too small to read.
-        if (full != null && full.ratio > 1.3f) Image(full.image, null, Modifier.width(size * 0.8f).height(size * 0.8f / full.ratio))
+        else if (full != null && full.ratio > 1.3f) Image(full.image, null, Modifier.width(size * 0.8f).height(size * 0.8f / full.ratio))
         else if (full != null) Image(full.image, null, Modifier.size(size * 0.58f))
-        else Icon(brand.icon, null, Modifier.size(size * 0.52f), tint = mark)
+        else {
+            // The one-colour mark cut to its edges and fitted inside the disc: wide ones get its width.
+            val fit = brand.fitted
+            if (fit == null) Icon(brand.icon, null, Modifier.size(size * 0.52f), tint = mark)
+            else {
+                val r = fit.second
+                val w = androidx.compose.ui.unit.min(size * (0.82f * r / kotlin.math.sqrt(1f + r * r)), size * (0.58f * r))
+                Icon(fit.first, null, Modifier.size(w, w / r), tint = mark)
+            }
+        }
     }
 }
 

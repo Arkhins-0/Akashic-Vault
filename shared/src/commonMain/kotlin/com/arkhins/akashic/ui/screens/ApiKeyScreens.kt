@@ -402,6 +402,7 @@ fun ApiKeyEditScreen(state: AppState, id: String?, projectIdArg: String = "", ki
                 FormField(
                     Icons.Rounded.Event, Tint.API, expiresAt?.takeIf { it > 0 }?.let { "Expires · ${formatDate(it)}" } ?: "Expires", expires, { expires = it.trim() }, "2027-03-31, or empty",
                     error = if (expiresAt == null) "Use year-month-day, like 2027-03-31" else null, keyboardType = KeyboardType.Number,
+                    trailing = { com.arkhins.akashic.ui.components.DatePickButton(expiresAt ?: 0L, Tint.API, "expiry date") { expires = isoDate(it) } },
                 )
             }
         }

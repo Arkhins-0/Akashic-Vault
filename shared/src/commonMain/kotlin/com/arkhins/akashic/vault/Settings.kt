@@ -103,6 +103,39 @@ data class AppSettings(
     val tapHaptics: Boolean = true,
     /** A pulse when a hold copies or opens something. */
     val holdHaptics: Boolean = true,
+    /** Autofill offers and fills logins while the vault is locked, from a copy sealed in the device's keystore. */
+    val fillWhileLocked: Boolean = true,
+    /** Filling while locked asks for a fingerprint (or the device's PIN) first. */
+    val fillFingerprint: Boolean = true,
+    /**
+     * Sections of the vault turned off in What Akashic keeps ("money", "dev", "ids", "vehicles"): their
+     * tiles, adds and search go away. Only an empty section can be turned off.
+     */
+    val sectionsOff: List<String> = emptyList(),
+    /** How a card's two sides sit on an A4 copy: "side", "stacked" or "details" (SidesLayout). */
+    val printLayout: String = "",
+    /** The cards page's order: a [com.arkhins.akashic.vault.CardSort] id. */
+    val cardSort: String = "added",
+    /** How often each kind (a Category id) was opened: the Vault tab's big tiles go to the most opened. */
+    val kindOpens: Map<String, Int> = emptyMap(),
+    /** The country code a contact's number gets when it's typed without one: "91" is India. */
+    val contactCountry: String = "91",
+    /** The chat app a contact's chat button opens: "whatsapp" or "telegram". */
+    val contactChat: String = "whatsapp",
+    /** The words the family tree uses for relations: "en", "ta" (Tamil) or "both". */
+    val familyWords: String = "en",
+    /** Whether Akashic reminds you of birthdays. */
+    val birthdayReminders: Boolean = false,
+    /** The days before a birthday it reminds you: 0 is the day itself. */
+    val birthdayDays: List<Int> = listOf(0, 1, 7),
+    /** The minute of the day the reminders come at: 540 is 9:00. */
+    val birthdayAt: Int = 540,
+    /** Whether anniversaries are reminded too. */
+    val birthdayAnniversaries: Boolean = false,
+    /** Whether a reminder shows the name while the vault is locked. */
+    val birthdayNames: Boolean = true,
+    /** The day (yyyy-mm-dd) the reminders were last given, so each day's come once. */
+    val birthdayToldOn: String = "",
 )
 
 class SettingsStore(private val files: FileStore) {

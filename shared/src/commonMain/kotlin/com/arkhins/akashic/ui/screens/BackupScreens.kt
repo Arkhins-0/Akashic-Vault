@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -158,6 +160,14 @@ fun BackupScreen(state: AppState) {
                 GridTile(Icons.Rounded.FolderOpen, Tint.LOGIN, "Add from backup", "An .akashic file") { result = null; pickRequest++ },
                 GridTile(Icons.Rounded.FileDownload, Tint.API, "Export JSON", "Not encrypted") { confirmExport = true },
                 GridTile(Icons.Rounded.CloudSync, Tint.CLOUD, "Sync", "Across devices") { state.push(Screen.Account) },
+            ),
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        Section("Move to another app")
+        TileGrid(
+            listOf(
+                GridTile(Icons.Rounded.Password, Tint.LOGIN, "Export passwords", "Chrome, Edge, Firefox…") { state.push(Screen.ExportPasswords) },
+                GridTile(Icons.Rounded.Shield, Tint.CODE, "Export codes", "Google, Microsoft, Aegis…") { state.push(Screen.ExportCodes) },
             ),
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )

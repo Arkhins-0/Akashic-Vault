@@ -54,7 +54,7 @@ object Codec {
         if (v.isEmpty()) return CodecResult()
         return when (kind) {
             CodecKind.BASE64, CodecKind.BASE64_URL -> base64(v)?.let { bytesResult(it) } ?: CodecResult(error = "Not valid ${kind.label}")
-            CodecKind.HEX -> unhex(v)?.let { bytesResult(it) } ?: CodecResult(error = "Not valid hex")
+            CodecKind.HEX -> unhex(v)?.let { bytesResult(it, fromHex = true) } ?: CodecResult(error = "Not valid hex")
             CodecKind.URL -> urlDecode(input)?.let { CodecResult(it) } ?: CodecResult(error = "A % isn't followed by two hex digits")
             CodecKind.JWT -> jwt(v)
             CodecKind.HTML -> CodecResult(htmlDecode(input))
@@ -114,10 +114,27 @@ object Codec {
         return ByteArray(s.length / 8) { i -> s.substring(i * 8, i * 8 + 8).toInt(2).toByte() }
     }
 
-    /** Bytes as text when they are text, otherwise as hex with a note. */
-    private fun bytesResult(bytes: ByteArray): CodecResult {
-        val text = textOrNull(bytes) ?: return CodecResult(hex(bytes), note = "Not text: ${bytes.size} bytes, shown as hex")
-        return CodecResult(text)
+    /**
+     * Bytes as text when they are text. Otherwise they are raw bytes (a key, a secret or a hash), not
+     * something encoded: shown as hex, or as base64 when the hex was what came in, with what their
+     * length suggests.
+     */
+    private fun bytesResult(bytes: ByteArray, fromHex: Boolean = false): CodecResult {
+        textOrNull(bytes)?.let { return CodecResult(it) }
+        val what = rawGuess(bytes.size)?.let { ": $it" } ?: ""
+        return if (fromHex) CodecResult(Base64.Default.encode(bytes), note = "Not encoded text. ${bytes.size} raw bytes$what. Shown as base64.")
+        else CodecResult(hex(bytes), note = "Not encoded text. ${bytes.size} raw bytes$what. Shown as hex.")
+    }
+
+    /** What raw bytes of [n] usually are: a hash or a key of that size. */
+    fun rawGuess(n: Int): String? = when (n) {
+        16 -> "likely an MD5 hash, a UUID or a 128-bit key"
+        20 -> "likely a SHA-1 hash (a Git commit's is this)"
+        28 -> "likely a SHA-224 hash"
+        32 -> "likely a SHA-256 hash or a 256-bit key"
+        48 -> "likely a SHA-384 hash"
+        64 -> "likely a SHA-512 hash or a 512-bit secret key"
+        else -> null
     }
 
     /** UTF-8 text, or null when the bytes are binary (bad UTF-8, or control characters that aren't line breaks or tabs). */

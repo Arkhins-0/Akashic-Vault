@@ -183,10 +183,32 @@ fun AkashicApp(
         }
     }
 
-    LaunchedEffect(unlocked) { if (unlocked) { state.applyPendingPick(); state.applyPendingOpen(); state.account.load(); state.github.load(); state.vercel.load(); state.neon.load(); state.supabase.load(); state.cloudflare.load(); state.netlify.load(); state.firebase.load() } }
+    // A delete that says nothing itself still offers its Undo.
+    LaunchedEffect(Unit) { state.watchBin() }
+    // Once a day the vault is kept as a restore point; what has waited 30 days in the bin goes.
+    LaunchedEffect(unlocked) {
+        if (!unlocked) return@LaunchedEffect
+        state.vault.sweepBin()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { state.vault.dailyPoint() }
+    }
+    LaunchedEffect(unlocked) { if (unlocked) { state.applyPendingPick(); state.applyPendingOpen(); state.account.load(); state.github.load(); state.vercel.load(); state.neon.load(); state.supabase.load(); state.cloudflare.load(); state.netlify.load(); state.firebase.load(); state.googleContacts.load() } }
+    // Google Contacts: a sync as the vault opens, and a few seconds after a contact changes here.
+    LaunchedEffect(unlocked) {
+        if (!unlocked) return@LaunchedEffect
+        if (state.googleContacts.linked) state.appScope.launch { state.googleContacts.sync() }
+        state.appScope.launch { runCatching { com.arkhins.akashic.ui.screens.shrinkFamilyPhotos(state.vault) } }
+        state.vault.contacts.collectLatest { list ->
+            if (state.googleContacts.linked && list.any { it.unsent }) {
+                kotlinx.coroutines.delay(4000)
+                state.appScope.launch { state.googleContacts.sync() }
+            }
+        }
+    }
     LaunchedEffect(unlocked) {
         while (unlocked) { delay(1000); state.checkIdle() }
     }
+    // Birthday reminders while the app is open, locked or not (Windows has no other way to give them).
+    LaunchedEffect(Unit) { while (true) { runCatching { birthdayCheck(state) }; delay(60_000L) } }
     // Alerts, only while the vault is open: the services every few minutes (each set at most every
     // 15), a backup gone old once a day, sync stopping, and a new version.
     LaunchedEffect(unlocked) {
@@ -195,6 +217,11 @@ fun AkashicApp(
         // What the hourly check may use while the vault is locked follows the sign-ins and its switch.
         launch {
             kotlinx.coroutines.flow.combine(state.github.state, state.vercel.state, state.settings.state) { g, v, s -> Triple(g, v, s.backgroundChecks) }
+                .distinctUntilChanged().collectLatest { delay(2000); state.saveWatchList() }
+        }
+        // The birthdays kept for reminders while locked follow the contacts.
+        launch {
+            kotlinx.coroutines.flow.combine(state.vault.contacts, state.settings.state) { c, s -> Triple(c, s.birthdayReminders, s.birthdayAnniversaries) }
                 .distinctUntilChanged().collectLatest { delay(2000); state.saveWatchList() }
         }
         delay(20_000)
@@ -315,6 +342,8 @@ internal fun PageArea(state: AppState, modifier: Modifier = Modifier, tabs: @Com
             Screen.Account -> com.arkhins.akashic.ui.screens.AccountScreen(state)
             Screen.ChangePassword -> ChangePasswordScreen(state)
             Screen.RecoveryKit -> RecoveryKitScreen(state)
+            Screen.Bin -> com.arkhins.akashic.ui.screens.BinScreen(state)
+            Screen.Points -> com.arkhins.akashic.ui.screens.PointsScreen(state)
             is Screen.LoginDetail -> LoginDetailScreen(state, screen.id)
             is Screen.LoginEdit -> LoginEditScreen(state, screen.id, screen.url, screen.name)
             is Screen.Site -> com.arkhins.akashic.ui.screens.SiteScreen(state, screen.key)
@@ -334,12 +363,27 @@ internal fun PageArea(state: AppState, modifier: Modifier = Modifier, tabs: @Com
             is Screen.UpiEdit -> com.arkhins.akashic.ui.screens.UpiEditScreen(state, screen.id)
             is Screen.PasscodeView -> com.arkhins.akashic.ui.screens.PasscodeViewScreen(state, screen.id)
             is Screen.PasscodeEdit -> com.arkhins.akashic.ui.screens.PasscodeEditScreen(state, screen.id)
+            is Screen.IdView -> com.arkhins.akashic.ui.screens.IdViewScreen(state, screen.id)
+            is Screen.IdEdit -> com.arkhins.akashic.ui.screens.IdEditScreen(state, screen.id, screen.kind)
+            is Screen.VehicleView -> com.arkhins.akashic.ui.screens.VehicleViewScreen(state, screen.id)
+            is Screen.VehicleEdit -> com.arkhins.akashic.ui.screens.VehicleEditScreen(state, screen.id)
+            is Screen.ContactView -> com.arkhins.akashic.ui.screens.ContactViewScreen(state, screen.id)
+            is Screen.ContactEdit -> com.arkhins.akashic.ui.screens.ContactEditScreen(state, screen.id)
+            Screen.ContactLabels -> com.arkhins.akashic.ui.screens.ContactLabelsScreen(state)
+            Screen.ContactSettings -> com.arkhins.akashic.ui.screens.ContactSettingsScreen(state)
+            Screen.Developer -> com.arkhins.akashic.ui.screens.DeveloperScreen(state)
+            is Screen.Yggdrasil -> com.arkhins.akashic.ui.screens.YggdrasilScreen(state, screen.focus)
+            is Screen.FamilyEdit -> com.arkhins.akashic.ui.screens.FamilyEditScreen(state, screen.id, screen.base, screen.how)
+            Screen.Keep -> com.arkhins.akashic.ui.screens.KeepScreen(state)
+            is Screen.PrintIds -> com.arkhins.akashic.ui.screens.PrintScreen(state, screen.start)
             is Screen.ApiKeyEdit -> ApiKeyEditScreen(state, screen.id, screen.projectId, screen.kind, screen.repo)
             is Screen.ProjectView -> ProjectViewScreen(state, screen.id)
             is Screen.ProjectMap -> com.arkhins.akashic.ui.screens.ProjectMapScreen(state, screen.id)
             is Screen.RepoView -> com.arkhins.akashic.ui.screens.RepoViewScreen(state, screen.projectId, screen.repo)
             is Screen.ProjectEdit -> ProjectEditScreen(state, screen.id)
             Screen.Backup -> BackupScreen(state)
+            Screen.ExportPasswords -> com.arkhins.akashic.ui.screens.ExportPasswordsScreen(state)
+            Screen.ExportCodes -> com.arkhins.akashic.ui.screens.ExportCodesScreen(state)
             is Screen.KeystoreView -> KeystoreViewScreen(state, screen.id)
             is Screen.Category -> com.arkhins.akashic.ui.screens.CategoryScreen(state, screen.kind, screen.filter)
             Screen.GitHub -> com.arkhins.akashic.ui.screens.GitHubScreen(state)

@@ -1,0 +1,240 @@
+package com.arkhins.akashic.vault
+
+/** Where one person sits on the map: the top-left of their cell, in dp, and their generation's row. */
+data class FamilySpot(val x: Float, val y: Float, val row: Int)
+
+/**
+ * One family's line: from the parents (a couple's join, or one parent) down to a lane, along it, and down to each
+ * child. Each family gets its own lane in the gap between rows, so two families' lines never lie on each other.
+ */
+data class FamilyBus(val parents: List<String>, val kids: List<String>, val laneY: Float)
+
+/** The whole map: each person's spot, the couples joined side by side, each family's line, and the size. */
+class FamilyMap(
+    val spots: Map<String, FamilySpot>,
+    val couples: List<Pair<String, String>>,
+    val buses: List<FamilyBus>,
+    val rows: Int,
+    val width: Float,
+    val height: Float,
+)
+
+/**
+ * Lays the tree out as rows of generations, centred on you: grandparents above, children below. Brothers and
+ * sisters stand together in birth order, each spouse beside them, and a family's children sit under their parents
+ * where there's room. Your father's side comes left of your mother's, your spouse's family on the right.
+ */
+object FamilyLayout {
+    /** A person's cell: the photo and two lines under it. */
+    const val CELL = 96f
+    /** From one person to the next. */
+    const val STEP = 112f
+    /** From one generation to the next. */
+    const val ROW = 176f
+    /** The photo's side. */
+    const val PHOTO = 60f
+    /** Room above the first row for the tags over the photos, and a far couple's line over those. */
+    const val TOP = 34f
+    /** How far above a photo its tag starts. */
+    const val TAG = 19f
+    const val PAD = 16f
+    /** Where the lanes start under a row, and how far apart they are. */
+    private const val LANE0 = 118f
+    private const val LANE = 10f
+
+    /**
+     * [lay], and when it can't (a tree it never met, a place that isn't a number, someone left off) everyone in
+     * plain rows instead: the map always opens.
+     */
+    fun laySafe(people: List<FamilyPerson>): FamilyMap {
+        val map = runCatching { lay(people) }.getOrNull()
+        val whole = map != null && people.all { it.id in map.spots } && map.spots.values.all { it.x.isFinite() && it.y.isFinite() } &&
+            map.couples.all { (a, b) -> a in map.spots && b in map.spots } && map.buses.all { it.laneY.isFinite() }
+        return if (whole) map!! else rows(people)
+    }
+
+    private fun rows(people: List<FamilyPerson>): FamilyMap {
+        val across = kotlin.math.ceil(kotlin.math.sqrt(people.size.toDouble())).toInt().coerceAtLeast(1)
+        val spots = people.distinctBy { it.id }.withIndex().associate { (i, p) -> p.id to FamilySpot(PAD + (i % across) * STEP, TOP + (i / across) * ROW, i / across) }
+        val down = (people.size + across - 1) / across
+        return FamilyMap(spots, emptyList(), emptyList(), down, PAD * 2 + (across - 1) * STEP + CELL, TOP + down * ROW)
+    }
+
+    fun lay(people: List<FamilyPerson>): FamilyMap {
+        if (people.isEmpty()) return FamilyMap(emptyMap(), emptyList(), emptyList(), 0, 0f, 0f)
+        val index = Family.Index(people)
+        val gen = generations(index)
+        val sides = sideKeys(index)
+        val minG = gen.values.min()
+        val maxG = gen.values.max()
+        val x = mutableMapOf<String, Float>()
+        val placed = mutableSetOf<String>()
+        // Each row as a run of groups: brothers and sisters with their spouses, and the parents above them.
+        val rows = mutableMapOf<Int, MutableList<Pair<List<String>, List<String>>>>()
+
+        for (g in minG..maxG) {
+            val groups = mutableListOf<Pair<List<String>, List<String>>>()
+            val here = people.filter { gen[it.id] == g }
+            fun put(id: String, into: MutableList<String>) { into += id; placed += id }
+            fun take(p: FamilyPerson, into: MutableList<String>) {
+                if (p.id in placed) return
+                val wed = index.marriages(p.id).filter { gen[it.id] == g && it.id !in placed }
+                if (wed.size >= 2) {
+                    // Married more than once: the first on their left, the others on their right, in order.
+                    put(wed[0].id, into); put(p.id, into); wed.drop(1).forEach { put(it.id, into) }
+                    return
+                }
+                put(p.id, into)
+                wed.sortedBy { sides[it.id] ?: 9 }.forEach { s ->
+                    put(s.id, into)
+                    // Their spouse's other marriages stand on the spouse's far side.
+                    index.marriages(s.id).filter { gen[it.id] == g && it.id !in placed }.forEach { put(it.id, into) }
+                }
+            }
+            // Children of parents already on the map, family by family, left to right under their parents.
+            val families = here.filter { p -> p.parents.any { it in x } }.groupBy { p -> p.parents.sorted() }
+            val ordered = families.entries.sortedBy { (parents, _) -> parents.mapNotNull { x[it] }.average() }
+            for ((parents, kids) in ordered) {
+                val run = mutableListOf<String>()
+                Family.inOrder(kids).forEach { take(it, run) }
+                if (run.isNotEmpty()) groups += run to parents
+            }
+            // Everyone else in the row: the top row, and people whose parents aren't in the tree.
+            here.filter { it.id !in placed }.sortedWith(compareBy<FamilyPerson> { sides[it.id] ?: 9 }.thenBy { it.createdAt }).forEach { p ->
+                val run = mutableListOf<String>()
+                take(p, run)
+                if (run.isNotEmpty()) groups += run to emptyList()
+            }
+            rows[g] = groups
+            placeRow(groups, x, fromParents = true)
+        }
+        // Parents over their children, then the children again under where their parents ended up.
+        repeat(2) {
+            for (g in maxG - 1 downTo minG) centreOverChildren(rows[g].orEmpty(), index, x)
+            for (g in minG + 1..maxG) placeRow(rows[g].orEmpty(), x, fromParents = true)
+        }
+
+        val shift = PAD - (x.values.minOrNull() ?: 0f)
+        val spots = people.filter { it.id in x }.associate { p ->
+            val r = gen.getValue(p.id) - minG
+            p.id to FamilySpot(x.getValue(p.id) + shift, TOP + r * ROW, r)
+        }
+        val couples = buildList {
+            val seen = mutableSetOf<String>()
+            for (p in people) for (s in index.spousesOf(p.id)) {
+                val key = listOf(p.id, s.id).sorted().joinToString("|")
+                if (seen.add(key) && spots[p.id]?.row == spots[s.id]?.row) add(if (spots.getValue(p.id).x < spots.getValue(s.id).x) p.id to s.id else s.id to p.id)
+            }
+        }
+        val buses = lanes(people, spots)
+        val width = (spots.values.maxOfOrNull { it.x } ?: 0f) + CELL + PAD
+        val height = TOP + (maxG - minG + 1) * ROW
+        return FamilyMap(spots, couples, buses, maxG - minG + 1, width, height)
+    }
+
+    /** Each person's generation: 0 for you, −1 for your parents, 1 for your children. */
+    private fun generations(index: Family.Index): Map<String, Int> {
+        val gen = mutableMapOf<String, Int>()
+        val starts = listOfNotNull(index.people.firstOrNull { it.me }) + index.people
+        for (start in starts) {
+            if (start.id in gen) continue
+            gen[start.id] = 0
+            val queue = ArrayDeque(listOf(start))
+            while (queue.isNotEmpty()) {
+                val p = queue.removeFirst()
+                val g = gen.getValue(p.id)
+                for (q in index.parents(p)) if (q.id !in gen) { gen[q.id] = g - 1; queue += q }
+                for (q in index.childrenOf(p.id)) if (q.id !in gen) { gen[q.id] = g + 1; queue += q }
+                for (q in index.spousesOf(p.id)) if (q.id !in gen) { gen[q.id] = g; queue += q }
+            }
+        }
+        return gen
+    }
+
+    /** Left to right: your father's side, your own line, your mother's side, your spouse's, then anyone else. */
+    private fun sideKeys(index: Family.Index): Map<String, Int> = index.people.associate { p ->
+        p.id to when (Family.relation(index, p.id)?.side) {
+            FamilySide.FATHER -> 0
+            FamilySide.YOU, FamilySide.CHILDREN -> 1
+            FamilySide.MOTHER -> 2
+            FamilySide.SPOUSE -> 3
+            FamilySide.OTHER -> 4
+            null -> 5
+        }
+    }
+
+    /** Puts a row's groups left to right without overlap, each group centred under its parents where it can be. */
+    private fun placeRow(groups: List<Pair<List<String>, List<String>>>, x: MutableMap<String, Float>, fromParents: Boolean) {
+        var cursor = Float.NEGATIVE_INFINITY
+        for ((run, parents) in groups) {
+            val anchor = parents.mapNotNull { x[it] }.takeIf { it.isNotEmpty() && fromParents }?.average()?.toFloat()
+            run.forEachIndexed { j, id ->
+                val want = if (anchor != null) anchor - (run.size - 1) * STEP / 2 + j * STEP else x[id] ?: if (cursor == Float.NEGATIVE_INFINITY) 0f else cursor + STEP
+                val at = if (cursor == Float.NEGATIVE_INFINITY) want else maxOf(want, cursor + STEP)
+                x[id] = at
+                cursor = at
+            }
+        }
+    }
+
+    /** Moves parents over the middle of their children, keeping the row's order and gaps. */
+    private fun centreOverChildren(groups: List<Pair<List<String>, List<String>>>, index: Family.Index, x: MutableMap<String, Float>) {
+        val order = groups.flatMap { it.first }
+        val place = order.withIndex().associate { (i, id) -> id to i }
+        val kidsAt = order.map { id -> index.childrenOf(id).mapNotNull { x[it.id] } }
+        /** Where a parent wants to stand: over the middle of their children, half a step aside when the other parent is next to them. */
+        fun over(i: Int): Float {
+            val id = order[i]
+            val next = order.getOrNull(i + 1)
+            val prev = order.getOrNull(i - 1)
+            val middle = kidsAt[i].average().toFloat()
+            return when {
+                next != null && index.childrenOf(id).any { k -> next in k.parents } -> middle - STEP / 2
+                prev != null && index.childrenOf(id).any { k -> prev in k.parents } -> middle + STEP / 2
+                else -> middle
+            }
+        }
+        var cursor = Float.NEGATIVE_INFINITY
+        order.forEachIndexed { i, id ->
+            val want = if (kidsAt[i].isNotEmpty()) over(i) else {
+                // Nobody's parent on the map: they stay beside their husband or wife, wherever that one moves to.
+                val wed = index.spousesOf(id).mapNotNull { place[it.id] }
+                val before = wed.filter { it < i }.maxOrNull()?.takeIf { j -> (j + 1 until i).all { kidsAt[it].isEmpty() } }
+                val after = wed.filter { it > i }.minOrNull()?.takeIf { j -> kidsAt[j].isNotEmpty() && (i + 1 until j).all { kidsAt[it].isEmpty() } }
+                when {
+                    before != null && cursor != Float.NEGATIVE_INFINITY -> cursor + STEP
+                    after != null -> over(after) - (after - i) * STEP
+                    else -> x.getValue(id)
+                }
+            }
+            val at = if (cursor == Float.NEGATIVE_INFINITY) want else maxOf(want, cursor + STEP)
+            x[id] = at
+            cursor = at
+        }
+    }
+
+    /** One line per family, each on a lane of its own in the gap under the parents' row. */
+    private fun lanes(people: List<FamilyPerson>, spots: Map<String, FamilySpot>): List<FamilyBus> {
+        val families = people.filter { p -> p.parents.isNotEmpty() && p.id in spots && p.parents.any { it in spots } }
+            .groupBy { p -> p.parents.filter { it in spots }.sorted() }
+        class Span(val parents: List<String>, val kids: List<String>, val row: Int, val from: Float, val to: Float)
+        val spans = families.map { (parents, kids) ->
+            val xs = parents.map { spots.getValue(it).x + CELL / 2 } + kids.map { spots.getValue(it.id).x + CELL / 2 }
+            Span(parents, kids.map { it.id }, parents.maxOf { spots.getValue(it).row }, xs.min(), xs.max())
+        }
+        val out = mutableListOf<FamilyBus>()
+        for ((row, inRow) in spans.groupBy { it.row }) {
+            val ends = mutableListOf<Float>()
+            for (s in inRow.sortedBy { it.from }) {
+                var lane = ends.indexOfFirst { it < s.from - 6f }
+                if (lane < 0) { lane = ends.size; ends += s.to } else ends[lane] = s.to
+                val y = TOP + row * ROW + LANE0 + (lane % 4) * LANE
+                out += FamilyBus(s.parents, s.kids, y)
+            }
+        }
+        return out
+    }
+
+    /** The middle of the photo, where lines join a person. */
+    fun photoCentre(s: FamilySpot): Pair<Float, Float> = (s.x + CELL / 2) to (s.y + PHOTO / 2)
+}

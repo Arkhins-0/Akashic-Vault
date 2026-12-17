@@ -29,7 +29,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             // DesktopHttp (GitHub's PATCH requests) uses java.net.http, which isn't in the default runtime.
-            modules("java.net.http")
+            // PDFBox (drawing a kept PDF for the A4 copies) logs through java.logging.
+            modules("java.net.http", "java.logging")
             packageName = "Akashic Vault"
             packageVersion = "1.0.0"
             vendor = "Arkhins"

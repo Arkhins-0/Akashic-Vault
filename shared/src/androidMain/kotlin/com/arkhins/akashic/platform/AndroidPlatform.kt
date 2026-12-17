@@ -33,6 +33,8 @@ interface ActivityHost {
     fun startIntentSender(sender: android.content.IntentSender, onResult: (android.content.Intent?) -> Unit)
     /** Asks for a runtime permission ([name], e.g. POST_NOTIFICATIONS) and says whether it was given. */
     fun requestPermission(name: String, onResult: (Boolean) -> Unit)
+    /** Opens the camera app to take one photo into [uri]; says whether one was taken. */
+    fun takePicture(uri: Uri, onResult: (Boolean) -> Unit) = onResult(false)
 }
 
 /** The notification channel alerts post to. */
@@ -130,7 +132,39 @@ class AndroidPlatform(private val context: Context) : Platform {
     var scheduleHourly: ((Boolean) -> Unit)? = null
     override val hourly: ((Boolean) -> Unit)? get() = scheduleHourly
 
+    /** Set by the app, which owns the worker: starts or stops the birthday wake-up. */
+    var scheduleBirthdays: ((Boolean) -> Unit)? = null
+    override val birthdays: ((Boolean) -> Unit)? get() = scheduleBirthdays
+
+    // ---- contacts (read only) ----
+
+    override val readContacts: (suspend () -> List<PhoneContact>?) = read@{
+        val p = android.Manifest.permission.READ_CONTACTS
+        val has = { context.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (!has()) {
+            val h = host ?: return@read null
+            externalScreenOpen = true
+            try {
+                kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont -> h.requestPermission(p) { cont.resumeWith(Result.success(it)) } }
+            } finally { externalScreenOpen = false }
+            if (!has()) return@read null
+        }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AndroidContacts.read(context) }
+    }
+
     // ---- autofill ----
+
+    override val passkeySettings: (() -> Unit)? = if (android.os.Build.VERSION.SDK_INT < 34) null else {
+        {
+            val intent = android.content.Intent("android.settings.CREDENTIAL_PROVIDER", Uri.parse("package:${context.packageName}"))
+            val from = host?.activity
+            runCatching { if (from != null) from.startActivity(intent) else context.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .recoverCatching {
+                    val plain = android.content.Intent("android.settings.CREDENTIAL_PROVIDER")
+                    if (from != null) from.startActivity(plain) else context.startActivity(plain.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+        }
+    }
 
     override val autofill: AutofillSwitch = object : AutofillSwitch {
         private val manager get() = context.getSystemService(android.view.autofill.AutofillManager::class.java)
@@ -288,6 +322,40 @@ class AndroidPlatform(private val context: Context) : Platform {
         }
     }
 
+    override val pickDate: ((Long, (Long) -> Unit) -> Unit) = pick@{ initial, onPicked ->
+        val activity = host?.activity ?: return@pick
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val at = java.util.Calendar.getInstance(utc).apply { timeInMillis = if (initial > 0) initial else System.currentTimeMillis() + java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) }
+        android.app.DatePickerDialog(activity, { _, y, m, d ->
+            com.arkhins.akashic.vault.Dates.of(y, m + 1, d)?.let(onPicked)
+        }, at.get(java.util.Calendar.YEAR), at.get(java.util.Calendar.MONTH), at.get(java.util.Calendar.DAY_OF_MONTH)).show()
+    }
+
+    /** The camera app's photo is written here and read back at once; nothing stays after. */
+    private val shotDir = File(context.cacheDir, "photos").apply { deleteRecursively() }
+
+    override val takePhoto: ((onResult: (PickedFile?) -> Unit) -> Unit) = take@{ onResult ->
+        val h = host ?: return@take onResult(null)
+        fun shoot() {
+            shotDir.deleteRecursively(); shotDir.mkdirs()
+            val file = File(shotDir, "photo.jpg")
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+            externalScreenOpen = true
+            h.takePicture(uri) { ok ->
+                externalScreenOpen = false
+                val bytes = if (ok && file.length() > 0) runCatching { file.readBytes() }.getOrNull() else null
+                shotDir.deleteRecursively()
+                onResult(bytes?.let { PickedFile("photo.jpg", it) })
+            }
+        }
+        // The app asks for the camera (for scanning), so Android lets its camera app run only once that is given.
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) shoot()
+        else {
+            externalScreenOpen = true
+            h.requestPermission(android.Manifest.permission.CAMERA) { ok -> externalScreenOpen = false; if (ok) shoot() else onResult(null) }
+        }
+    }
+
     /** A photo from the camera runs to several megabytes, well past what a keystore may be. */
     override fun pickPicture(onResult: (PickedFile?) -> Unit) {
         val h = host ?: return onResult(null)
@@ -322,6 +390,21 @@ class AndroidPlatform(private val context: Context) : Platform {
     /** Files handed to another app live here only until the next share or the next app start. */
     private val shareDir = File(context.cacheDir, "shared").apply { deleteRecursively() }
 
+    override val shareText: (String, String) -> Unit = { title, text ->
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, title)
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+        }
+        val chooser = android.content.Intent.createChooser(send, title)
+        val activity = host?.activity
+        sharing = true
+        runCatching {
+            if (activity != null) activity.startActivity(chooser)
+            else context.startActivity(chooser.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
     override val shareFile: (String, ByteArray) -> Unit = { name, bytes ->
         shareDir.deleteRecursively()
         shareDir.mkdirs()
@@ -340,6 +423,57 @@ class AndroidPlatform(private val context: Context) : Platform {
         sharing = true
         if (activity != null) activity.startActivity(chooser)
         else context.startActivity(chooser.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    override val openFile: (String, ByteArray, String) -> Unit = { name, bytes, mime ->
+        shareDir.deleteRecursively()
+        shareDir.mkdirs()
+        val safe = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "file" }
+        val file = File(shareDir, safe).apply { writeBytes(bytes) }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+        val view = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            clipData = android.content.ClipData.newRawUri(safe, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        // Always ask which app, so a PDF can go to any PDF app on the phone.
+        val chooser = android.content.Intent.createChooser(view, "Open $safe with")
+        val activity = host?.activity
+        // The other app is a step of our own; going to it doesn't lock the vault. The activity clears this on resume.
+        sharing = true
+        runCatching {
+            if (activity != null) activity.startActivity(chooser)
+            else context.startActivity(chooser.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    override val printPdf: (String, ByteArray) -> Unit = { name, bytes ->
+        val activity = host?.activity
+        if (activity != null) {
+            val printing = activity.getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager
+            // Android's print screen is a step of our own; going to it doesn't lock the vault.
+            sharing = true
+            printing.print(name, object : android.print.PrintDocumentAdapter() {
+                override fun onLayout(
+                    oldAttributes: android.print.PrintAttributes?, newAttributes: android.print.PrintAttributes,
+                    cancel: android.os.CancellationSignal?, callback: LayoutResultCallback, extras: android.os.Bundle?,
+                ) {
+                    if (cancel?.isCanceled == true) { callback.onLayoutCancelled(); return }
+                    callback.onLayoutFinished(
+                        android.print.PrintDocumentInfo.Builder(name).setContentType(android.print.PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), true,
+                    )
+                }
+
+                override fun onWrite(
+                    pages: Array<out android.print.PageRange>, destination: android.os.ParcelFileDescriptor,
+                    cancel: android.os.CancellationSignal?, callback: WriteResultCallback,
+                ) {
+                    runCatching { java.io.FileOutputStream(destination.fileDescriptor).use { it.write(bytes) } }
+                        .onSuccess { callback.onWriteFinished(arrayOf(android.print.PageRange.ALL_PAGES)) }
+                        .onFailure { callback.onWriteFailed(it.message) }
+                }
+            }, android.print.PrintAttributes.Builder().setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4).build())
+        }
     }
 
     /** True from opening the share sheet until the app is back in front. */

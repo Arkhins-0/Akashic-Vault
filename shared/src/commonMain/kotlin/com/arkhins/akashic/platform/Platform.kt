@@ -106,8 +106,24 @@ interface Platform {
     /** Lets the user choose where to save [bytes] as a file. Reports whether it was saved. */
     fun saveFile(suggestedName: String, bytes: ByteArray, onResult: (Boolean) -> Unit)
 
+    /** Prints a PDF ([bytes], called [name]) through the device's printing, or null where it can't. */
+    val printPdf: ((name: String, bytes: ByteArray) -> Unit)? get() = null
+    /**
+     * The device's own date picker, opened at [initial] (UTC midnight, or 0 for today); hands back
+     * the day picked as UTC midnight. Null where the app draws its own.
+     */
+    val pickDate: ((initial: Long, onPicked: (Long) -> Unit) -> Unit)? get() = null
+    /** Takes one photo with the device's camera app; null where there is no camera to ask. */
+    val takePhoto: ((onResult: (PickedFile?) -> Unit) -> Unit)? get() = null
+
+    /** Sends a few lines of text to another app (the Android share sheet), or null where there is none. */
+    val shareText: ((title: String, text: String) -> Unit)? get() = null
+
     /** Sends [bytes] as a file named [name] to another app (the Android share sheet), or null where there is none. */
     val shareFile: ((name: String, bytes: ByteArray) -> Unit)? get() = null
+
+    /** Opens a file in another app that shows its kind (a PDF in a PDF app), letting the user choose which. */
+    val openFile: ((name: String, bytes: ByteArray, mime: String) -> Unit)? get() = null
 
     /** The Firebase project and this app's key in it, or null when the build has no Firebase settings. */
     val firebaseApp: com.arkhins.akashic.sync.FirebaseApp? get() = null
@@ -166,11 +182,27 @@ interface Platform {
     /** The device's autofill, where Akashic can be it (Android); null elsewhere. */
     val autofill: AutofillSwitch? get() = null
 
+    /** Opens Android's page for choosing the passkey managers (Android 14 and later); null where there is none. */
+    val passkeySettings: (() -> Unit)? get() = null
+
+    /**
+     * Reads the device's own contacts (Google's, on Android), asking for the Contacts permission first; null
+     * where there are none, and the call returns null when the permission isn't given. Read only: nothing is
+     * ever written back.
+     */
+    val readContacts: (suspend () -> List<PhoneContact>?)? get() = null
+
+    /** Starts or stops the device's daily birthday check; null where there is none (Windows checks while open). */
+    val birthdays: ((on: Boolean) -> Unit)? get() = null
+
     /** Material You colours from the wallpaper (Android 12+), or null. */
     val dynamicColors: (@Composable (dark: Boolean) -> ColorScheme)?
 }
 
 class PickedFile(val name: String, val bytes: ByteArray)
+
+/** A contact read from the device, with its photo as the device keeps it. */
+class PhoneContact(val contact: com.arkhins.akashic.vault.ContactItem, val photo: ByteArray?)
 
 sealed interface QrResult {
     data class Found(val text: String) : QrResult

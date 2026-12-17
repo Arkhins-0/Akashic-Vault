@@ -105,6 +105,14 @@ enum class Tint(private val light: Long, private val dark: Long) {
     UPI(0xFF2563EB, 0xFF93C5FD),
     /** Passcodes and PINs. */
     PASSCODE(0xFFC026D3, 0xFFF0ABFC),
+    /** Personal IDs and certificates: Aadhaar, PAN, a licence. */
+    ID(0xFF0891B2, 0xFF67E8F9),
+    /** Vehicles: the RC, insurance, PUC. The yellow of a number plate. */
+    VEHICLE(0xFFCA8A04, 0xFFFDE047),
+    /** Contacts and birthdays. Emerald. */
+    CONTACT(0xFF059669, 0xFF6EE7B7),
+    /** Yggdrasil, the family tree. Amber, like the tree's bark. */
+    FAMILY(0xFFB45309, 0xFFFBBF24),
     /** Anything without a meaning of its own. */
     NEUTRAL(0xFF64748B, 0xFFA3ACBA),
     /** Deleting and warnings. */
@@ -715,13 +723,38 @@ fun ConfirmSheet(
     confirm: String,
     icon: ImageVector,
     danger: Boolean = true,
+    /** Words to type before the button wakes ("Confirm Delete"), for a step that can't be undone; null for none. */
+    typed: String? = null,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    var words by remember { mutableStateOf("") }
+    val ready = typed == null || words.trim() == typed
     KitSheet(title, if (danger) Tint.DANGER else Tint.PROJECT, icon, onCancel) { close ->
         Text(body, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (typed != null) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                androidx.compose.ui.text.buildAnnotatedString {
+                    append("Type ")
+                    pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Tint.DANGER.ink))
+                    append(typed)
+                    pop()
+                    append(" to go on")
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(8.dp))
+            androidx.compose.material3.OutlinedTextField(
+                words, { words = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(typed) },
+                shape = RoundedCornerShape(14.dp), isError = words.isNotBlank() && !ready,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false,
+                ),
+            )
+        }
         Spacer(Modifier.height(20.dp))
-        MainButton(confirm, Modifier.fillMaxWidth(), destructive = danger) { close(onConfirm) }
+        MainButton(confirm, Modifier.fillMaxWidth(), destructive = danger, enabled = ready) { if (ready) close(onConfirm) }
         Spacer(Modifier.height(8.dp))
         TextButton({ close {} }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = CircleShape) {
             Text("Cancel", style = MaterialTheme.typography.titleMedium)

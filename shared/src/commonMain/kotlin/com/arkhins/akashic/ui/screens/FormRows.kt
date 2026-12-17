@@ -162,6 +162,12 @@ fun FormRow(
     }
 }
 
+/**
+ * True inside a form whose document is written in capitals only (an RC, a PAN, a driving licence): its one-line
+ * text fields then type and keep capitals.
+ */
+val LocalAllCaps = androidx.compose.runtime.compositionLocalOf { false }
+
 /** One typed value of a form: the tile, the label, and the text typed under it. */
 @Composable
 fun FormField(
@@ -180,14 +186,17 @@ fun FormField(
     onDone: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     trailing: (@Composable () -> Unit)? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     val style = MaterialTheme.typography.bodyLarge
+    val caps = LocalAllCaps.current && singleLine && (keyboardType == KeyboardType.Text || keyboardType == KeyboardType.Ascii)
     FormRow(icon, tint, label, error = error, trailing = trailing) {
         BareField(
-            value, onChange, placeholder, singleLine = singleLine,
+            value, if (caps) { t -> onChange(t.uppercase()) } else onChange, placeholder, singleLine = singleLine,
             style = if (mono) style.copy(fontFamily = FontFamily.Monospace) else style,
-            keyboardType = keyboardType, capitalization = if (capitalize) KeyboardCapitalization.Words else KeyboardCapitalization.None,
-            imeAction = imeAction, onDone = onDone, focusRequester = focusRequester,
+            keyboardType = keyboardType,
+            capitalization = when { caps -> KeyboardCapitalization.Characters; capitalize -> KeyboardCapitalization.Words; else -> KeyboardCapitalization.None },
+            imeAction = imeAction, onDone = onDone, focusRequester = focusRequester, visualTransformation = visualTransformation,
         )
     }
 }
@@ -295,4 +304,26 @@ fun FormVercelScope(environment: String, onChange: (String) -> Unit) {
         }
         if (oneBranch) BareField(lastBranch, { v -> lastBranch = v.trim(); onChange(if (lastBranch.isEmpty()) "preview" else "preview:$lastBranch") }, "Git branch", Modifier.padding(top = 6.dp))
     }
+}
+
+/** A day typed as digits only, its slashes put in as it's typed: 11082004 reads 11/08/2004. */
+internal object DaySlashes : androidx.compose.ui.text.input.VisualTransformation {
+    override fun filter(text: androidx.compose.ui.text.AnnotatedString): androidx.compose.ui.text.input.TransformedText {
+        val d = text.text
+        val map = object : androidx.compose.ui.text.input.OffsetMapping {
+            override fun originalToTransformed(offset: Int) = offset + (if (offset > 2) 1 else 0) + (if (offset > 4) 1 else 0)
+            override fun transformedToOriginal(offset: Int) = (offset - (if (offset > 2) 1 else 0) - (if (offset > 5) 1 else 0)).coerceIn(0, d.length)
+        }
+        return androidx.compose.ui.text.input.TransformedText(androidx.compose.ui.text.AnnotatedString(slashed(d)), map)
+    }
+}
+
+/** "11082004" as "11/08/2004", "1108" as "11/08". */
+internal fun slashed(digits: String): String = buildString { digits.forEachIndexed { i, c -> if (i == 2 || i == 4) append('/'); append(c) } }
+
+/** A kept day ("1/8/2004", "11/08/2004", "11-08") as the digits the field holds: 01082004. */
+internal fun dayDigits(text: String): String {
+    val parts = text.split(Regex("[^0-9]+")).filter { it.isNotEmpty() }
+    return if (parts.size <= 1) text.filter { it.isDigit() }.take(8)
+    else parts.mapIndexed { i, x -> if (i < 2) x.padStart(2, '0') else x }.joinToString("").take(8)
 }

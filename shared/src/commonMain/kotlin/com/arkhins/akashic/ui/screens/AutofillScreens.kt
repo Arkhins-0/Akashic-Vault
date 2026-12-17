@@ -10,6 +10,13 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.runtime.Composable
+import com.arkhins.akashic.autofill.FillNotes
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +86,27 @@ private fun AutofillBody(state: AppState, auto: com.arkhins.akashic.platform.Aut
                 }
             }
         }
+        val st by state.settings.state.collectAsState()
+        Section("While Akashic is locked")
+        Group {
+            row {
+                FormToggle(
+                    Icons.Rounded.LockOpen, Tint.LOGIN, "Fill while locked", st.fillWhileLocked,
+                    detail = if (st.fillWhileLocked) "Logins for the site you're on, without unlocking" else "Only while Akashic is unlocked",
+                ) { v -> state.settings.update { it.copy(fillWhileLocked = v) } }
+            }
+            if (st.fillWhileLocked) row {
+                FormToggle(
+                    Icons.Rounded.Fingerprint, Tint.LOGIN, "Fingerprint to fill", st.fillFingerprint,
+                    detail = if (st.fillFingerprint) "Or the phone's PIN, before each fill" else "Fills at a tap, with no check",
+                ) { v -> state.settings.update { it.copy(fillFingerprint = v) } }
+            }
+        }
+        if (st.fillWhileLocked) SoftNote(
+            "For this, each login's site, username and password are kept apart from the vault, sealed by this phone's secure hardware and readable only while the phone is unlocked. Turning it off deletes them.",
+            Tint.NEUTRAL, Icons.Rounded.Info,
+        )
+        if (st.fillWhileLocked && !st.fillFingerprint) SoftNote("Anyone holding this phone unlocked can fill your passwords on the sites they belong to.", Tint.DANGER, Icons.Rounded.Warning)
         Section("What it does")
         Group {
             row { LinkRow(Icons.Rounded.Password, Tint.LOGIN, "Fills a sign-in", "Tap a login under the box, in an app or on a site") }
@@ -89,17 +117,34 @@ private fun AutofillBody(state: AppState, auto: com.arkhins.akashic.platform.Aut
         Group {
             row { LinkRow(Icons.Rounded.Language, Tint.CLOUD, "Chrome", "In Chrome's Settings, open Autofill services and choose Autofill using another service") }
         }
+        val notes = remember { FillNotes.read(state.platform.files) }
+        if (notes.isNotEmpty()) {
+            Section("Last sign-in screens")
+            Group {
+                notes.take(10).forEach { n ->
+                    val ok = n.what == FillNotes.OFFERED
+                    row { LinkRow(if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline, if (ok) Tint.ENV else Tint.API, n.where, FillNotes.meaning(n)) }
+                }
+            }
+        }
         if (switches.isNotEmpty()) {
             Section(if (switches.any { it.allowed == false }) "This device holds it back" else "On this device")
             Group { switches.forEach { sw -> row { SwitchLine(sw) } } }
         }
         SoftNote(
             if (state.testingMode) "Test build: the vault is never locked, so logins are offered without unlocking."
-            else "A login is offered at a tap only where it was saved. While the vault is locked, the list shows Unlock Akashic first.",
+            else "A login is offered at a tap only on the site or app it was saved for, and on every page of that site.",
             Tint.LOGIN, Icons.Rounded.Info,
         )
+        state.platform.passkeySettings?.let { open ->
+            Section("Passkeys")
+            Group {
+                row { LinkRow(Icons.Rounded.Fingerprint, Tint.LOGIN, "Keep passkeys in Akashic", "Turn on Akashic Vault in Android's list of passkey managers") { open() } }
+            }
+        }
         SoftNote(
-            "Android uses one autofill app at a time, so Akashic takes the place of Google's for passwords. Passkeys stay with Google Password Manager: Akashic can hold them only on Android 14 and later.",
+            if (state.platform.passkeySettings != null) "Android uses one autofill app at a time, so Akashic takes the place of Google's for passwords. New passkeys can be kept in Akashic too, and sync with the vault."
+            else "Android uses one autofill app at a time, so Akashic takes the place of Google's for passwords. Passkeys stay with Google Password Manager: Akashic can keep them on Android 14 and later.",
             Tint.NEUTRAL, Icons.Rounded.Info,
         )
     }

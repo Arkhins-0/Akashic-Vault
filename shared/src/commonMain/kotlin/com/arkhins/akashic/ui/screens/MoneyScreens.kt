@@ -1,5 +1,34 @@
 package com.arkhins.akashic.ui.screens
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Done
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Contactless
+import androidx.compose.material.icons.rounded.EditCalendar
+import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextAlign
+import com.arkhins.akashic.ui.components.ChipRow
+import com.arkhins.akashic.ui.components.QuickAction
+import com.arkhins.akashic.ui.components.QuickActions
+import com.arkhins.akashic.ui.components.SectionAction
+import com.arkhins.akashic.ui.components.Stat
+import com.arkhins.akashic.ui.components.StatTiles
+import com.arkhins.akashic.ui.components.TintTile
+import com.arkhins.akashic.ui.components.cardColor
+import com.arkhins.akashic.vault.CardSort
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -194,16 +223,25 @@ fun NetworkMark(network: CardNetwork?, color: Color, size: Dp = 40.dp) {
 
 // ---- the card itself ----
 
-/** "Expired" or "Expires soon" for a card whose date has passed or is within two months; null otherwise. */
-internal fun CardItem.expiryWarning(now: Long): String? {
-    val left = monthsLeft(now) ?: return null
-    return when { left < 0 -> "Expired"; left <= 1 -> "Expires soon"; else -> null }
+/** "Expired" or "Expires soon" for a card whose date has passed or is within three months; null otherwise. */
+internal fun CardItem.expiryWarning(now: Long): String? = when (expiryTag(now)) { "Expired" -> "Expired"; "Soon" -> "Expires soon"; else -> null }
+
+/** A small "Soon" (amber) or "Expired" (red) pill beside an expiry. */
+@Composable
+private fun ExpiryPill(tag: String, onCard: Boolean = false) {
+    val red = tag == "Expired"
+    Text(
+        tag, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold), maxLines = 1,
+        color = if (onCard) (if (red) Color(0xFFBE123C) else Color(0xFFB45309)) else (if (red) Tint.DANGER.ink else Tint.API.ink),
+        modifier = Modifier.padding(start = 5.dp).clip(CircleShape).background(if (onCard) Color.White else if (red) Tint.DANGER.soft else Tint.API.soft)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }
 
 /**
- * A card drawn as the card: its bank's colour as a gradient, the bank's logo on a white disc and
- * its name, a white tag when it expires soon, the gold chip, the number (all but the last four
- * digits as dots until [shown]), the name on it, its expiry and its scheme.
+ * A card drawn as the card: its bank's colour as a gradient, the bank's logo and name, a tag for
+ * each kind it is, the gold chip and the contactless mark, the number (all but the last four
+ * digits as dots until [shown]), the name on it, valid from and thru, and its scheme.
  */
 @Composable
 fun CardFace(state: AppState, card: CardItem, modifier: Modifier = Modifier, shown: Boolean = false, now: Long = remember { nowMillis() }, onClick: (() -> Unit)? = null) {
@@ -216,7 +254,7 @@ fun CardFace(state: AppState, card: CardItem, modifier: Modifier = Modifier, sho
         modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1.586f)
             .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.35f))
             .clip(shape)
-            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(lerp(fill, Color.Black, 0.3f), fill, lerp(fill, Color.White, 0.18f))))
+            .background(Brush.linearGradient(listOf(lerp(fill, Color.Black, 0.3f), fill, lerp(fill, Color.White, 0.18f))))
             .then(if (onClick != null) Modifier.clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() } else Modifier),
     ) {
         // Two soft white discs, as a printed card has.
@@ -227,20 +265,21 @@ fun CardFace(state: AppState, card: CardItem, modifier: Modifier = Modifier, sho
                 BankLogo(state, card.iconId, card.bank, 30.dp, Tint.CARD, Icons.Rounded.CreditCard, on = fill)
                 Text(
                     card.bank.ifBlank { card.title }, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                    color = on, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp, end = 8.dp),
+                    color = on, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp, end = 6.dp),
                 )
-                val warn = card.expiryWarning(now)
-                Text(
-                    warn ?: card.kindLabel, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold),
-                    color = if (warn != null) Color(0xFFBE123C) else on, maxLines = 1,
-                    modifier = Modifier.clip(CircleShape).background(if (warn != null) Color.White else on.copy(alpha = 0.16f)).padding(horizontal = 9.dp, vertical = 4.dp),
-                )
+                card.allKinds.forEach { k ->
+                    Text(
+                        CardKinds.label(k), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold),
+                        color = on, maxLines = 1,
+                        modifier = Modifier.padding(start = 5.dp).clip(CircleShape).background(on.copy(alpha = 0.16f)).padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                }
             }
-            // The chip, in gold, as on the plastic.
-            Box(
-                Modifier.padding(top = 14.dp).size(width = 36.dp, height = 27.dp).clip(RoundedCornerShape(6.dp))
-                    .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFFDE68A), Color(0xFFD4A017)))),
-            )
+            // The chip, in gold, as on the plastic, and the contactless mark.
+            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(width = 36.dp, height = 27.dp).clip(RoundedCornerShape(6.dp)).background(Brush.linearGradient(listOf(Color(0xFFFDE68A), Color(0xFFD4A017)))))
+                Icon(Icons.Rounded.Contactless, null, Modifier.padding(start = 10.dp).size(22.dp), tint = quiet)
+            }
             Spacer(Modifier.weight(1f))
             Text(
                 when { card.number.isEmpty() -> "•••• •••• •••• ••••"; shown -> Cards.grouped(card.number); else -> Cards.masked(card.number) },
@@ -249,13 +288,20 @@ fun CardFace(state: AppState, card: CardItem, modifier: Modifier = Modifier, sho
             )
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text("Name", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = quiet, maxLines = 1)
                     Text(card.holder.ifBlank { "—" }.uppercase(), style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold), color = on, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Column(Modifier.padding(end = 14.dp)) {
+                if (card.validFrom.isNotEmpty()) Column(Modifier.padding(end = 10.dp)) {
+                    Text("Valid from", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = quiet, maxLines = 1)
+                    Text(card.validFrom, style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"), color = on, maxLines = 1)
+                }
+                Column(Modifier.padding(end = 12.dp)) {
                     Text("Valid thru", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = quiet, maxLines = 1)
-                    Text(card.expiry.ifBlank { "—" }, style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"), color = on, maxLines = 1)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(card.expiry.ifBlank { "—" }, style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"), color = on, maxLines = 1)
+                        card.expiryTag(now)?.let { ExpiryPill(it, onCard = true) }
+                    }
                 }
                 NetworkMark(card.scheme, on, 32.dp)
             }
@@ -263,12 +309,68 @@ fun CardFace(state: AppState, card: CardItem, modifier: Modifier = Modifier, sho
     }
 }
 
+/** The back of a card: the magnetic strip, then the A to P grid, each box as dots until [shown]. */
+@Composable
+private fun CardBack(state: AppState, card: CardItem, shown: Boolean) {
+    val fill = bankFill(state, card.iconId, card.bank, Tint.CARD)
+    val on = fill.contentOn()
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(shape)
+            .background(Brush.linearGradient(listOf(lerp(fill, Color.Black, 0.3f), fill, lerp(fill, Color.White, 0.18f)))),
+    ) {
+        Box(Modifier.padding(top = 18.dp).fillMaxWidth().height(32.dp).background(Color(0xFF111318)))
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            (0 until 4).forEach { r ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (0 until 4).forEach { k ->
+                        val i = r * 4 + k
+                        Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                            Text(GRID_LETTERS[i].toString(), style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold), color = on.copy(alpha = 0.7f), modifier = Modifier.align(Alignment.TopStart).padding(start = 5.dp, top = 2.dp))
+                            Text(
+                                if (shown) card.grid.getOrNull(i).orEmpty().ifBlank { "—" } else "••",
+                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold), color = on, maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private const val GRID_LETTERS = "ABCDEFGHIJKLMNOP"
+
+/** A card as a small picture of itself for a list row: its colours, the chip and its last four. */
+@Composable
+private fun MiniCard(state: AppState, c: CardItem) {
+    val fill = bankFill(state, c.iconId, c.bank, Tint.CARD)
+    val on = fill.contentOn()
+    Box(Modifier.size(width = 50.dp, height = 32.dp).clip(RoundedCornerShape(6.dp)).background(Brush.linearGradient(listOf(lerp(fill, Color.Black, 0.3f), fill)))) {
+        Box(Modifier.padding(start = 5.dp, top = 6.dp).size(width = 10.dp, height = 7.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFE8C766)))
+        Text(
+            c.last4, style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+            color = on, maxLines = 1, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 2.dp),
+        )
+    }
+}
+
+/** What Share sends: the bank, the name, the number and the dates. Never the CVV, the PIN or the grid. */
+private fun shareLines(c: CardItem): String = listOfNotNull(
+    c.bank.ifBlank { c.title },
+    c.holder.takeIf { it.isNotBlank() }?.let { "Name on card: $it" },
+    c.number.takeIf { it.isNotEmpty() }?.let { "Card number: ${Cards.grouped(it)}" },
+    c.validFrom.takeIf { it.isNotEmpty() }?.let { "Valid from: $it" },
+    c.expiry.takeIf { it.isNotEmpty() }?.let { "Valid thru: $it" },
+).joinToString("\n")
+
 // ---- lists ----
 
-@OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.cardList(state: AppState, query: String, rows: Boolean) {
     item {
         val cards by state.vault.cards.collectAsState()
+        val settings by state.settings.state.collectAsState()
+        val sort = CardSort.of(settings.cardSort)
         val now = remember { nowMillis() }
         val q = query.trim()
         // Found by what a list shows: the bank, your name for it, the name on it, its kind, or its last digits. Never the whole number.
@@ -278,22 +380,134 @@ internal fun LazyListScope.cardList(state: AppState, query: String, rows: Boolea
                     c.scheme?.label?.contains(q, true) == true || (q.all(Char::isDigit) && c.last4.contains(q))
             }
         }
+        if (cards.isNotEmpty() && q.isEmpty()) {
+            val credit = cards.count { "credit" in it.allKinds }
+            val soon = cards.count { it.expiryTag(now) != null }
+            StatTiles(listOf(
+                Stat(Icons.Rounded.CreditCard, Tint.CARD, "${cards.size}", if (cards.size == 1) "Card" else "Cards"),
+                Stat(Icons.Rounded.Payments, Tint.CARD, "$credit", "Credit"),
+                Stat(Icons.Rounded.WarningAmber, if (soon > 0) Tint.API else Tint.NEUTRAL, "$soon", "Expire soon"),
+            ))
+        }
         when {
             cards.isEmpty() -> EmptyState(Category.CARDS.icon, "No cards yet", "Keep a card's number, expiry and who to call if it is lost.")
             shown.isEmpty() -> EmptyState(Icons.Rounded.Search, "Nothing found", "No card matches \"$q\".")
-            rows -> VaultEntries(shown.map { c ->
-                VaultEntry(
-                    title = c.title, line = c.line(), warn = c.expiryWarning(now),
-                    logo = { BankLogo(state, c.iconId, c.bank, it, Tint.CARD, Icons.Rounded.CreditCard) },
-                    onClick = { state.push(Screen.CardView(c.id)) },
-                )
-            }, rows = true)
-            // A wallet: each card as itself. Side by side where a window is wide enough.
-            else -> FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) { shown.forEach { c -> CardFace(state, c, now = now) { state.push(Screen.CardView(c.id)) } } }
+            else -> {
+                SortChip(sort) { picked -> state.settings.update { it.copy(cardSort = picked.id) } }
+                if (rows) CardRows(state, shown, sort, now) else CardWallet(state, CardSort.sorted(shown, sort), now)
+            }
         }
+    }
+}
+
+private fun sortIcon(s: CardSort): ImageVector = when (s) {
+    CardSort.ADDED -> Icons.Rounded.Schedule
+    CardSort.CHANGED -> Icons.Rounded.EditCalendar
+    CardSort.KIND -> Icons.Rounded.KindIcon
+    CardSort.BANK -> Icons.Rounded.AccountBalance
+    CardSort.AZ -> Icons.Rounded.ArrowDownward
+    CardSort.ZA -> Icons.Rounded.ArrowUpward
+}
+
+/** The order of the cards: a chip on the right that drops down the six orders, a tick on the one in use. */
+@Composable
+private fun SortChip(sort: CardSort, onPick: (CardSort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.End) {
+        Box {
+            Row(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(cardColor())
+                    .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); open = true }
+                    .padding(start = 9.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(sortIcon(sort), null, Modifier.size(17.dp), tint = Tint.CARD.ink)
+                Text(sort.label, style = MaterialTheme.typography.labelLarge, color = c.onSurface, maxLines = 1, modifier = Modifier.padding(start = 6.dp, end = 2.dp))
+                Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(18.dp), containerColor = c.surfaceContainerHigh) {
+                CardSort.entries.forEach { s ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(s.label, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = c.onSurface, maxLines = 1)
+                                Text(s.detail, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1)
+                            }
+                        },
+                        leadingIcon = { TintTile(sortIcon(s), if (s == sort) Tint.CARD else Tint.NEUTRAL, 32.dp) },
+                        trailingIcon = { if (s == sort) Icon(Icons.Rounded.Done, null, Modifier.size(20.dp), tint = Tint.CARD.ink) },
+                        onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); open = false; onPick(s) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The cards stacked as in a wallet, each showing its top edge: bank, kinds. The one at the front
+ * shows whole; a tap on another brings it out, a tap on the front one opens its page.
+ */
+@Composable
+private fun CardWallet(state: AppState, cards: List<CardItem>, now: Long) {
+    var frontId by remember { mutableStateOf<String?>(null) }
+    val front = cards.firstOrNull { it.id == frontId } ?: cards.first()
+    val order = cards.filter { it.id != front.id } + front
+    val scope = rememberCoroutineScope()
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), contentAlignment = Alignment.TopCenter) {
+        val w = if (maxWidth < 420.dp) maxWidth else 420.dp
+        val band = 56.dp
+        Box(Modifier.width(w).height(band * (order.size - 1) + w / 1.586f)) {
+            order.forEachIndexed { i, c ->
+                CardFace(state, c, Modifier.offset(y = band * i), now = now) {
+                    if (c.id == front.id) state.push(Screen.CardView(c.id)) else frontId = c.id
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    QuickActions(Tint.CARD, listOfNotNull(
+        QuickAction(Icons.Rounded.ContentCopy, "Number", "Copies the whole card number") { state.copy(scope, "Card number", front.number) }.takeIf { front.number.isNotEmpty() },
+        QuickAction(Icons.Rounded.Visibility, "Details", "Opens the card's page") { state.push(Screen.CardView(front.id)) },
+        QuickAction(Icons.Rounded.Edit, "Edit", "Change the card's details") { state.push(Screen.CardEdit(front.id)) },
+        state.platform.shareText?.let { share -> QuickAction(Icons.Rounded.IosShare, "Share", "The bank, name, number and dates; never the CVV or PIN") { share(front.title, shareLines(front)) } },
+    ))
+}
+
+/** The cards as rows: the name on the card first, the bank after it in the card colour; under headings when sorted by kind or bank. */
+@Composable
+private fun CardRows(state: AppState, cards: List<CardItem>, sort: CardSort, now: Long) {
+    CardSort.groups(cards, sort).forEach { (title, list) ->
+        if (title != null) Section("$title · ${list.size}")
+        Group { list.forEach { c -> row { CardRow(state, c, now) { state.push(Screen.CardView(c.id)) } } } }
+    }
+}
+
+@Composable
+private fun CardRow(state: AppState, c: CardItem, now: Long, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() }.padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MiniCard(state, c)
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(c.who, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (c.bank.isNotBlank() && !c.bank.equals(c.who, true)) Text(
+                    c.bank, style = MaterialTheme.typography.labelLarge, color = Tint.CARD.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(c.line(), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                c.expiryTag(now)?.let { ExpiryPill(it) }
+            }
+        }
+        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = cs.outline)
     }
 }
 
@@ -333,6 +547,7 @@ fun CardViewScreen(state: AppState, id: String) {
     var showNumber by remember { mutableStateOf(false) }
     var showCvv by remember { mutableStateOf(false) }
     var showPin by remember { mutableStateOf(false) }
+    var showGrid by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -345,12 +560,18 @@ fun CardViewScreen(state: AppState, id: String) {
 
     Page {
         TopBar({ state.pop() }) {
+            state.platform.shareText?.let { share -> ToolbarAction(Icons.Rounded.IosShare, "Share card") { share(card.title, shareLines(card)) } }
             ToolbarAction(Icons.Rounded.Edit, "Edit card") { state.push(Screen.CardEdit(id)) }
             ToolbarAction(Icons.Rounded.DeleteOutline, "Delete card", danger = true) { confirmDelete = true }
         }
         // The card itself is the header. A tap shows or hides its number.
         Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
             CardFace(state, card, shown = showNumber, now = now, onClick = if (card.number.isNotEmpty()) ({ showNumber = !showNumber }) else null)
+        }
+        // Each kind it is, and its scheme, as tags.
+        ChipRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
+            card.allKinds.forEach { Chip(CardKinds.label(it), Tint.CARD) }
+            card.scheme?.let { Chip(it.label) }
         }
         card.monthsLeft(now)?.let { left ->
             when {
@@ -368,6 +589,7 @@ fun CardViewScreen(state: AppState, id: String) {
                 ) { copy("Card number", card.number) }
             }
             if (card.holder.isNotEmpty()) row { FieldRow("Name on card", card.holder, icon = Icons.Rounded.Person, tint = Tint.CARD) { copy("Name", card.holder) } }
+            if (card.validFrom.isNotEmpty()) row { FieldRow("Valid from", card.validFrom, mono = true, icon = Icons.Rounded.EventAvailable, tint = Tint.CARD) { copy("Valid from", card.validFrom) } }
             if (card.expiry.isNotEmpty()) row { FieldRow("Valid thru", card.expiry, mono = true, icon = Icons.Rounded.Event, tint = Tint.CARD) { copy("Expiry", card.expiry) } }
             if (card.cvv.isNotEmpty()) row {
                 FieldRow("CVV", card.cvv, secret = true, shown = showCvv, masked = "•••", onToggle = { showCvv = !showCvv }, icon = Icons.Rounded.Lock, tint = Tint.CARD) { copy("CVV", card.cvv) }
@@ -381,6 +603,14 @@ fun CardViewScreen(state: AppState, id: String) {
             if (card.bank.isNotEmpty()) row { FieldRow("Bank or issuer", card.bank, icon = Icons.Rounded.AccountBalance, tint = Tint.BANK) }
             row { FieldRow("Type", listOfNotNull(card.kindLabel, card.scheme?.label).joinToString(" · "), icon = Icons.Rounded.KindIcon, tint = Tint.NEUTRAL) }
             if (card.contact.isNotEmpty()) row { FieldRow("If lost, call", card.contact, icon = Icons.Rounded.Call, tint = Tint.DANGER) { copy("Number", card.contact) } }
+        }
+        if (card.hasGrid) {
+            // The grid is a secret: dots until the eye, and hidden again on its own.
+            LaunchedEffect(showGrid) { if (showGrid) { kotlinx.coroutines.delay(30_000); showGrid = false } }
+            Section("Grid · A to P, on the back") {
+                SectionAction(if (showGrid) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showGrid) "Hide the grid" else "Show the grid", Tint.CARD) { showGrid = !showGrid }
+            }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { CardBack(state, card, showGrid) }
         }
         if (card.notes.isNotEmpty()) { Section("Notes"); NotesCard(card.notes) }
     }
@@ -396,6 +626,25 @@ fun CardViewScreen(state: AppState, id: String) {
             confirmDelete = false
             state.pop()
             state.say(scope, "Deleted ${card.title}")
+        }
+    }
+}
+
+/** The A to P grid to type: four rows of four boxes, each with its letter. */
+@Composable
+private fun GridEditor(grid: List<String>, onChange: (Int, String) -> Unit) {
+    val style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
+    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        (0 until 4).forEach { r ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (0 until 4).forEach { k ->
+                    val i = r * 4 + k
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Text(GRID_LETTERS[i].toString(), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Tint.CARD.ink)
+                        BareField(grid[i], { v -> onChange(i, v.filter(Char::isLetterOrDigit).take(3).uppercase()) }, "··", style = style, keyboardType = KeyboardType.Number)
+                    }
+                }
+            }
         }
     }
 }
@@ -473,11 +722,14 @@ fun CardEditScreen(state: AppState, id: String?) {
     val existing = id?.let { i -> state.vault.cards.value.firstOrNull { it.id == i } }
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var bank by remember { mutableStateOf(existing?.bank ?: "") }
-    var kind by remember { mutableStateOf(existing?.kind ?: "credit") }
+    var kinds by remember { mutableStateOf(existing?.allKinds ?: listOf("credit")) }
     var number by remember { mutableStateOf(existing?.number ?: "") }
     var holder by remember { mutableStateOf(existing?.holder ?: "") }
     // Month and two-digit year as four digits; the slash is only drawn.
     var expiry by remember { mutableStateOf(existing?.expiry?.filter(Char::isDigit) ?: "") }
+    var from by remember { mutableStateOf(existing?.validFrom?.filter(Char::isDigit) ?: "") }
+    var hasGrid by remember { mutableStateOf(existing?.hasGrid == true) }
+    var grid by remember { mutableStateOf(List(16) { i -> existing?.grid?.getOrNull(i).orEmpty() }) }
     var cvv by remember { mutableStateOf(existing?.cvv ?: "") }
     var pin by remember { mutableStateOf(existing?.pin ?: "") }
     var network by remember { mutableStateOf(existing?.network ?: "") }
@@ -489,11 +741,16 @@ fun CardEditScreen(state: AppState, id: String?) {
 
     val parsed = Cards.parseExpiry(expiry)
     val expiryError = if (expiry.length == 4 && parsed == null) "The month is 01 to 12" else null
+    val fromParsed = Cards.parseExpiry(from)
+    val fromError = if (from.length == 4 && fromParsed == null) "The month is 01 to 12" else null
     val draft = (existing ?: CardItem()).copy(
-        name = name.trim(), bank = bank.trim(), kind = kind, number = number, holder = holder.trim(), expMonth = parsed?.first ?: 0, expYear = parsed?.second ?: 0,
+        name = name.trim(), bank = bank.trim(), kind = kinds.first(), kinds = if (kinds.size > 1) kinds else emptyList(),
+        number = number, holder = holder.trim(), expMonth = parsed?.first ?: 0, expYear = parsed?.second ?: 0,
+        fromMonth = fromParsed?.first ?: 0, fromYear = fromParsed?.second ?: 0,
         cvv = cvv, pin = pin, network = network, contact = contact.trim(), notes = notes.trim(), iconId = iconId,
+        grid = if (hasGrid && grid.any { it.isNotBlank() }) grid.map { it.trim() } else emptyList(),
     )
-    val canSave = (bank.isNotBlank() || name.isNotBlank() || number.isNotEmpty()) && (expiry.isEmpty() || parsed != null)
+    val canSave = (bank.isNotBlank() || name.isNotBlank() || number.isNotEmpty()) && (expiry.isEmpty() || parsed != null) && (from.isEmpty() || fromParsed != null)
 
     fun save() {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -513,7 +770,18 @@ fun CardEditScreen(state: AppState, id: String?) {
         Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) { CardFace(state, draft, shown = true) }
         Group {
             row { BankField(state, Tint.CARD, bank) { bank = it } }
-            row { FormChoice(Icons.Rounded.KindIcon, Tint.CARD, "Type", CardKinds.all, kind) { kind = it } }
+            row {
+                // More than one can be picked: a debit card that is also prepaid. The first stays its main kind.
+                FormRow(Icons.Rounded.KindIcon, Tint.CARD, "Type") {
+                    ChipRow(Modifier.padding(top = 6.dp)) {
+                        CardKinds.all.forEach { (k, label) ->
+                            Chip(label, selected = k in kinds) {
+                                kinds = if (k in kinds) (kinds - k).ifEmpty { kinds } else kinds + k
+                            }
+                        }
+                    }
+                }
+            }
             row { FormField(Icons.AutoMirrored.Rounded.Label, Tint.CARD, "Your name for it", name, { name = it }, "Optional, like Travel card", capitalize = true) }
         }
         Section("On the card")
@@ -526,7 +794,29 @@ fun CardEditScreen(state: AppState, id: String?) {
             }
             row { FormField(Icons.Rounded.Person, Tint.CARD, "Name on card", holder, { holder = it }, capitalize = true) }
             row {
-                DigitsField(Icons.Rounded.Event, Tint.CARD, "Valid thru", expiry, { v -> expiry = v.filter(Char::isDigit).take(4) }, "MM/YY", cuts = listOf(2), gap = '/', error = expiryError)
+                DigitsField(
+                    Icons.Rounded.Event, Tint.CARD, "Valid thru", expiry, { v -> expiry = v.filter(Char::isDigit).take(4) }, "MM/YY", cuts = listOf(2), gap = '/', error = expiryError,
+                    // A card runs to the end of a month: any day in it gives the month and year.
+                    trailing = {
+                        val at = if (expiry.length == 4) com.arkhins.akashic.vault.Dates.of(2000 + expiry.takeLast(2).toInt(), expiry.take(2).toInt().coerceIn(1, 12), 1) ?: 0L else 0L
+                        com.arkhins.akashic.ui.components.DatePickButton(at, Tint.CARD, "valid thru month") { picked ->
+                            val iso = com.arkhins.akashic.dev.isoDate(picked)
+                            expiry = iso.substring(5, 7) + iso.substring(2, 4)
+                        }
+                    },
+                )
+            }
+            row {
+                DigitsField(
+                    Icons.Rounded.EventAvailable, Tint.CARD, "Valid from", from, { v -> from = v.filter(Char::isDigit).take(4) }, "MM/YY", cuts = listOf(2), gap = '/', error = fromError,
+                    trailing = {
+                        val at = if (from.length == 4) com.arkhins.akashic.vault.Dates.of(2000 + from.takeLast(2).toInt(), from.take(2).toInt().coerceIn(1, 12), 1) ?: 0L else 0L
+                        com.arkhins.akashic.ui.components.DatePickButton(at, Tint.CARD, "valid from month") { picked ->
+                            val iso = com.arkhins.akashic.dev.isoDate(picked)
+                            from = iso.substring(5, 7) + iso.substring(2, 4)
+                        }
+                    },
+                )
             }
             row { FormSecret(Icons.Rounded.Lock, Tint.CARD, "CVV", cvv, { v -> cvv = v.filter(Char::isDigit).take(4) }) }
             row { FormSecret(Icons.Rounded.Pin, Tint.CARD, "PIN", pin, { v -> pin = v.filter(Char::isDigit).take(6) }) }
@@ -534,6 +824,11 @@ fun CardEditScreen(state: AppState, id: String?) {
                 val auto = Cards.network(number)?.let { "Auto · ${it.label}" } ?: "Auto"
                 FormChoice(Icons.Rounded.Language, Tint.CARD, "Network", listOf("" to auto) + CardNetwork.entries.map { it.id to it.label }, network) { network = it }
             }
+        }
+        Section("Grid on the back")
+        Group {
+            row { FormToggle(Icons.Rounded.GridOn, Tint.CARD, "A to P grid", hasGrid, detail = "The boxes some banks print on the back of a debit card") { hasGrid = it } }
+            if (hasGrid) row { GridEditor(grid) { i, v -> grid = grid.toMutableList().also { it[i] = v } } }
         }
         Section("More")
         Group {

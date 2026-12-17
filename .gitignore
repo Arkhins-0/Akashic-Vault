@@ -15,6 +15,9 @@ local.properties
 google-services.json
 keystore.properties
 firebase-web.json
+# A Firebase service account's private key: never in the repository
+*firebase-adminsdk*.json
+*service-account*.json
 .env
 .env.*
 
