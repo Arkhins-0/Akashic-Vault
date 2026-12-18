@@ -15,7 +15,7 @@ sealed interface VercelState {
     data object NotSetUp : VercelState
     data object SignedOut : VercelState
     /** [teamId] blank means the personal account. */
-    data class SignedIn(val username: String, val name: String, val teamId: String, val teamName: String) : VercelState
+    data class SignedIn(val username: String, val name: String, val teamId: String, val teamName: String, /** How many other accounts are kept beside this one. */ val more: Int = 0) : VercelState
 }
 
 /** The Vercel sign-in, sealed with the vault key next to the vault (see Vault.writeLocalSecret). */
@@ -27,6 +27,8 @@ data class VercelSession(
     val teamId: String = "", val teamName: String = "", val at: Long = 0,
     /** Every project this sign-in has seen, kept so one that is deleted on Vercel is noticed and can still be named. */
     val seen: List<SeenProject> = emptyList(),
+    /** The other accounts kept. Only the one in use carries them, and only in the file. */
+    val others: List<VercelSession> = emptyList(),
 )
 
 /** A Vercel project as last seen: enough to name it after it's gone. [goneAt] is when it was first found missing, 0 while it's there. */
@@ -41,10 +43,12 @@ data class SeenProject(val id: String, val name: String, val repo: String = "", 
  * token, pasted or, on a computer, the one the Vercel CLI saved. The token never leaves this
  * device except to api.vercel.com; it is not in backups or sync.
  */
-class VercelAccount(private val vault: Vault, http: Http?) {
+class VercelAccount(private val vault: Vault, http: Http?) : ManyAccounts {
     val client: VercelClient? = if (http != null) VercelClient(http) else null
     private val json = Json { ignoreUnknownKeys = true }
     private var session: VercelSession? = null
+    /** The other accounts, each a tap from being the one in use. */
+    private var others: List<VercelSession> = emptyList()
     private var loaded = false
     /** The last project list read, kept for this session; the key is the token and team it was read with. */
     private var projectCache: Pair<String, List<VercelProject>>? = null
@@ -52,6 +56,9 @@ class VercelAccount(private val vault: Vault, http: Http?) {
 
     private val _state = MutableStateFlow<VercelState>(if (client == null) VercelState.NotSetUp else VercelState.SignedOut)
     val state: StateFlow<VercelState> = _state.asStateFlow()
+
+    private val _accounts = MutableStateFlow<List<KeyWho>>(emptyList())
+    override val accounts: StateFlow<List<KeyWho>> = _accounts.asStateFlow()
 
     /** Ids and "name:" keys of deleted projects the user settled; see Settings.vercelSettled. */
     var settled: () -> Set<String> = { emptySet() }
@@ -69,25 +76,44 @@ class VercelAccount(private val vault: Vault, http: Http?) {
         if (client == null || loaded) return
         val text = vault.readLocalSecret(Vault.VERCEL_FILE) ?: return
         loaded = true
-        session = runCatching { json.decodeFromString(VercelSession.serializer(), text) }.getOrNull()
+        val read = runCatching { json.decodeFromString(VercelSession.serializer(), text) }.getOrNull()
+        session = read?.copy(others = emptyList())
+        others = read?.others.orEmpty().map { it.copy(others = emptyList()) }
         publish()
     }
 
     fun forget() {
+        client?.forget()
         session = null
+        others = emptyList()
         projectCache = null
         loaded = false
         _gone.value = emptyList()
+        _accounts.value = emptyList()
         if (client != null) _state.value = VercelState.SignedOut
     }
 
     fun resave() { session?.let(::save) }
 
+    /** Signs out of the account in use. The one added first of the rest, if any, takes its place. */
     fun signOut() {
+        val next = others.minByOrNull { it.at }
+        others = others.filter { it !== next }
         session = null
         projectCache = null
-        vault.writeLocalSecret(Vault.VERCEL_FILE, null)
-        publish()
+        if (next != null) save(next) else {
+            vault.writeLocalSecret(Vault.VERCEL_FILE, null)
+            publish()
+        }
+    }
+
+    override fun holds(token: String): Boolean = token.trim().let { t -> t.isNotEmpty() && (session?.token == t || others.any { it.token == t }) }
+
+    override fun use(at: Long) {
+        val next = others.firstOrNull { it.at == at } ?: return
+        others = others.filter { it !== next } + listOfNotNull(session)
+        projectCache = null
+        save(next)
     }
 
     fun token(): String? = session?.token
@@ -102,8 +128,14 @@ class VercelAccount(private val vault: Vault, http: Http?) {
             return SignInResult.Failed(if (e.status == 401 || e.status == 403) "Vercel doesn't accept this token. It may have run out or been removed." else e.message ?: "")
         }
         if (user.username.isBlank()) return SignInResult.Failed("Vercel didn't say whose token this is.")
-        // The same person with a new token keeps the record of what was seen.
-        save(VercelSession(token, user.username, user.name, from, at = nowMillis(), seen = session?.takeIf { it.username == user.username }?.seen.orEmpty()))
+        // The same person with a new token keeps the record of what was seen, and the team picked;
+        // someone else is one more account beside the others.
+        val all = others + listOfNotNull(session)
+        val old = all.firstOrNull { it.username == user.username }
+        others = all.filter { it.username != user.username }
+        projectCache = null
+        save(VercelSession(token, user.username, user.name, from, old?.teamId.orEmpty(), old?.teamName.orEmpty(),
+            at = old?.at ?: freeAt(nowMillis(), others.map { it.at }), seen = old?.seen.orEmpty()))
         return SignInResult.Done(user.username)
     }
 
@@ -225,9 +257,9 @@ class VercelAccount(private val vault: Vault, http: Http?) {
     }
 
     private fun save(s: VercelSession) {
-        session = s
+        session = s.copy(others = emptyList())
         loaded = true
-        vault.writeLocalSecret(Vault.VERCEL_FILE, json.encodeToString(VercelSession.serializer(), s))
+        vault.writeLocalSecret(Vault.VERCEL_FILE, json.encodeToString(VercelSession.serializer(), s.copy(others = others.sortedBy { it.at })))
         publish()
     }
 
@@ -243,8 +275,9 @@ class VercelAccount(private val vault: Vault, http: Http?) {
         _state.value = when {
             client == null -> VercelState.NotSetUp
             s == null -> VercelState.SignedOut
-            else -> VercelState.SignedIn(s.username, s.name, s.teamId, s.teamName)
+            else -> VercelState.SignedIn(s.username, s.name, s.teamId, s.teamName, others.size)
         }
+        _accounts.value = (listOfNotNull(s) + others).sortedBy { it.at }.map { KeyWho(it.at, it.username, it.teamName.ifBlank { it.name }, it === s, it.token.takeLast(4)) }
     }
 
     companion object {

@@ -6,6 +6,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -51,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -89,6 +92,18 @@ private class CardLook(
     val brand: String,
     val tag: String,
     val backHead: String = head,
+    /** The brand drawn as a filled tag: a family card's type code, printed large. */
+    val badge: Boolean = false,
+)
+
+/** The codes a Tamil Nadu smart family card prints for what the family draws. */
+internal val rationTypes = listOf("PHH", "PHH-AAY", "NPHH", "NPHH-S", "NPHH-NC")
+
+private fun rationType(d: IdDocItem): String = d.more.firstOrNull { it.label.equals("Card type", true) }?.value.orEmpty().trim().uppercase()
+
+/** True for a Tamil Nadu family card: by who issued it, its address, or a type code only that state prints. */
+private fun tamilNadu(d: IdDocItem): Boolean = d.kind == IdKinds.RATION && (
+    d.issuer.contains("tamil", true) || d.address.replace(" ", "").contains("tamilnadu", true) || rationType(d) in listOf("PHH-AAY", "NPHH-S", "NPHH-NC")
 )
 
 private fun c(argb: Long) = Color(argb)
@@ -115,11 +130,15 @@ private fun cardLook(d: IdDocItem): CardLook = when (d.kind) {
         "INDIAN UNION DRIVING LICENCE", d.issuer.uppercase().ifBlank { null }, "DL", "Indian Union Driving Licence",
     )
     // Green and white as the smart family card is: the department above, "Family Card" in the band's green.
+    // Front: the state and the department, the type code large. Back: the family, the shop and the number.
     IdKinds.RATION -> CardLook(
         listOf(c(0xFFFCFEF9), c(0xFFF3FBEA), c(0xFFE6F6D6), c(0xFFD7F0C2)), c(0xFF15803D).copy(alpha = 0.16f) to c(0xFF65A30D).copy(alpha = 0.10f),
         c(0xFF166534), listOf(c(0xFF166534), c(0xFF166534), c(0xFF86EFAC), Color.Transparent),
-        "CIVIL SUPPLIES & CONSUMER PROTECTION", d.issuer.uppercase().ifBlank { null }, "Family Card", "Smart Ration Card",
-        backHead = "FAMILY MEMBERS",
+        if (tamilNadu(d)) "GOVERNMENT OF TAMIL NADU" else "CIVIL SUPPLIES & CONSUMER PROTECTION",
+        if (tamilNadu(d)) "CIVIL SUPPLIES & CONSUMER PROTECTION" else d.issuer.uppercase().ifBlank { null },
+        rationType(d).ifBlank { "Family Card" }, "Smart Ration Card",
+        backHead = if (d.members.isEmpty()) "FAMILY CARD" else "FAMILY MEMBERS · ${d.members.size}",
+        badge = rationType(d).isNotBlank(),
     )
     // The passport's navy, with its gold for the name.
     IdKinds.PASSPORT -> CardLook(
@@ -158,7 +177,7 @@ private fun frontFacts(d: IdDocItem): List<Pair<String, String>> = when (d.kind)
     IdKinds.PAN -> listOf("Father's name" to d.relation, "DOB" to day(d.dob))
     IdKinds.VOTER -> listOf(relationLabel(d) to d.relation, "Gender" to d.gender)
     IdKinds.DL -> listOf("DOB" to day(d.dob), "Valid (NT)" to day(d.validTill), "Blood group" to d.more.firstOrNull { it.label == "Blood group" }?.value.orEmpty())
-    IdKinds.RATION -> listOf(relationLabel(d) to d.relation, "DOB" to day(d.dob), "Card type" to d.more.firstOrNull { it.label == "Card type" }?.value.orEmpty())
+    IdKinds.RATION -> listOf(relationLabel(d) to d.relation, "DOB" to day(d.dob))
     IdKinds.PASSPORT -> listOf("DOB" to day(d.dob), "Gender" to d.gender, "Valid till" to day(d.validTill))
     else -> listOf("DOB" to day(d.dob), "Valid till" to day(d.validTill), "Gender" to d.gender)
 }.filter { it.second.isNotBlank() }.take(3)
@@ -173,7 +192,7 @@ private fun backFacts(d: IdDocItem): List<Pair<String, String>> {
             relationLabel(d) to d.relation, "Issued on" to day(d.issuedOn), "First issued" to more("First issued"),
             "Classes" to more("Vehicle classes"), "Valid (TR)" to more("Valid (transport)"), "Organ donor" to more("Organ donor"),
         )
-        IdKinds.RATION -> listOf("Members" to d.members.size.takeIf { it > 0 }?.toString().orEmpty(), "Fair price shop" to more("Fair price shop"))
+        IdKinds.RATION -> listOf("Fair price shop" to more("Fair price shop"), "Taluk" to more("Taluk"))
         IdKinds.PASSPORT -> listOf(relationLabel(d) to d.relation, "Spouse" to more("Spouse"), "File number" to more("File number"))
         else -> listOf(relationLabel(d) to d.relation, "Issued on" to day(d.issuedOn))
     }.filter { it.second.isNotBlank() }
@@ -195,12 +214,14 @@ private fun DrawScope.waves(color: Color, cx: Float, cy: Float, stretch: Float, 
  * to the back (when the back has anything); a tap on an Aadhaar's number shows or hides it.
  */
 @Composable
-internal fun IdRealCard(d: IdDocItem, face: ImageBitmap?, shown: Boolean, onNumber: () -> Unit) {
-    val look = remember(d.kind, d.issuer) { cardLook(d) }
+internal fun IdRealCard(d: IdDocItem, face: ImageBitmap?, shown: Boolean, turned: Boolean = false, onNumber: () -> Unit) {
+    val look = remember(d) { cardLook(d) }
     val haptics = LocalHapticFeedback.current
     val back = remember(d) { backFacts(d) }
-    val hasBack = back.isNotEmpty() || d.address.isNotBlank() || d.members.isNotEmpty()
-    var flipped by remember { mutableStateOf(false) }
+    val ration = d.kind == IdKinds.RATION
+    // A family card's number is on its back, and its address on the front.
+    val hasBack = back.isNotEmpty() || d.members.isNotEmpty() || if (ration) d.number.isNotBlank() else d.address.isNotBlank()
+    var flipped by remember { mutableStateOf(turned) }
     val turn by animateFloatAsState(if (flipped && hasBack) 180f else 0f, tween(550))
     val density = LocalDensity.current.density
     val shape = RoundedCornerShape(20.dp)
@@ -231,9 +252,15 @@ internal fun IdRealCard(d: IdDocItem, face: ImageBitmap?, shown: Boolean, onNumb
                 Row(verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f)) {
                         Text(if (front) look.head else look.backHead, color = soft, fontSize = s(10f), fontWeight = FontWeight.Bold, letterSpacing = (1.5f * u).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (front && look.sub != null) Text(look.sub, color = quiet, fontSize = s(9f), fontWeight = FontWeight.SemiBold, letterSpacing = (1.2f * u).sp, maxLines = 1)
+                        if (front && look.sub != null) Text(look.sub, color = quiet, fontSize = s(9f), fontWeight = FontWeight.SemiBold, letterSpacing = (1.2f * u).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (front) Text(look.brand, color = look.accent, fontSize = s(15f), fontWeight = FontWeight.Bold, maxLines = 1)
+                    if (front && look.badge) Text(
+                        look.brand, color = Color.White, fontSize = s(13f), fontWeight = FontWeight.Bold, maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape((7 * u).dp)).background(look.accent).padding(horizontal = (9 * u).dp, vertical = (2 * u).dp),
+                    )
+                    else if (front) Text(look.brand, color = look.accent, fontSize = s(15f), fontWeight = FontWeight.Bold, maxLines = 1)
+                    // A family card's number heads its back, which leaves the foot's room to the names.
+                    else if (ration && d.number.isNotBlank()) Text(d.shownNumber, color = ink, fontSize = s(15f), fontWeight = FontWeight.SemiBold, letterSpacing = (1.5f * u).sp, maxLines = 1)
                 }
                 Box(Modifier.padding(top = (10 * u).dp).fillMaxWidth().height(2.dp).clip(RoundedCornerShape(2.dp)).background(Brush.horizontalGradient(look.stripe)))
                 if (front) {
@@ -258,6 +285,10 @@ internal fun IdRealCard(d: IdDocItem, face: ImageBitmap?, shown: Boolean, onNumb
                         Column(Modifier.weight(1f)) {
                             Text(d.name.ifBlank { "No name yet" }, color = if (d.name.isBlank()) quiet else ink, fontSize = s(17f), fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = s(20f))
                             Facts(frontFacts(d), u, quiet, ink)
+                            if (ration && d.address.isNotBlank()) {
+                                Text("ADDRESS", color = quiet, fontSize = s(9f), fontWeight = FontWeight.SemiBold, letterSpacing = (1.1f * u).sp, maxLines = 1, modifier = Modifier.padding(top = (7 * u).dp))
+                                Text(d.address.replace('\n', ' '), color = soft, fontSize = s(10.5f), lineHeight = s(14f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 } else {
@@ -275,7 +306,7 @@ internal fun IdRealCard(d: IdDocItem, face: ImageBitmap?, shown: Boolean, onNumb
                                 }
                             }
                         }
-                        if (d.address.isNotBlank() && d.members.isEmpty()) {
+                        if (d.address.isNotBlank() && d.members.isEmpty() && !ration) {
                             Text("ADDRESS", color = quiet, fontSize = s(9f), fontWeight = FontWeight.SemiBold, letterSpacing = (1.2f * u).sp, modifier = Modifier.padding(top = if (back.isEmpty()) 0.dp else (10 * u).dp))
                             Text(d.address, color = soft, fontSize = s(12.5f), lineHeight = s(19f), maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                         }
@@ -283,7 +314,7 @@ internal fun IdRealCard(d: IdDocItem, face: ImageBitmap?, shown: Boolean, onNumb
                 }
             }
             // The number, the fine line and the caption, at the foot of both sides.
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = (20 * u).dp).padding(bottom = (12 * u).dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (!(ration && front && d.address.isNotBlank())) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = (20 * u).dp).padding(bottom = (12 * u).dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val aadhaar = d.kind == IdKinds.AADHAAR
                 val number = if (aadhaar && !shown) d.maskedNumber else d.shownNumber.ifBlank { d.maskedNumber }
                 val text = buildAnnotatedString {
@@ -293,7 +324,7 @@ internal fun IdRealCard(d: IdDocItem, face: ImageBitmap?, shown: Boolean, onNumb
                         append(number.removePrefix("XXXX XXXX"))
                     } else append(number)
                 }
-                Text(
+                if (!ration) Text(
                     text, color = ink, maxLines = 1, textAlign = TextAlign.Center,
                     style = TextStyle(fontSize = s(22f), fontWeight = FontWeight.SemiBold, letterSpacing = (4f * u).sp, fontFeatureSettings = "tnum"),
                     modifier = if (aadhaar && d.number.isNotEmpty()) Modifier.clip(RoundedCornerShape(8.dp)).clickable(remember { MutableInteractionSource() }, null) {
@@ -302,7 +333,8 @@ internal fun IdRealCard(d: IdDocItem, face: ImageBitmap?, shown: Boolean, onNumb
                 )
                 Box(Modifier.padding(top = (7 * u).dp, bottom = (5 * u).dp).fillMaxWidth(0.78f).height(1.dp)
                     .background(Brush.horizontalGradient(listOf(Color.Transparent, look.accent, look.accent, look.accent, look.accent, Color.Transparent))))
-                Text(look.tag, color = look.accent, fontSize = s(10.5f), letterSpacing = (0.5f * u).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // The back of a Tamil Nadu card ends with where to ask: the portal and its two helplines.
+                Text(if (!front && tamilNadu(d)) "tnpds.gov.in · 1967 · 1800 425 5901" else look.tag, color = look.accent, fontSize = s(10.5f), letterSpacing = (0.5f * u).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -336,6 +368,8 @@ internal fun ZoomViewer(
     at: Int,
     onTab: (Int) -> Unit,
     onDismiss: () -> Unit,
+    /** Pictures to swipe through with no tab each: the corner then says which one this is. */
+    count: Int = 0,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -343,6 +377,11 @@ internal fun ZoomViewer(
         var scale by remember(picture) { mutableStateOf(1f) }
         var offset by remember(picture) { mutableStateOf(Offset.Zero) }
         var area by remember { mutableStateOf(IntSize.Zero) }
+        // Several pictures: a sideways swipe on one that isn't zoomed goes to the next, or the one before.
+        val many = maxOf(tabs.size, count)
+        var swipe by remember(picture) { mutableStateOf(0f) }
+        val far = with(LocalDensity.current) { 56.dp.toPx() }
+        val go by androidx.compose.runtime.rememberUpdatedState(onTab)
         fun clamp(o: Offset, s: Float): Offset {
             val mx = area.width * (s - 1f) / 2f
             val my = area.height * (s - 1f) / 2f
@@ -352,9 +391,19 @@ internal fun ZoomViewer(
             Image(
                 picture, title, contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().onSizeChanged { area = it }
-                    .pointerInput(picture) {
+                    .pointerInput(picture, many, at) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            do { val e = awaitPointerEvent(PointerEventPass.Initial) } while (e.changes.any { it.pressed })
+                            val to = when { swipe < -far -> at + 1; swipe > far -> at - 1; else -> at }
+                            swipe = 0f
+                            if (to != at && to in 0 until many) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); go(to) }
+                        }
+                    }
+                    .pointerInput(picture, many) {
                         detectTransformGestures { centroid, pan, zoom, _ ->
                             val s = (scale * zoom).coerceIn(1f, 8f)
+                            swipe = if (many > 1 && scale <= 1.01f && s <= 1.01f) swipe + pan.x else 0f
                             val z = s / scale
                             val fromMiddle = centroid - Offset(area.width / 2f, area.height / 2f)
                             offset = clamp(fromMiddle * (1f - z) + offset * z + pan, s)
@@ -372,7 +421,7 @@ internal fun ZoomViewer(
                             }
                         })
                     }
-                    .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
+                    .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x + swipe; translationY = offset.y },
             )
             Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 ViewerAction(Icons.Rounded.Close, "Close") { onDismiss() }
@@ -394,9 +443,9 @@ internal fun ZoomViewer(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
             }
-            if (scale <= 1.01f) Text(
-                "Pinch or double-tap to zoom", color = Color.White.copy(alpha = 0.55f), style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 18.dp),
+            if (count > 1) Text(
+                "${at + 1} / $count", color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontSize = 13.sp,
+                modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(16.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
     }

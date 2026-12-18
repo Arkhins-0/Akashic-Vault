@@ -559,6 +559,47 @@ class Vault(private val files: FileStore) {
         return fresh to (items.size - fresh.size)
     }
 
+    /** What an import did: logins added, logins whose password it changed, and how many were already the same. */
+    class LoginImportResult(val added: List<LoginItem>, val updated: List<LoginItem>, val same: Int)
+
+    /**
+     * Brings in exported logins (a Chrome or Bitwarden CSV), again and again: one already here is skipped; one
+     * whose site and username are here with another password changes that login's password (the old one kept
+     * in its history); the rest are added. A password the login had before is never put back: the export is
+     * older than the change made here.
+     */
+    fun importLogins(items: List<LoginItem>): LoginImportResult {
+        val now = nowMillis()
+        // The export's own repeats: the last line for a site and username wins.
+        val incoming = items.filter { it.password.isNotEmpty() || it.username.isNotEmpty() }
+            .associateBy { it.host().ifEmpty { "name:" + it.name.lowercase() } to it.username }.values
+        val added = ArrayList<LoginItem>()
+        val updated = LinkedHashMap<String, LoginItem>()
+        var same = 0
+        for (n in incoming) {
+            val current = _logins.value.map { updated[it.id] ?: it }
+            if (current.any { it.sameLoginAs(n) }) { same++; continue }
+            val match = if (n.host().isEmpty() || n.password.isEmpty()) null
+                else current.filter { it.host() == n.host() && it.username == n.username }.maxByOrNull { it.updatedAt }
+            when {
+                match == null -> added += n.copy(id = newId(), createdAt = now, updatedAt = now)
+                match.history.any { it.value == n.password } -> same++
+                else -> {
+                    val history = (listOf(OldPassword(match.password, now)) + match.history)
+                        .filter { it.value.isNotEmpty() && it.value != n.password }.distinctBy { it.value }.take(LoginItem.HISTORY)
+                    updated[match.id] = match.copy(password = n.password, history = history, updatedAt = now)
+                }
+            }
+        }
+        val changed = added + updated.values
+        if (changed.isNotEmpty()) {
+            if (changed.size >= MANY) keepPoint("Before an import", force = true)
+            sealAll(TYPE_LOGIN, changed.map { it.id to json.encodeToString(it) })
+            _logins.value = upsert(_logins.value, changed) { it.id }
+        }
+        return LoginImportResult(added, updated.values.toList(), same)
+    }
+
     // ---- env files ----
 
     fun saveEnv(given: EnvFile): EnvFile {
@@ -912,6 +953,7 @@ class Vault(private val files: FileStore) {
         files.delete(SUPABASE_FILE)
         files.delete(CLOUDFLARE_FILE)
         files.delete(NETLIFY_FILE)
+        files.delete(AWS_FILE)
         files.delete(FIREBASE_FILE)
         files.delete(GOOGLE_CONTACTS_FILE)
         files.delete(CODEC_FILE)
@@ -1050,6 +1092,9 @@ class Vault(private val files: FileStore) {
     // recovery code the vault had when the backup was saved; nothing in it is readable without them.
 
     fun backup(): String? = file?.let { json.encodeToString(it.copy(bin = emptyList())) }
+
+    /** The vault file as the cloud keeps it: without the bin, which stays on this device. Null when there's no vault. */
+    fun snapshot(): VaultFile? = file?.copy(bin = emptyList())
 
     /** Null when the text isn't an Akashic backup. */
     fun parseBackup(text: String): VaultFile? =
@@ -1267,7 +1312,8 @@ class Vault(private val files: FileStore) {
     private fun mergeItems(a: List<SealedItem>, b: List<SealedItem>, removed: List<Removed>): List<SealedItem> {
         val gone = removed.groupBy { it.id }.mapValues { (_, r) -> r.maxOf { it.at } }
         return (a + b).groupBy { it.id }.values
-            .map { same -> same.maxBy { it.updatedAt } }
+            // Two changes made at the same moment: the same one wins on every device, so they settle.
+            .map { same -> same.maxWith(compareBy<SealedItem> { it.updatedAt }.thenBy { it.blob }) }
             .filter { item -> (gone[item.id] ?: Long.MIN_VALUE) < item.updatedAt }
     }
 
@@ -1322,6 +1368,7 @@ class Vault(private val files: FileStore) {
         const val SUPABASE_FILE = "supabase.json"
         const val CLOUDFLARE_FILE = "cloudflare.json"
         const val NETLIFY_FILE = "netlify.json"
+        const val AWS_FILE = "aws.json"
         const val FIREBASE_FILE = "firebase-access.json"
         /** The Google Contacts link: whose account, where the last sync got to. This device only. */
         const val GOOGLE_CONTACTS_FILE = "google-contacts.json"

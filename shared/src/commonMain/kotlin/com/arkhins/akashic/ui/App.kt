@@ -191,7 +191,7 @@ fun AkashicApp(
         state.vault.sweepBin()
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { state.vault.dailyPoint() }
     }
-    LaunchedEffect(unlocked) { if (unlocked) { state.applyPendingPick(); state.applyPendingOpen(); state.account.load(); state.github.load(); state.vercel.load(); state.neon.load(); state.supabase.load(); state.cloudflare.load(); state.netlify.load(); state.firebase.load(); state.googleContacts.load() } }
+    LaunchedEffect(unlocked) { if (unlocked) { state.applyPendingPick(); state.applyPendingOpen(); state.account.load(); state.github.load(); state.vercel.load(); state.neon.load(); state.supabase.load(); state.cloudflare.load(); state.netlify.load(); state.aws.load(); state.firebase.load(); state.googleContacts.load() } }
     // Google Contacts: a sync as the vault opens, and a few seconds after a contact changes here.
     LaunchedEffect(unlocked) {
         if (!unlocked) return@LaunchedEffect
@@ -372,7 +372,7 @@ internal fun PageArea(state: AppState, modifier: Modifier = Modifier, tabs: @Com
             Screen.ContactLabels -> com.arkhins.akashic.ui.screens.ContactLabelsScreen(state)
             Screen.ContactSettings -> com.arkhins.akashic.ui.screens.ContactSettingsScreen(state)
             Screen.Developer -> com.arkhins.akashic.ui.screens.DeveloperScreen(state)
-            is Screen.Yggdrasil -> com.arkhins.akashic.ui.screens.YggdrasilScreen(state, screen.focus)
+            is Screen.Yggdrasil -> com.arkhins.akashic.ui.screens.YggdrasilScreen(state, screen.focus, screen.find)
             is Screen.FamilyEdit -> com.arkhins.akashic.ui.screens.FamilyEditScreen(state, screen.id, screen.base, screen.how)
             Screen.Keep -> com.arkhins.akashic.ui.screens.KeepScreen(state)
             is Screen.PrintIds -> com.arkhins.akashic.ui.screens.PrintScreen(state, screen.start)
@@ -396,6 +396,10 @@ internal fun PageArea(state: AppState, modifier: Modifier = Modifier, tabs: @Com
             Screen.Supabase -> com.arkhins.akashic.ui.screens.SupabaseScreen(state)
             Screen.Cloudflare -> com.arkhins.akashic.ui.screens.CloudflareScreen(state)
             Screen.Netlify -> com.arkhins.akashic.ui.screens.NetlifyScreen(state)
+            Screen.Aws -> com.arkhins.akashic.ui.screens.AwsScreen(state)
+            is Screen.AwsList -> com.arkhins.akashic.ui.screens.AwsListScreen(state, screen.list, screen.region, screen.account)
+            is Screen.AwsRow -> com.arkhins.akashic.ui.screens.AwsRowScreen(state, screen.list, screen.key, screen.title, screen.region, screen.account)
+            is Screen.AwsBucket -> com.arkhins.akashic.ui.screens.AwsBucketScreen(state, screen.bucket, screen.prefix, screen.region, screen.account)
             is Screen.NetlifySite -> com.arkhins.akashic.ui.screens.NetlifySiteScreen(state, screen.id, screen.name)
             Screen.Firebase -> com.arkhins.akashic.ui.screens.FirebaseScreen(state)
             is Screen.FirebaseProject -> com.arkhins.akashic.ui.screens.FirebaseProjectScreen(state, screen.id, screen.name)

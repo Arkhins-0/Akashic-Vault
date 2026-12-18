@@ -89,6 +89,7 @@ import com.arkhins.akashic.vault.FamilyMap
 import com.arkhins.akashic.vault.FamilyPerson
 import com.arkhins.akashic.vault.FamilyPhoto
 import com.arkhins.akashic.vault.FamilySide
+import com.arkhins.akashic.vault.Marriage
 import com.arkhins.akashic.vault.FamilySpot
 import com.arkhins.akashic.vault.PhotoSquare
 import com.arkhins.akashic.vault.Phones
@@ -101,7 +102,7 @@ import kotlin.math.min
 
 // ---- shared bits ----
 
-private fun ymd(): IntArray = localNow().let { intArrayOf(it[0], it[1], it[2]) }
+internal fun ymd(): IntArray = localNow().let { intArrayOf(it[0], it[1], it[2]) }
 
 private val MALE = Color(0xFF2563EB)
 private val FEMALE = Color(0xFFDB2777)
@@ -165,10 +166,10 @@ private fun orderTag(p: FamilyPerson): String? =
     if (p.birthOrder > 0 && p.parents.isNotEmpty()) Family.ordinal(p.birthOrder) + " " + when (p.gender) { "m" -> "son"; "f" -> "daughter"; else -> "child" } else null
 
 /** The small tags on the map: white by day, near black by night, so they read over a photo and over the sky. */
-private class TagLook(val fill: Color, val edge: Color, val ink: Color, val dark: Boolean)
+internal class TagLook(val fill: Color, val edge: Color, val ink: Color, val dark: Boolean)
 
 @Composable
-private fun tagLook(): TagLook {
+internal fun tagLook(): TagLook {
     val dark = MaterialTheme.colorScheme.onSurface.luminance() > 0.5f
     return if (dark) TagLook(Color(0xFF1A1D26), Color.White.copy(alpha = 0.16f), Color.White, true)
     else TagLook(Color.White, Color(0xFF0F172A).copy(alpha = 0.12f), Color(0xFF111827), false)
@@ -179,7 +180,7 @@ private fun tagLook(): TagLook {
  * "?" for someone not known yet. The age and gender sit on its lower edge, a call badge when they're a contact.
  */
 @Composable
-private fun FamilyFace(p: FamilyPerson, size: Dp, tag: String, ring: Color?, linked: Boolean) {
+internal fun FamilyFace(p: FamilyPerson, size: Dp, tag: String, ring: Color?, linked: Boolean) {
     val face = rememberFace(p)
     val cs = MaterialTheme.colorScheme
     val look = tagLook()
@@ -231,15 +232,11 @@ private fun FamilyFace(p: FamilyPerson, size: Dp, tag: String, ring: Color?, lin
                 if (sex != null) Icon(sex, null, Modifier.size(if (big) 15.dp else 13.dp), tint = if (look.dark) genderOnDark(p.gender) else g)
             }
         }
-        if (linked) Box(
-            Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp).size(17.dp).clip(CircleShape).background(Tint.CONTACT.solid).border(1.5.dp, look.fill, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.Call, null, Modifier.size(10.dp), tint = Color.White) }
     }
 }
 
 /** What the tree calls each person, worked out once for everyone. */
-private class TreeWords(val index: Family.Index, val rels: Map<String, Relation?>, val words: String, val eyes: String? = null) {
+internal class TreeWords(val index: Family.Index, val rels: Map<String, Relation?>, val words: String, val eyes: String? = null) {
     fun of(p: FamilyPerson): String {
         val r = rels[p.id]
         if (eyes != null && p.id == eyes) return "Seen from here"
@@ -265,7 +262,10 @@ private fun rememberTreeWords(state: AppState, people: List<FamilyPerson>, eyes:
  * amber; your own line is drawn in green.
  */
 @Composable
-private fun FamilyPlan(map: FamilyMap, words: TreeWords, line: Set<String>, focus: String?, dim: (String) -> Float, onTap: (FamilyPerson) -> Unit) {
+private fun FamilyPlan(
+    map: FamilyMap, words: TreeWords, line: Set<String>, focus: String?, dim: (String) -> Float,
+    onBond: ((String, String) -> Unit)? = null, onTap: (FamilyPerson) -> Unit,
+) {
     val today = remember { ymd() }
     val green = Tint.CONTACT.color
     val grey = MaterialTheme.colorScheme.onSurfaceVariant
@@ -279,6 +279,8 @@ private fun FamilyPlan(map: FamilyMap, words: TreeWords, line: Set<String>, focu
             // One path for each colour and fade, drawn once: lines that share a stretch don't double up darker.
             val paths = mutableMapOf<Pair<Boolean, Float>, Path>()
             val joins = mutableListOf<Triple<Offset, Boolean, Float>>()
+            // The faint lines from a parent to a child who lives with the other one.
+            val aways = mutableMapOf<Float, Path>()
             fun path(mine: Boolean, fade: Float) = paths.getOrPut(mine to fade) { Path() }
             /** From (x1, y1) down to [lane], along it and down to (x2, y2), with the corners rounded. */
             fun down(to: Path, x1: Float, y1: Float, lane: Float, x2: Float, y2: Float) {
@@ -331,10 +333,29 @@ private fun FamilyPlan(map: FamilyMap, words: TreeWords, line: Set<String>, focu
                     if (parentsMine && id in line) down(path(true, fade), tx, ty, bus.laneY, s.x + cell / 2, s.y - 5)
                 }
                 if (couple) joins += Triple(Offset(trunks[0].first * d, trunks[0].second * d), parentsMine && kids.any { it.first in line }, fade)
+                for ((kid, parent) in bus.away) {
+                    val k = map.spots[kid] ?: continue
+                    val a = map.spots[parent] ?: continue
+                    down(aways.getOrPut(min(dim(kid), dim(parent))) { Path() }, a.x + cell / 2, a.y + photo + 52, bus.laneY, k.x + cell / 2, k.y - 5)
+                }
             }
+            val dashes = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())))
+            aways.forEach { (fade, p) -> drawPath(p, grey.copy(alpha = 0.3f * fade), style = dashes) }
             fun ink(mine: Boolean, fade: Float) = if (mine) green.copy(alpha = fade) else grey.copy(alpha = 0.4f * fade)
             paths.entries.sortedBy { it.key.first }.forEach { (k, p) -> drawPath(p, ink(k.first, k.second), style = pen) }
             joins.sortedBy { it.second }.forEach { (at, mine, fade) -> drawCircle(if (mine) green.copy(alpha = fade) else grey.copy(alpha = 0.75f * fade), 3.5.dp.toPx(), at) }
+        }
+        // A marriage that ended, or two living apart: a small mark on their line, which opens what's said about it.
+        for ((a, b) in map.couples) {
+            val m = words.index.marriage(a, b)
+            if (!m.apart) continue
+            val sa = map.spots[a] ?: continue
+            val sb = map.spots[b] ?: continue
+            val near = abs(sb.x - sa.x) <= FamilyLayout.STEP + 1
+            val cx = (sa.x + sb.x) / 2 + FamilyLayout.CELL / 2
+            val cy = if (near) sa.y + FamilyLayout.PHOTO / 2 else sa.y - FamilyLayout.TAG - 8
+            val fade = min(dim(a), dim(b))
+            BondBadge(m, Modifier.offset((cx - 11).dp, (cy - 11).dp).graphicsLayer { alpha = fade }, onBond?.let { open -> { open(a, b) } })
         }
         map.spots.forEach { (id, s) ->
             val p = words.index.byId[id] ?: return@forEach
@@ -360,7 +381,9 @@ private fun PersonNode(p: FamilyPerson, s: FamilySpot, relation: String, tag: St
                 modifier = Modifier.padding(top = 13.dp, start = 2.dp, end = 2.dp),
             )
             if (relation.isNotBlank()) Text(
-                relation, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                // Long words ("Uncle's ex-wife") are set a little smaller, so they still fit under the photo.
+                relation, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold).let { if (relation.length > 13) it.copy(fontSize = 9.5.sp, letterSpacing = 0.sp) else it },
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (mine) Tint.CONTACT.ink else Tint.FAMILY.ink, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 2.dp),
             )
         }
@@ -374,7 +397,7 @@ private fun PersonNode(p: FamilyPerson, s: FamilySpot, relation: String, tag: St
 }
 
 /** Makes a change to the tree, and says why when it can't be made. Either all of it happens or none. */
-private fun AppState.changeFamily(work: (newId: () -> String, now: Long) -> List<FamilyPerson>): Boolean = try {
+internal fun AppState.changeFamily(work: (newId: () -> String, now: Long) -> List<FamilyPerson>): Boolean = try {
     vault.setFamily(work({ vault.newFamilyId() }, nowMillis()))
     true
 } catch (e: FamilyEdits.Refused) {
@@ -479,7 +502,7 @@ private fun PanZoom(view: Viewport, modifier: Modifier, content: @Composable () 
 }
 
 @Composable
-private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+internal fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(cardColor()).clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() },
@@ -490,7 +513,7 @@ private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 // ---- the map page ----
 
 @Composable
-fun YggdrasilScreen(state: AppState, focus: String) {
+fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
     val people by state.vault.family.collectAsState()
     // Put right whatever an older version, or two devices at once, left out of order. A few goes at most.
     var mended by remember { mutableStateOf(0) }
@@ -515,18 +538,14 @@ fun YggdrasilScreen(state: AppState, focus: String) {
     var side by remember { mutableStateOf<FamilySide?>(null) }
     var open by remember { mutableStateOf(focus.takeIf { id -> people.any { it.id == id } }) }
     var adding by remember { mutableStateOf<String?>(null) }
-    var finding by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
+    var finding by remember { mutableStateOf(find) }
     var sharing by remember { mutableStateOf(false) }
     val me = eyes ?: people.firstOrNull { it.me }
     val barH = LocalBar.current?.shownHeight ?: 0f
-    /** Who the search finds: by name, by the word for how they're related, or by what's noted about them. */
-    val found = remember(people, words, query, finding) {
-        val q = query.trim()
-        if (!finding || q.isEmpty()) emptyList() else people.filter { p ->
-            p.shown.contains(q, true) || words.of(p).contains(q, true) || p.notes.contains(q, true)
-        }.sortedBy { !it.shown.startsWith(q, true) }
-    }
+    val found = remember { FindState() }
+    // People picked out by the search, shown bright on the map while the rest fade.
+    var marked by remember { mutableStateOf<Set<String>?>(null) }
+    var bond by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val d = density.density
@@ -560,13 +579,14 @@ fun YggdrasilScreen(state: AppState, focus: String) {
             }
         }
 
-        val foundIds = remember(found) { found.map { it.id }.toSet() }
+        val only = marked
         val shown: (String) -> Float = { id ->
-            if (finding && query.isNotBlank()) (if (id in foundIds) 1f else 0.16f) else if (side == null) 1f else {
+            if (only != null) (if (id in only) 1f else 0.16f) else if (side == null) 1f else {
                 val s = words.rels[id]?.side
                 if (s == side || s == FamilySide.YOU || (side == FamilySide.SPOUSE && s == FamilySide.CHILDREN)) 1f else 0.16f
             }
         }
+        if (!finding) {
         // The map fades out under the header, so nobody on it shows through the title and the chips.
         val fadeTo = top - 14 * d
         val fadeFrom = fadeTo - 26 * d
@@ -577,7 +597,7 @@ fun YggdrasilScreen(state: AppState, focus: String) {
                 blendMode = BlendMode.DstIn,
             )
         }) {
-            FamilyPlan(map, words, line, focus = open, dim = shown) { p -> open = p.id }
+            FamilyPlan(map, words, line, focus = open, dim = shown, onBond = { a, b -> bond = a to b }) { p -> open = p.id }
         }
 
         // ---- on top: the header and the sides ----
@@ -593,30 +613,11 @@ fun YggdrasilScreen(state: AppState, focus: String) {
                     state.settings.update { it.copy(familyWords = when (it.familyWords) { "en" -> "ta"; "ta" -> "both"; else -> "en" }) }
                 }
                 Spacer(Modifier.width(6.dp))
-                RoundButton(if (finding) Icons.Rounded.SearchOff else Icons.Rounded.Search, if (finding) "Close the search" else "Find someone") { finding = !finding; query = "" }
+                RoundButton(Icons.Rounded.Search, "Find someone") { finding = true }
                 Spacer(Modifier.width(6.dp))
                 RoundButton(Icons.Rounded.IosShare, "Share or bring in") { sharing = true }
             }
-            if (finding) {
-                SearchField(query, "Name or relation", { query = it }, Modifier.padding(top = 10.dp))
-                if (query.isNotBlank()) Column(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(18.dp)).background(cardColor())) {
-                    if (found.isEmpty()) Text("Nobody by that name", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(16.dp))
-                    found.take(5).forEach { p ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { finding = false; query = ""; open = p.id; view.glide(centreOn(p.id, max(view.cam.k, 0.9f))) }.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FamilyFace(p, 36.dp, "", null, false)
-                            Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                                Text(p.shown, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val w = words.of(p)
-                                if (w.isNotBlank()) Text(w, style = MaterialTheme.typography.bodySmall, color = Tint.FAMILY.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    if (found.size > 5) Text("${found.size - 5} more on the map", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, bottom = 10.dp))
-                }
-            } else Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (eyes != null) Row(
                     Modifier.clip(RoundedCornerShape(50)).background(Tint.FAMILY.solid).clickable { asId = null; side = null }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -624,6 +625,14 @@ fun YggdrasilScreen(state: AppState, focus: String) {
                     Icon(Icons.Rounded.Visibility, null, Modifier.size(16.dp), tint = Color.White)
                     Text(eyes.shown, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp).widthIn(max = 140.dp), overflow = TextOverflow.Ellipsis)
                     Icon(Icons.Rounded.Close, "Back to your own view", Modifier.size(16.dp), tint = Color.White)
+                }
+                if (only != null) Row(
+                    Modifier.clip(RoundedCornerShape(50)).background(Tint.FAMILY.solid).clickable { marked = null }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Search, null, Modifier.size(16.dp), tint = Color.White)
+                    Text("${only.size} found", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp))
+                    Icon(Icons.Rounded.Close, "Show everyone again", Modifier.size(16.dp), tint = Color.White)
                 }
                 Chip("Everyone · ${people.size}", selected = side == null) { side = null }
                 Chip("Father's side", selected = side == FamilySide.FATHER) { side = FamilySide.FATHER }
@@ -645,6 +654,11 @@ fun YggdrasilScreen(state: AppState, focus: String) {
             RoundButton(Icons.Rounded.Add, "Zoom in") { view.zoomBy(1.35f, vw / 2, vh / 2) }
             RoundButton(Icons.Rounded.Remove, "Zoom out") { view.zoomBy(1 / 1.35f, vw / 2, vh / 2) }
         }
+        } else FamilyFindPage(
+            state, people, words, found, onClose = { finding = false },
+            onMap = { ids -> marked = ids; side = null; finding = false },
+            onPick = { id -> finding = false; open = id; view.cam = centreOn(id, max(view.cam.k, 0.9f)) },
+        )
         open?.let { id ->
             val p = people.firstOrNull { it.id == id }
             if (p == null) open = null
@@ -659,6 +673,7 @@ fun YggdrasilScreen(state: AppState, focus: String) {
             people.firstOrNull { it.id == id }?.let { base -> AddRelativeSheet(state, base, words.of(base)) { adding = null } } ?: run { adding = null }
         }
         if (sharing) ShareTreeSheet(state, people) { sharing = false }
+        bond?.let { (a, b) -> MarriageSheet(state, people, a, b) { bond = null } }
     }
 }
 
@@ -834,6 +849,16 @@ private fun ownFamily(index: Family.Index, p: FamilyPerson): List<FamilyPerson> 
     }
 }
 
+/** A small dark button that sits on a photo. */
+@Composable
+private fun PhotoButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Box(
+        Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(Color(0x99000000)).clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, Modifier.size(20.dp), tint = Color.White) }
+}
+
 @Composable
 private fun PersonSheet(
     state: AppState, p: FamilyPerson, people: List<FamilyPerson>, words: TreeWords, onOpen: (String) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit,
@@ -845,7 +870,18 @@ private fun PersonSheet(
     val contact = contacts.firstOrNull { it.id == p.contactId }
     val uri = LocalUriHandler.current
     var viewing by remember(p.id) { mutableStateOf<Int?>(null) }
+    val photoScope = rememberCoroutineScope()
+    fun photoFile(i: Int): Pair<String, ByteArray>? {
+        val ph = p.photos.getOrNull(i) ?: return null
+        val ext = when { "png" in ph.image.type -> "png"; "webp" in ph.image.type -> "webp"; else -> "jpg" }
+        val name = p.shown.filter { it.isLetterOrDigit() || it == ' ' }.trim().replace(' ', '-').ifBlank { "photo" } + (if (p.photos.size > 1) "-${i + 1}" else "") + ".$ext"
+        return runCatching { name to Vault.unb64(ph.image.data) }.getOrNull()
+    }
+    fun savePhoto(i: Int) { val (name, bytes) = photoFile(i) ?: return; state.platform.saveFile(name, bytes) { ok -> if (ok) state.say(photoScope, "Saved $name") } }
+    fun sharePhoto(i: Int) { val (name, bytes) = photoFile(i) ?: return; state.platform.shareFile?.invoke(name, bytes) }
     var confirm by remember(p.id) { mutableStateOf(false) }
+    var bond by remember(p.id) { mutableStateOf<String?>(null) }
+    var homing by remember(p.id) { mutableStateOf(false) }
     val parents = words.index.parents(p)
     val siblings = words.index.siblings(p)
     val kids = words.index.childrenOf(p.id)
@@ -861,11 +897,26 @@ private fun PersonSheet(
         val hero = p.photos.firstOrNull()
         val big = rememberPicture(hero)
         if (big != null) {
-            Box(Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(20.dp)).clickable { viewing = 0 }) {
-                Image(big, null, Modifier.fillMaxSize().blur(28.dp).graphicsLayer { alpha = 0.85f }, contentScale = ContentScale.Crop)
-                Image(big, p.shown, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            val pager = androidx.compose.foundation.pager.rememberPagerState { p.photos.size }
+            LaunchedEffect(p.id) { pager.scrollToPage(0) }
+            // The viewer and this card stay on the same photo.
+            LaunchedEffect(viewing) { viewing?.let { if (it != pager.currentPage && it in 0 until pager.pageCount) pager.scrollToPage(it) } }
+            Box(Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(20.dp))) {
+                androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = p.photos.size > 1) { i ->
+                    val bmp = if (i == 0) big else rememberPicture(p.photos.getOrNull(i))
+                    Box(Modifier.fillMaxSize().clickable { viewing = i }) {
+                        if (bmp != null) {
+                            Image(bmp, null, Modifier.fillMaxSize().blur(28.dp).graphicsLayer { alpha = 0.85f }, contentScale = ContentScale.Crop)
+                            Image(bmp, p.shown, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        }
+                    }
+                }
+                Row(Modifier.align(Alignment.TopEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PhotoButton(Icons.Rounded.Download, "Save a copy") { savePhoto(pager.currentPage) }
+                    if (state.platform.shareFile != null) PhotoButton(Icons.Rounded.Share, "Share") { sharePhoto(pager.currentPage) }
+                }
                 if (p.photos.size > 1) Text(
-                    "1 / ${p.photos.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp,
+                    "${pager.currentPage + 1} / ${p.photos.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).clip(RoundedCornerShape(9.dp)).background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
@@ -890,6 +941,11 @@ private fun PersonSheet(
         Group {
             if (p.born.known) row { LinkRow(Icons.Rounded.Cake, Tint.FAMILY, if (p.bornAbout) "Born about ${p.born.year}" else "Born ${p.born.show()}", null) }
             if (p.died) row { LinkRow(Icons.Rounded.LocalFlorist, Tint.NEUTRAL, "Passed away", p.diedOn.show().ifBlank { "Date not known" }) }
+            // Their parents are apart: who they live with decides where they hang on the map.
+            if (parents.size == 2 && words.index.marriage(parents[0].id, parents[1].id).apart) row {
+                val with = parents.firstOrNull { it.id == p.livesWith }
+                LinkRow(Icons.Rounded.Home, Tint.FAMILY, "Lives with", if (with != null && p.livesSince > 0) "Since ${p.livesSince}" else null, value = with?.shown ?: "Both") { homing = true }
+            }
             // Nobody is "you" yet: without one, nobody can be named father, aunt or cousin.
             if (p.known && people.none { it.me }) row {
                 LinkRow(Icons.Rounded.MyLocation, Tint.CONTACT, "This is me", "Everyone is named from you") { state.changeFamily { newId, now -> FamilyEdits.change(people, p.copy(me = true), newId = newId, now = now) } }
@@ -904,6 +960,23 @@ private fun PersonSheet(
                         MiniAction(Icons.Rounded.Call, "Call", Tint.CONTACT.ink, Tint.CONTACT.soft) { runCatching { uri.openUri(Phones.call(phone)) } }
                     }
                 }) { close { state.push(Screen.ContactView(contact.id)) } }
+            }
+        }
+        val wed = words.index.marriages(p.id)
+        if (wed.isNotEmpty()) {
+            Text("Married to", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp, start = 4.dp))
+            Group {
+                wed.forEach { s ->
+                    val m = words.index.marriage(p.id, s.id)
+                    val widowed = p.died || s.died
+                    row {
+                        LinkRow(
+                            if (m.ended) Icons.Rounded.HeartBroken else if (m.state == Marriage.SEPARATED) Icons.Rounded.PauseCircle else Icons.Rounded.Favorite,
+                            if (m.ended) Tint.FAMILY else if (m.apart || widowed) Tint.NEUTRAL else Tint.ENV, s.shown, m.years.ifBlank { null },
+                            trailing = { Chip(bondWord(m, widowed), if (m.ended) Tint.FAMILY else if (m.apart || widowed) Tint.NEUTRAL else Tint.ENV) },
+                        ) { bond = s.id }
+                    }
+                }
             }
         }
         if (p.notes.isNotBlank()) {
@@ -926,9 +999,14 @@ private fun PersonSheet(
         val ph = p.photos.getOrNull(i)
         val bmp = rememberPicture(ph)
         if (bmp == null) viewing = null
-        else ZoomViewer(bmp, p.shown + (ph?.caption?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), if (p.photos.size > 1) p.photos.indices.map { "Photo ${it + 1}" } else emptyList(), i, { viewing = it }, { viewing = null })
+        else ZoomViewer(bmp, p.shown + (ph?.caption?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), emptyList(), i, { viewing = it }, { viewing = null }, count = p.photos.size) {
+            ViewerAction(Icons.Rounded.Download, "Save a copy") { savePhoto(i) }
+            if (state.platform.shareFile != null) ViewerAction(Icons.Rounded.Share, "Share") { sharePhoto(i) }
+        }
     }
     if (confirm) TakeOut(state, p, people, onCancel = { confirm = false }) { confirm = false; onDismiss() }
+    bond?.let { other -> MarriageSheet(state, people, p.id, other) { bond = null } }
+    if (homing) HomeSheet(state, people, p.id) { homing = false }
 }
 
 /** Figures as small tinted tiles, sized for inside a sheet. */
@@ -1004,6 +1082,19 @@ private fun parseFamilyDay(text: String): FamilyDate? {
     if (n.size != 3) return null
     val d = FamilyDate(n[2], n[1], n[0])
     return d.takeIf { it.month in 1..12 && it.day in 1..31 && it.year in 1800..2100 }
+}
+
+/** The day as read, and the calendar that picks one: what it hands back is kept like a typed day, 14/08/1968. */
+@Composable
+private fun DayPick(parsed: FamilyDate?, tint: Tint, label: String, onPick: (String) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        parsed?.let { Text(it.show(), style = MaterialTheme.typography.labelMedium, color = tint.ink, modifier = Modifier.padding(start = 6.dp)) }
+        val at = parsed?.let { com.arkhins.akashic.vault.Dates.of(it.year, it.month, it.day) } ?: 0L
+        com.arkhins.akashic.ui.components.DatePickButton(at, tint, label) { picked ->
+            val iso = com.arkhins.akashic.dev.isoDate(picked)
+            onPick("${iso.substring(8, 10)}/${iso.substring(5, 7)}/${iso.substring(0, 4)}")
+        }
+    }
 }
 
 private fun dayOf(d: FamilyDate): String =
@@ -1176,7 +1267,7 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
                 }
             }
             when (bornMode) {
-                "day" -> row { FormField(Icons.Rounded.Event, Tint.FAMILY, "Birthday", dayDigits(bornDay), { v -> bornDay = slashed(v.filter { it.isDigit() }.take(8)) }, "14081968", keyboardType = KeyboardType.Number, visualTransformation = DaySlashes, error = if (dayDigits(bornDay).length == 8 && bornParsed == null) "Not a real day" else null) }
+                "day" -> row { FormField(Icons.Rounded.Event, Tint.FAMILY, "Birthday", dayDigits(bornDay), { v -> bornDay = slashed(v.filter { it.isDigit() }.take(8)) }, "DD-MM-YYYY", keyboardType = KeyboardType.Number, visualTransformation = DayDashes, error = if (dayDigits(bornDay).length == 8 && bornParsed == null) "Not a real day" else null, trailing = { DayPick(bornParsed, Tint.FAMILY, "birthday") { bornDay = it } }) }
                 "age" -> row { Stepper(Icons.Rounded.Cake, if (bornAge > 0) "About $bornAge" else "Age not set", if (bornAge > 0) "Set in $year · ${bornAge + 1} next year" else "Type only the number; it grows each year", bornAge, 0, typed = true) { bornAge = it } }
                 "year" -> row { FormField(Icons.Rounded.Event, Tint.FAMILY, "Year", bornYear, { v -> bornYear = v.filter { it.isDigit() }.take(4) }, "1968", keyboardType = KeyboardType.Number) }
             }
@@ -1191,7 +1282,7 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
                     }
                 }
                 when (diedMode) {
-                    "day" -> row { FormField(Icons.Rounded.Event, Tint.NEUTRAL, "Date", dayDigits(diedDay), { v -> diedDay = slashed(v.filter { it.isDigit() }.take(8)) }, "03022011", keyboardType = KeyboardType.Number, visualTransformation = DaySlashes, error = if (dayDigits(diedDay).length == 8 && diedParsed == null) "Not a real day" else null) }
+                    "day" -> row { FormField(Icons.Rounded.Event, Tint.NEUTRAL, "Date", dayDigits(diedDay), { v -> diedDay = slashed(v.filter { it.isDigit() }.take(8)) }, "DD-MM-YYYY", keyboardType = KeyboardType.Number, visualTransformation = DayDashes, error = if (dayDigits(diedDay).length == 8 && diedParsed == null) "Not a real day" else null, trailing = { DayPick(diedParsed, Tint.NEUTRAL, "date") { diedDay = it } }) }
                     "year" -> row { FormField(Icons.Rounded.Event, Tint.NEUTRAL, "Year", diedYear, { v -> diedYear = v.filter { it.isDigit() }.take(4) }, "2011", keyboardType = KeyboardType.Number) }
                 }
             }

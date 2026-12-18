@@ -82,10 +82,13 @@ class AndroidPlatform(private val context: Context) : Platform {
 
     // An access token for Google APIs (Firebase, read only) through Google's authorization screen.
     // Quiet when Google already said yes; [ask] shows the consent screen when it hasn't.
-    override val googleAccess: (suspend (List<String>, Boolean) -> String?)? = access@{ scopes, ask ->
+    override val googleAccess: (suspend (List<String>, Boolean, String?) -> String?)? = access@{ scopes, ask, account ->
         val act = host?.activity ?: error("No screen to show Google's sign-in on")
+        // "" asks which of the device's Google accounts to use; an email reads as that account.
+        val email = if (account == "") (if (ask) chooseGoogleAccount() else null) ?: return@access null else account
         val request = com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
             .setRequestedScopes(scopes.map { com.google.android.gms.common.api.Scope(it) })
+            .apply { if (!email.isNullOrBlank()) setAccount(android.accounts.Account(email, "com.google")) }
             .build()
         val client = com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(act)
         val result = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
@@ -112,6 +115,20 @@ class AndroidPlatform(private val context: Context) : Platform {
                     else -> throw IllegalStateException("Google said no (${e.statusCode}). Try again in a moment.")
                 }
             }
+        } finally {
+            externalScreenOpen = false
+        }
+    }
+
+    /** Android's own list of the Google accounts on the device; the one picked, or null when closed. */
+    private suspend fun chooseGoogleAccount(): String? {
+        val h = host ?: return null
+        val pick = android.accounts.AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null)
+        val sender = android.app.PendingIntent.getActivity(context, 7, pick, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT).intentSender
+        externalScreenOpen = true
+        try {
+            val data = kotlinx.coroutines.suspendCancellableCoroutine<android.content.Intent?> { cont -> h.startIntentSender(sender) { cont.resumeWith(Result.success(it)) } }
+            return data?.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME)?.takeIf { it.isNotBlank() }
         } finally {
             externalScreenOpen = false
         }
@@ -360,6 +377,18 @@ class AndroidPlatform(private val context: Context) : Platform {
     override fun pickPicture(onResult: (PickedFile?) -> Unit) {
         val h = host ?: return onResult(null)
         externalScreenOpen = true
+        h.pickImage { uri ->
+            externalScreenOpen = false
+            onResult(uri?.let { readFile(it, maxPicture) })
+        }
+    }
+
+    override val hasGallery: Boolean get() = true
+
+    /** The file manager, for a picture that isn't in the gallery: an SVG, or a PDF of a document. */
+    override fun pickPictureFile(onResult: (PickedFile?) -> Unit) {
+        val h = host ?: return onResult(null)
+        externalScreenOpen = true
         h.openDocument(anyType = true) { uri ->
             externalScreenOpen = false
             onResult(uri?.let { readFile(it, maxPicture) })
@@ -478,6 +507,54 @@ class AndroidPlatform(private val context: Context) : Platform {
 
     /** True from opening the share sheet until the app is back in front. */
     @Volatile var sharing = false
+
+    override fun pickBigFile(onResult: (BigFileIn?) -> Unit) {
+        val h = host ?: return onResult(null)
+        externalScreenOpen = true
+        h.openDocument(anyType = true) { uri ->
+            externalScreenOpen = false
+            onResult(uri?.let { u ->
+                runCatching {
+                    var name = "source.zip"
+                    var size = -1L
+                    context.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            c.getString(0)?.let { name = it }
+                            if (!c.isNull(1)) size = c.getLong(1)
+                        }
+                    }
+                    val input = context.contentResolver.openInputStream(u) ?: return@runCatching null
+                    object : BigFileIn {
+                        override val name = name
+                        override val size = size
+                        override fun read(buf: ByteArray) = fillFrom(buf) { b, off, len -> input.read(b, off, len) }
+                        override fun close() = input.close()
+                    }
+                }.getOrNull()
+            })
+        }
+    }
+
+    override fun saveBigFile(suggestedName: String, onResult: (BigFileOut?) -> Unit) {
+        val h = host ?: return onResult(null)
+        externalScreenOpen = true
+        h.createDocument(suggestedName, binary = true) { uri ->
+            externalScreenOpen = false
+            onResult(uri?.let { u ->
+                runCatching {
+                    val out = context.contentResolver.openOutputStream(u, "wt") ?: return@runCatching null
+                    object : BigFileOut {
+                        override fun write(bytes: ByteArray) = out.write(bytes)
+                        override fun close() = out.close()
+                        override fun discard() {
+                            runCatching { out.close() }
+                            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, u) }
+                        }
+                    }
+                }.getOrNull()
+            })
+        }
+    }
 
     override fun saveFile(suggestedName: String, bytes: ByteArray, onResult: (Boolean) -> Unit) {
         val h = host ?: return onResult(false)

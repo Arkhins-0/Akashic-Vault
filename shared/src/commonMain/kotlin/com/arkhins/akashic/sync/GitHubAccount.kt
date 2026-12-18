@@ -15,7 +15,7 @@ sealed interface GitHubState {
     /** There is no network code here (tests). */
     data object NotSetUp : GitHubState
     data object SignedOut : GitHubState
-    data class SignedIn(val login: String, val name: String, val reach: RepoReach = RepoReach.UNKNOWN) : GitHubState
+    data class SignedIn(val login: String, val name: String, val reach: RepoReach = RepoReach.UNKNOWN, /** How many other accounts are kept beside this one. */ val more: Int = 0) : GitHubState
 }
 
 /** The GitHub sign-in, sealed with the vault key next to the vault (see Vault.writeLocalSecret). */
@@ -24,6 +24,8 @@ data class GitHubSession(
     val token: String, val login: String, val name: String = "", val scopes: String = "", val at: Long = 0,
     /** The scopes GitHub says the token has; null when it wasn't asked yet or didn't say. */
     val granted: String? = null,
+    /** The other accounts kept. Only the one in use carries them, and only in the file. */
+    val others: List<GitHubSession> = emptyList(),
 )
 
 /** How a device-flow sign-in ended. */
@@ -41,13 +43,15 @@ sealed interface SignInResult {
  * client ID. The token never leaves this device except to api.github.com; it is not in backups
  * or sync.
  */
-class GitHubAccount(private val vault: Vault, http: Http?, private val clientId: String? = GitHubBuildConfig.clientId) {
+class GitHubAccount(private val vault: Vault, http: Http?, private val clientId: String? = GitHubBuildConfig.clientId) : ManyAccounts {
     val client: GitHubClient? = if (http != null) GitHubClient(http) else null
 
     /** True when this build can sign in with a code typed on github.com (it has a client ID). */
     val deviceFlow: Boolean get() = client != null && clientId != null
     private val json = Json { ignoreUnknownKeys = true }
     private var session: GitHubSession? = null
+    /** The other accounts, each a tap from being the one in use. */
+    private var others: List<GitHubSession> = emptyList()
     private var loaded = false
     /** GitHub was already asked what this token may see. */
     private var asked = false
@@ -68,33 +72,65 @@ class GitHubAccount(private val vault: Vault, http: Http?, private val clientId:
     private val _state = MutableStateFlow<GitHubState>(if (client == null) GitHubState.NotSetUp else GitHubState.SignedOut)
     val state: StateFlow<GitHubState> = _state.asStateFlow()
 
+    private val _accounts = MutableStateFlow<List<KeyWho>>(emptyList())
+    override val accounts: StateFlow<List<KeyWho>> = _accounts.asStateFlow()
+
     /** Reads the saved sign-in once the vault is open. */
     fun load() {
         if (client == null || loaded) return
         val text = vault.readLocalSecret(Vault.GITHUB_FILE) ?: return
         loaded = true
-        session = runCatching { json.decodeFromString(GitHubSession.serializer(), text) }.getOrNull()
+        val read = runCatching { json.decodeFromString(GitHubSession.serializer(), text) }.getOrNull()
+        session = read?.copy(others = emptyList())
+        others = read?.others.orEmpty().map { it.copy(others = emptyList()) }
         publish()
     }
 
     /** The vault locked: drop the token from memory. It stays sealed on disk. */
     fun forget() {
         session = null
+        others = emptyList()
         loaded = false
         asked = false
         repoCache = null
+        _accounts.value = emptyList()
         if (client != null) _state.value = GitHubState.SignedOut
     }
 
     /** Seals the sign-in again, after the vault key changed. */
     fun resave() { session?.let(::save) }
 
+    /** Signs out of the account in use. The one added first of the rest, if any, takes its place. */
     fun signOut() {
+        val next = others.minByOrNull { it.at }
+        others = others.filter { it !== next }
         session = null
         asked = false
         repoCache = null
-        vault.writeLocalSecret(Vault.GITHUB_FILE, null)
-        publish()
+        if (next != null) save(next) else {
+            vault.writeLocalSecret(Vault.GITHUB_FILE, null)
+            publish()
+        }
+    }
+
+    override fun holds(token: String): Boolean = token.trim().let { t -> t.isNotEmpty() && (session?.token == t || others.any { it.token == t }) }
+
+    override fun use(at: Long) {
+        val next = others.firstOrNull { it.at == at } ?: return
+        others = others.filter { it !== next } + listOfNotNull(session)
+        asked = false
+        save(next)
+    }
+
+    /**
+     * Keeps a sign-in GitHub just accepted, and reads with it. The same person again replaces their
+     * old token; someone else is one more account beside the others.
+     */
+    private fun adopt(s: GitHubSession) {
+        val all = others + listOfNotNull(session)
+        val old = all.firstOrNull { it.login.equals(s.login, true) }
+        others = all.filter { !it.login.equals(s.login, true) }
+        save(s.copy(at = old?.at ?: freeAt(s.at, others.map { it.at })))
     }
 
     /** The token for API calls, or null when signed out. */
@@ -119,7 +155,7 @@ class GitHubAccount(private val vault: Vault, http: Http?, private val clientId:
         }
         if (user.login.isBlank()) return SignInResult.Failed("GitHub didn't say whose token this is.")
         asked = true
-        save(GitHubSession(token, user.login, user.name, from, nowMillis(), user.scopes))
+        adopt(GitHubSession(token, user.login, user.name, from, nowMillis(), user.scopes))
         return SignInResult.Done(user.login)
     }
 
@@ -162,7 +198,7 @@ class GitHubAccount(private val vault: Vault, http: Http?, private val clientId:
                 is DevicePoll.Done -> {
                     val user = try { c.user(poll.token) } catch (e: GitHubException) { return SignInResult.Failed(e.message ?: "") }
                     asked = true
-                    save(GitHubSession(poll.token, user.login, user.name, poll.scopes, nowMillis(), user.scopes ?: poll.scopes))
+                    adopt(GitHubSession(poll.token, user.login, user.name, poll.scopes, nowMillis(), user.scopes ?: poll.scopes))
                     return SignInResult.Done(user.login)
                 }
             }
@@ -172,9 +208,9 @@ class GitHubAccount(private val vault: Vault, http: Http?, private val clientId:
 
     private fun save(s: GitHubSession) {
         if (session?.token != s.token) repoCache = null
-        session = s
+        session = s.copy(others = emptyList())
         loaded = true
-        vault.writeLocalSecret(Vault.GITHUB_FILE, json.encodeToString(GitHubSession.serializer(), s))
+        vault.writeLocalSecret(Vault.GITHUB_FILE, json.encodeToString(GitHubSession.serializer(), s.copy(others = others.sortedBy { it.at })))
         publish()
     }
 
@@ -183,8 +219,9 @@ class GitHubAccount(private val vault: Vault, http: Http?, private val clientId:
         _state.value = when {
             client == null -> GitHubState.NotSetUp
             s == null -> GitHubState.SignedOut
-            else -> GitHubState.SignedIn(s.login, s.name, RepoReach.of(s.token, s.granted))
+            else -> GitHubState.SignedIn(s.login, s.name, RepoReach.of(s.token, s.granted), others.size)
         }
+        _accounts.value = (listOfNotNull(s) + others).sortedBy { it.at }.map { KeyWho(it.at, it.login, it.name, it === s, it.token.takeLast(4)) }
     }
 
     companion object {

@@ -308,7 +308,7 @@ fun ProjectMapScreen(state: AppState, projectId: String) {
     val linkedRows = linkInfo.second
 
     var showLinks by remember { mutableStateOf(true) }
-    var query by remember { mutableStateOf("") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<MapGroup?>(null) }
     var before by remember { mutableStateOf<Cam?>(null) }
     var cam by remember { mutableStateOf(Cam(0f, 0f, 1f)) }

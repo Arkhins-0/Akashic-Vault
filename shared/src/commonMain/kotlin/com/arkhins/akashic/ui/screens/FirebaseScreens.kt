@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Web
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.rounded.SwitchAccount
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +47,9 @@ import com.arkhins.akashic.sync.GoogleAppUnknown
 import com.arkhins.akashic.sync.KeyState
 import com.arkhins.akashic.sync.SignInResult
 import com.arkhins.akashic.ui.AppState
+import com.arkhins.akashic.ui.components.BentoLead
+import com.arkhins.akashic.ui.components.BentoGroup
+import com.arkhins.akashic.ui.components.Bento
 import com.arkhins.akashic.ui.Screen
 import com.arkhins.akashic.ui.components.Section
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -155,8 +160,10 @@ private fun FirebaseHome(state: AppState) {
     var needsGoogle by remember { mutableStateOf(false) }
     var round by remember { mutableStateOf(0) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var accountsOpen by remember { mutableStateOf(false) }
     val uri = LocalUriHandler.current
     val sets by state.vault.envFiles.collectAsState()
+    val who by state.firebase.state.collectAsState()
     LaunchedEffect(round) {
         val ask = round > 0
         state.run("firebase-projects") {
@@ -175,10 +182,11 @@ private fun FirebaseHome(state: AppState) {
         TopBar({ state.pop() }) {
             ToolbarAction(Icons.AutoMirrored.Rounded.OpenInNew, "Open the Firebase console") { runCatching { uri.openUri(FirebaseClient.CONSOLE) } }
             RefreshAction { projects = null; round++ }
-            ToolbarAction(Icons.AutoMirrored.Rounded.Logout, "Disconnect") { confirmSignOut = true }
+            ToolbarAction(Icons.Rounded.SwitchAccount, "Accounts") { accountsOpen = true }
         }
         val list = projects
-        DetailHeader("Firebase", "Projects", list?.let { "${it.size} project${if (it.size == 1) "" else "s"}" }, FB) { TintTile(Brands.Firebase, FB, 84.dp) }
+        val name = (who as? KeyState.SignedIn)?.name?.takeIf { '@' in it }
+        DetailHeader("Firebase", "Projects", listOfNotNull(name, list?.let { "${it.size} project${if (it.size == 1) "" else "s"}" }).joinToString(" · "), FB) { TintTile(Brands.Firebase, FB, 84.dp) }
         when {
             needsGoogle -> {
                 SoftNote("Google needs you to say yes again before Firebase can be read.", FB, Icons.Rounded.Info)
@@ -189,11 +197,18 @@ private fun FirebaseHome(state: AppState) {
             list.isEmpty() -> SoftNote("This Google account has no Firebase projects.", Tint.NEUTRAL, Icons.Rounded.Info)
             else -> {
                 val kept = list.count { p -> sets.any { it.kind == "firebase" && it.project.equals(p.id, true) } }
-                StatTiles(listOf(
-                    Stat(Brands.Firebase, FB, "${list.size}", "Projects"),
-                    Stat(Icons.Rounded.Save, Tint.ENV, "$kept", "In the vault"),
-                    Stat(Icons.Rounded.Storage, Tint.CLOUD, "${list.count { it.bucket.isNotBlank() }}", "Storage"),
-                ))
+                BentoLead(
+                    Bento(Brands.Firebase, FB, "Projects", "${list.size}", dots = list.take(3).map { FB to it.name }) {},
+                    listOf(
+                        Bento(Icons.Rounded.Save, Tint.ENV, "In the vault", "$kept") {},
+                        Bento(Icons.Rounded.Storage, Tint.CLOUD, "Storage", "${list.count { it.bucket.isNotBlank() }}") {},
+                    ),
+                )
+                val keptSets = sets.count { it.kind == "firebase" }
+                if (keptSets > 0) {
+                    LayerHeader(Icons.Rounded.Folder, Tint.PROJECT, "Kept in projects")
+                    BentoGroup(listOf(Bento(Icons.Rounded.Save, Tint.PROJECT, if (keptSets == 1) "Config set" else "Config sets", "$keptSets", if (kept == 1) "In 1 project" else "In $kept projects") {}))
+                }
                 LayerHeader(Brands.Firebase, FB, "Projects", "${list.size}")
                 Group {
                     list.forEach { p ->
@@ -208,7 +223,44 @@ private fun FirebaseHome(state: AppState) {
             }
         }
     }
-    if (confirmSignOut) SignOutSheet("Firebase", "Google access", "Google", { confirmSignOut = false }) { confirmSignOut = false; state.firebase.signOut(); state.signedOutOf("firebase") }
+    if (confirmSignOut) SignOutSheet("Firebase", "Google access", "Google", { confirmSignOut = false }) { confirmSignOut = false; state.firebase.signOut(); state.signedOutOf("firebase"); projects = null; round++ }
+    if (accountsOpen) FirebaseAccountsSheet(state, { accountsOpen = false }, { confirmSignOut = true }) { projects = null; round++ }
+}
+
+/** The Google accounts Firebase is read with: a tap reads with another, one more is added through Google. */
+@Composable
+private fun FirebaseAccountsSheet(state: AppState, onDismiss: () -> Unit, onSignOut: () -> Unit, onChanged: () -> Unit) {
+    val accounts by state.firebase.accounts.collectAsState()
+    var error by remember { mutableStateOf<String?>(null) }
+    val busy = state.isRunning("firebase-connect")
+    com.arkhins.akashic.ui.components.KitSheet("Firebase accounts", FB, Brands.Firebase, onDismiss) { close ->
+        androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            accounts.forEach { a ->
+                ChoiceRow(a.name, a.orgName.takeIf { it.isNotBlank() && it != a.name }, a.current, FB, Brands.Google) {
+                    if (!a.current) { state.firebase.use(a.at); state.signedOutOf("firebase"); close { onChanged() } }
+                }
+            }
+        }
+        error?.let { SoftNote(it, Tint.DANGER, Icons.Rounded.WarningAmber) }
+        Group {
+            row {
+                LinkRow(Icons.Rounded.Add, FB, if (busy) "Waiting for Google…" else "Add a Google account") {
+                    if (busy) return@LinkRow
+                    error = null
+                    state.run("firebase-connect") {
+                        try {
+                            when (val r = state.firebase.connect(another = true)) {
+                                is SignInResult.Done -> { state.say(state.appScope, "Reading Firebase as ${r.login}"); close { onChanged() } }
+                                is SignInResult.Failed -> error = r.message
+                                else -> error = "Google sign-in didn't finish. Try again."
+                            }
+                        } catch (e: GoogleAppUnknown) { error = "Google doesn't know this copy of Akashic (${e.pkg}). Add its SHA-1 to that Android app in Firebase." }
+                    }
+                }
+            }
+            row { LinkRow(Icons.AutoMirrored.Rounded.Logout, Tint.NEUTRAL, "Disconnect ${accounts.firstOrNull { it.current }?.name ?: "Google"}") { close { onSignOut() } } }
+        }
+    }
 }
 
 /** "2026-12-10T08:15:00.123Z" as "10 Dec 2026"; null when it isn't a date. */

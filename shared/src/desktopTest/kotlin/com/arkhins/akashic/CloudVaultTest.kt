@@ -21,7 +21,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** Firestore's commit and batchGet, in memory, refusing requests over its 10 MiB limit as it does. */
-private class FakeFirestore : Http {
+internal class FakeFirestore : Http {
     val docs = mutableMapOf<String, JsonObject>()
     var commits = 0
     var biggest = 0

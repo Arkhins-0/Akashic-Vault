@@ -1,5 +1,11 @@
 package com.arkhins.akashic.ui.screens
 
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Save
+import com.arkhins.akashic.ui.components.Bento
+import com.arkhins.akashic.ui.components.BentoGroup
+import com.arkhins.akashic.ui.components.BentoLead
+import com.arkhins.akashic.ui.components.BentoSquares
 import com.arkhins.akashic.dev.family
 import com.arkhins.akashic.ui.components.sinkAway
 
@@ -166,6 +172,7 @@ enum class Category(val id: String, val title: String, val one: String, val many
     NEON("neon", "Neon", "project", "projects", Tint.CLOUD, com.arkhins.akashic.ui.components.Brands.Neon, "A database's connection, by branch"),
     CLOUDFLARE("cloudflare", "Cloudflare", "project", "projects", Tint.CLOUD, com.arkhins.akashic.ui.components.Brands.Cloudflare, "Values of your Pages projects and Workers"),
     NETLIFY("netlify", "Netlify", "site", "sites", Tint.CLOUD, com.arkhins.akashic.ui.components.Brands.Netlify, "Env vars of your Netlify sites, by context"),
+    AWS("aws", "AWS", "copy", "copies", Tint.CLOUD, com.arkhins.akashic.ui.screens.AwsMark, "Secrets, parameters and what your apps use on AWS"),
     CLOUD("cloud", "Other services", "config", "configs", Tint.CLOUD, Icons.Rounded.Cloud, "Render, Railway, Fly and any other service");
 
     fun count(n: Int) = if (n == 1) "1 $one" else "$n $many"
@@ -239,13 +246,14 @@ fun rememberCounts(state: AppState): Map<Category, Int> {
             Category.NEON to envs.filter { it.serviceKind == Service.NEON }.map { it.remoteId.substringBefore('/').ifBlank { it.project.lowercase() } }.distinct().size,
             Category.CLOUDFLARE to envs.filter { it.serviceKind == Service.CLOUDFLARE }.map { it.project.lowercase() }.distinct().size,
             Category.NETLIFY to envs.filter { it.serviceKind == Service.NETLIFY }.map { it.project.lowercase() }.distinct().size,
+            Category.AWS to envs.count { it.serviceKind == Service.AWS },
             Category.CLOUD to envs.count { it.serviceKind !in OWN_CARDS },
         )
     }
 }
 
 /** Services with a card of their own on the Vault tab; Cloud configs holds the rest. */
-private val OWN_CARDS = setOf(Service.ENV, Service.GITHUB, Service.VERCEL, Service.FIREBASE, Service.WINDOWS, Service.SUPABASE, Service.NEON, Service.CLOUDFLARE, Service.NETLIFY)
+private val OWN_CARDS = setOf(Service.ENV, Service.GITHUB, Service.VERCEL, Service.FIREBASE, Service.WINDOWS, Service.SUPABASE, Service.NEON, Service.CLOUDFLARE, Service.NETLIFY, Service.AWS)
 
 /** The card a set is listed under. */
 fun categoryOf(s: Service): Category = when (s) {
@@ -258,6 +266,7 @@ fun categoryOf(s: Service): Category = when (s) {
     Service.NEON -> Category.NEON
     Service.CLOUDFLARE -> Category.CLOUDFLARE
     Service.NETLIFY -> Category.NETLIFY
+    Service.AWS -> Category.AWS
     else -> Category.CLOUD
 }
 
@@ -376,12 +385,21 @@ class Found(val id: String, val category: Category, val title: String, val detai
      * be traced without letting anyone fish for a password a letter at a time.
      */
     val values: List<Pair<String, String>> = emptyList(),
+    /** Why a search found it when that isn't in the title or line: a name inside, "Matches its password". */
+    val reason: String = "",
     val open: () -> Unit)
 
 /** The fewest characters a search needs before it looks inside secret values. */
 const val VALUE_SEARCH = 8
 
-private fun Found.with(detail: String) = Found(id, category, title, detail, iconId, bank, names, more, values, open)
+private fun Found.because(why: String) = Found(id, category, title, detail, iconId, bank, names, more, values, why, open)
+
+/** Which copy a set is, so two of the same project tell apart: "Production", "Preview · beta", "alpha", "Android app", with its app or repo. */
+private fun envPlace(f: com.arkhins.akashic.vault.EnvFile): String {
+    val scope = f.scopeName().ifBlank { if (f.serviceKind == com.arkhins.akashic.dev.Service.ENV) "No environment" else "" }
+    return listOf(scope.replaceFirstChar { it.uppercase() }, f.repo.substringAfter('/').takeIf { it.isNotBlank() && !f.project.equals(it, true) }.orEmpty())
+        .filter { it.isNotBlank() }.joinToString(" · ")
+}
 
 /** A value as it is compared: spaces and dashes left out, so a card number matches however it is grouped. */
 private fun bare(s: String) = s.filterNot { it.isWhitespace() || it == '-' }
@@ -429,7 +447,7 @@ private fun rememberEverything(state: AppState, onRecovery: (String) -> Unit): L
             envs.forEach { f ->
                 val c = categoryOf(f.serviceKind)
                 // Every variable name is searched, and the values that aren't secret (a project ID, a package name).
-                add(Found(f.id, c, f.fullName(), f.scopeName(), f.iconId,
+                add(Found(f.id, c, f.fullName(), envPlace(f), f.iconId,
                     names = f.entries.filter { !it.gone }.map { it.key },
                     more = (f.entries.filter { !it.secret }.map { it.value } + f.entries.map { it.comment } + listOf(f.project, f.environment, f.repo)).joinToString(" "),
                     values = f.entries.filter { it.secret && !it.gone }.map { "value of ${it.key}" to it.value },
@@ -451,10 +469,10 @@ private fun List<Found>.matching(q: String): List<Found> {
         // Found by something inside it: the row says what, so it explains itself.
         val names = f.names.filter { it.contains(t, true) }
         when {
-            names.isNotEmpty() -> f.with(names.take(3).joinToString(", ") + if (names.size > 3) " +${names.size - 3}" else "")
-            f.more.contains(t, true) -> f.with(listOf(f.detail, "found inside").filter { it.isNotBlank() }.joinToString(" · "))
+            names.isNotEmpty() -> f.because(names.take(3).joinToString(", ") + if (names.size > 3) " +${names.size - 3}" else "")
+            f.more.contains(t, true) -> f.because("Found inside")
             // A pasted key or number: the row names what it matched, never the value.
-            value != null -> f.values.firstOrNull { (_, v) -> v.isNotBlank() && bare(v).contains(value, ignoreCase = true) }?.let { (what, _) -> f.with("Matches its $what") }
+            value != null -> f.values.firstOrNull { (_, v) -> v.isNotBlank() && bare(v).contains(value, ignoreCase = true) }?.let { (what, _) -> f.because("Matches its $what") }
             else -> null
         }
     }.sortedWith(compareBy({ it.category.ordinal }, { !it.title.startsWith(t, true) }, { it.title.lowercase() }))
@@ -484,7 +502,8 @@ private fun FoundRow(state: AppState, f: Found, trailing: (@Composable () -> Uni
         else ItemLogo(state, f.iconId, f.title, f.category, 40)
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
             Text(f.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(f.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (f.detail.isNotBlank()) Text(f.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (f.reason.isNotBlank()) Text(f.reason, style = MaterialTheme.typography.bodySmall, color = f.category.tint.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing?.invoke() ?: Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
     }
@@ -515,8 +534,9 @@ fun SearchBox(query: String, placeholder: String, onChange: (String) -> Unit) {
 
 @Composable
 fun HomeTab(state: AppState) {
-    var query by remember { mutableStateOf("") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var recoveryFor by remember { mutableStateOf<String?>(null) }
+    var lookSheet by remember { mutableStateOf(false) }
     val counts = rememberCounts(state)
     val attention = rememberAttention(state) { recoveryFor = it }
     val soonBirthdays = rememberSoonBirthdays(state)
@@ -546,7 +566,6 @@ fun HomeTab(state: AppState) {
             if (com.arkhins.akashic.ui.LocalSideBar.current) SearchBox(query, "Search everything", { query = it })
             else SearchRow(query, "Search", { query = it }) {
                 SearchSquare(Icons.Rounded.Notifications, "Notifications", dot = state.unread > 0) { state.push(Screen.Notifications) }
-                SearchSquare(Icons.Rounded.FactCheck, "Checkup") { state.push(Screen.Checkup) }
                 SearchSquare(Icons.Rounded.Lock, "Lock now") { state.lockNow() }
             }
         }
@@ -557,48 +576,44 @@ fun HomeTab(state: AppState) {
             }
             return@LazyColumn
         }
-        item { StatusCard(state, attention.size) }
-        if (attention.isNotEmpty()) {
-            item { LayerHeader(Icons.Rounded.PriorityHigh, Tint.API, "Needs a look") { CountBadge(attention.size) } }
-            item {
-                Group {
-                    attention.forEach { a ->
-                        row {
-                            Row(
-                                Modifier.fillMaxWidth().clickable(onClick = a.onClick).padding(horizontal = 14.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TintTile(a.icon, a.tint, 38.dp)
-                                Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
-                                    Text(a.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(a.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                }
-                                WarnTag(a.badge)
-                            }
+        // Today: what needs a look, the check-up, sync and backup, as tiles.
+        item { LayerHeader(Icons.Rounded.PriorityHigh, Tint.API, "Today") }
+        item { TodayTiles(state, attention) { lookSheet = true } }
+        if (soonBirthdays.isNotEmpty() && settings.keeps(VaultSection.CONTACTS)) item { HomeBirthdays(state, soonBirthdays) }
+        // Your work: each project, the first one large. Every other kind is on the Vault tab.
+        if (settings.keeps(VaultSection.DEV)) item {
+            LayerHeader(Icons.Rounded.Folder, Tint.PROJECT, "Projects") {
+                SectionAction(Icons.Rounded.Add, "Add a project", Tint.PROJECT) { state.push(Screen.ProjectEdit(null)) }
+            }
+        }
+        if (settings.keeps(VaultSection.DEV)) {
+            if (projects.isEmpty()) item { SoftNote("A project keeps a site's or app's repo, hosting and keys in one place. Tap + to start one.", Tint.PROJECT, Icons.Rounded.Folder) }
+            else item { ProjectTiles(state, projects.sortedBy { it.name.lowercase() }) }
+        }
+        if (recent.isNotEmpty()) {
+            item { LayerHeader(Icons.Rounded.History, Tint.NEUTRAL, "Recently used") }
+            item { BentoSquares(recent.take(4).map { f -> Bento(f.category.icon, f.category.tint, f.title, line = f.category.one, picture = { s -> ItemLogo(state, f.iconId, f.title, f.category, s.value.toInt()) }, onClick = f.open) }) }
+        }
+    }
+    }
+    if (lookSheet) KitSheet("Needs a look", Tint.API, Icons.Rounded.PriorityHigh, { lookSheet = false }, subtitle = if (attention.size == 1) "1 thing" else "${attention.size} things") { close ->
+        Group {
+            attention.forEach { a ->
+                row {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { close { a.onClick() } }.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TintTile(a.icon, a.tint, 38.dp)
+                        Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
+                            Text(a.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(a.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
+                        WarnTag(a.badge)
                     }
                 }
             }
         }
-        if (soonBirthdays.isNotEmpty() && settings.keeps(VaultSection.CONTACTS)) item { HomeBirthdays(state, soonBirthdays) }
-        // Your work: each project, with its apps a tap away. Every other kind is on the Vault tab.
-        if (settings.keeps(VaultSection.DEV)) item {
-            LayerHeader(Icons.Rounded.Folder, Tint.PROJECT, "Projects", "your sites and apps") {
-                SectionAction(Icons.Rounded.Add, "Add a project", Tint.PROJECT) { state.push(Screen.ProjectEdit(null)) }
-            }
-        }
-        if (projects.isEmpty() && settings.keeps(VaultSection.DEV)) item { SoftNote("A project keeps a site's or app's repo, hosting and keys in one place. Tap + to start one.", Tint.PROJECT, Icons.Rounded.Folder) }
-        items(projects.sortedBy { it.name.lowercase() }, key = { it.id }) { p -> ProjectStartCard(state, p) }
-        if (recent.isNotEmpty()) {
-            item { LayerHeader(Icons.Rounded.History, Tint.NEUTRAL, "Recently used") }
-            item { Group { recent.forEach { f -> row { FoundRow(state, f) } } } }
-        }
-        item {
-            Group(Modifier.padding(top = 14.dp)) {
-                row { LinkRow(Icons.Rounded.GridView, Tint.CODE, "Everything by kind", "Passwords, codes, keys and files") { state.tab = Tab.VAULT } }
-            }
-        }
-    }
     }
     recoveryFor?.let { id -> RecoveryCodesSheet(state, id) { recoveryFor = null } }
 }
@@ -661,7 +676,7 @@ private fun StatusCard(state: AppState, problems: Int) {
 
 @Composable
 fun VaultTab(state: AppState) {
-    var query by remember { mutableStateOf("") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
     var recoveryFor by remember { mutableStateOf<String?>(null) }
     val counts = rememberCounts(state)
@@ -756,8 +771,8 @@ fun AddAnythingSheet(state: AppState, onDismiss: () -> Unit) {
 @Composable
 fun CategoryScreen(state: AppState, kind: String, startFilter: String) {
     val cat = Category.of(kind)
-    var query by remember(kind) { mutableStateOf("") }
-    var filter by remember(kind) { mutableStateOf(startFilter) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable(kind) { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable(kind) { mutableStateOf(startFilter) }
     var showAdd by remember(kind) { mutableStateOf(false) }
     var leakCheck by remember { mutableStateOf(false) }
     var recoveryFor by remember { mutableStateOf<String?>(null) }
@@ -813,6 +828,7 @@ fun CategoryScreen(state: AppState, kind: String, startFilter: String) {
                 Category.NEON -> cloudList(state, query, "", rows, setOf(Service.NEON)) {}
                 Category.CLOUDFLARE -> cloudList(state, query, "", rows, setOf(Service.CLOUDFLARE)) {}
                 Category.NETLIFY -> cloudList(state, query, "", rows, setOf(Service.NETLIFY)) {}
+                Category.AWS -> cloudList(state, query, "", rows, setOf(Service.AWS)) {}
                 Category.CODES -> {}
             }
         }
@@ -884,6 +900,10 @@ private fun CategoryAddSheet(state: AppState, cat: Category, onDismiss: () -> Un
             Category.NETLIFY -> listOf(
                 GridTile(Service.NETLIFY.icon(), Tint.CLOUD, "A site's env vars", "Per deploy context") { set(Service.NETLIFY) },
                 GridTile(Icons.Rounded.Download, Tint.CLOUD, "From Netlify", "Your Netlify sites") { go(Screen.Netlify) },
+            )
+            Category.AWS -> listOf(
+                GridTile(Service.AWS.icon(), Tint.CLOUD, "AWS values", "Typed or pasted") { set(Service.AWS) },
+                GridTile(Icons.Rounded.Download, Tint.CLOUD, "From AWS", "Secrets, parameters, functions, buckets") { go(Screen.Aws) },
             )
             else -> emptyList()
         }
@@ -1236,6 +1256,9 @@ private fun LazyListScope.cloudList(state: AppState, query: String, filter: Stri
             if (only == setOf(Service.CLOUDFLARE)) Group(Modifier.padding(top = 8.dp)) {
                 row { LinkRow(Service.CLOUDFLARE.icon(), Tint.CLOUD, "Your Cloudflare account", "Domains, Pages, Workers and storage") { state.push(Screen.Cloudflare) } }
             }
+            if (only == setOf(Service.AWS)) Group(Modifier.padding(top = 8.dp)) {
+                row { LinkRow(Service.AWS.icon(), Tint.CLOUD, "Your AWS account", "Keys, secrets, functions, buckets, email and domains") { state.push(Screen.Aws) } }
+            }
             if (only == setOf(Service.NETLIFY)) Group(Modifier.padding(top = 8.dp)) {
                 row { LinkRow(Service.NETLIFY.icon(), Tint.CLOUD, "Your Netlify sites", "Every site of the account, with its env vars") { state.push(Screen.Netlify) } }
             }
@@ -1246,3 +1269,54 @@ private fun LazyListScope.cloudList(state: AppState, query: String, filter: Stri
 /** A set's name for a Home row: the part that tells it apart first, the long place cut in the middle, no stray dots. */
 private fun attentionTitle(set: com.arkhins.akashic.vault.EnvFile): String =
     listOf(set.scopeName(), com.arkhins.akashic.dev.Cut.middle(set.fullName(), 26)).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+
+/**
+ * Home's first tiles: what needs a look (a few lines, all of them in a pull-up), the check-up,
+ * sync and the last backup.
+ */
+@Composable
+private fun TodayTiles(state: AppState, attention: List<Attention>, onLook: () -> Unit) {
+    val settings by state.settings.state.collectAsState()
+    val account by state.account.state.collectAsState()
+    val sets by state.vault.envFiles.collectAsState()
+    val keys by state.vault.apiKeys.collectAsState()
+    val stores by state.vault.keystores.collectAsState()
+    val issues = remember(sets, keys, stores, settings.ignoredChecks) {
+        com.arkhins.akashic.dev.Checkup.run(sets, keys, stores, emptyList())
+            .count { it.level != com.arkhins.akashic.dev.Level.INFO && it.id !in settings.ignoredChecks }
+    }
+    val on = account is com.arkhins.akashic.sync.AccountState.SignedIn
+    val backedUp = settings.lastBackupAt > 0
+    BentoGroup(listOf(
+        if (attention.isEmpty()) Bento(Icons.Rounded.CheckCircle, Tint.ENV, "All good", line = "Nothing needs a look") {}
+        else Bento(Icons.Rounded.PriorityHigh, Tint.API, "Needs a look", "${attention.size}",
+            dots = attention.take(3).map { a -> a.tint to a.title }, onClick = onLook),
+        Bento(Icons.Rounded.FactCheck, Tint.CODE, "Check-up", if (issues == 0) "0" else "$issues", if (issues == 0) "Nothing to fix" else "To look at",
+            figureTint = if (issues == 0) Tint.ENV else Tint.DANGER) { state.push(Screen.Checkup) },
+        Bento(Icons.Rounded.CloudSync, Tint.API, "Sync", if (on) "On" else "Off", figureTint = if (on) Tint.ENV else Tint.API) { state.push(Screen.Account) },
+        Bento(Icons.Rounded.Save, if (backedUp) Tint.ENV else Tint.DANGER, "Backup",
+            if (backedUp) com.arkhins.akashic.keystore.formatDate(settings.lastBackupAt).substringBeforeLast(' ') else "Never") { state.push(Screen.Backup) },
+    ))
+}
+
+/** The projects as tiles: the first one large with its apps and what needs a look, two beside it, the rest small. */
+@Composable
+private fun ProjectTiles(state: AppState, projects: List<com.arkhins.akashic.vault.ProjectItem>) {
+    val envs by state.vault.envFiles.collectAsState()
+    val keys by state.vault.apiKeys.collectAsState()
+    val tiles = projects.map { p ->
+        val tree = rememberTree(state, p.id)
+        val problems = remember(p, envs) { envs.filter { it.projectId == p.id }.let { sets -> keyGrids(KeyMap.forProject(p, sets), sets).sumOf { (_, g) -> g.rows.count(g::needsLook) } } }
+        val apps = tree?.apps.orEmpty()
+        val held = envs.count { it.projectId == p.id } + keys.count { it.projectId == p.id }
+        Bento(Icons.Rounded.Folder, Tint.PROJECT, p.name, "$held",
+            listOf(when (apps.size) { 0 -> "No apps yet"; 1 -> "1 app"; else -> "${apps.size} apps" }, if (held == 1) "1 key" else "$held keys").joinToString(" · "),
+            chip = if (problems > 0) Tint.DANGER to (if (problems == 1) "1 key changed" else "$problems keys changed") else null,
+            picture = { s -> ItemIcon(state, p.iconId, p.name, s, Icons.Rounded.Folder, Tint.PROJECT) }) { state.push(Screen.ProjectView(p.id)) }
+    }
+    BentoLead(tiles.first(), tiles.drop(1).take(2))
+    if (tiles.size > 3) {
+        Spacer(Modifier.height(8.dp))
+        BentoSquares(tiles.drop(3))
+    }
+}

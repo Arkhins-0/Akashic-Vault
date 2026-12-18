@@ -54,6 +54,8 @@ import com.arkhins.akashic.platform.nowMillis
 import com.arkhins.akashic.sync.AccountState
 import com.arkhins.akashic.sync.AuthException
 import com.arkhins.akashic.ui.AppState
+import com.arkhins.akashic.ui.components.Bento
+import com.arkhins.akashic.ui.components.BentoGroup
 import com.arkhins.akashic.ui.components.Chip
 import com.arkhins.akashic.ui.components.ChipRow
 import com.arkhins.akashic.ui.components.ConfirmSheet
@@ -308,21 +310,23 @@ private fun SignedIn(state: AppState, email: String, name: String = "") {
         }
         SyncSection(state)
         ConnectedServices(state)
-        Section("Account")
-        Group {
-            row { LinkRow(Icons.Rounded.Password, Tint.API, "Account password", "Not your master password") { changing = true } }
-            row {
-                LinkRow(Icons.Rounded.LockReset, Tint.API, "Email me a reset link") {
+        LayerHeader(Icons.Rounded.VerifiedUser, Tint.API, "Account")
+        CfgGrid {
+            tile { m -> CfgTile(Icons.Rounded.Password, Tint.API, "Account password", m, line = "Not your master password", onClick = { changing = true }) }
+            tile { m ->
+                CfgTile(Icons.Rounded.LockReset, Tint.API, "Email me a reset link", m, onClick = {
                     state.run("account-reset") {
                         try { state.account.sendPasswordReset(email); state.say(state.appScope, "Reset link sent to $email") }
                         catch (e: AuthException) { state.say(state.appScope, e.text) }
                     }
-                }
+                })
             }
-            row { LinkRow(Icons.AutoMirrored.Rounded.Logout, Tint.NEUTRAL, "Sign out") { confirmSignOut = true } }
         }
         Spacer(Modifier.height(8.dp))
-        Group { row { LinkRow(Icons.Rounded.DeleteOutline, Tint.DANGER, "Delete account", danger = true) { confirmDelete = true } } }
+        Group {
+            row { LinkRow(Icons.AutoMirrored.Rounded.Logout, Tint.DANGER, "Sign out", danger = true) { confirmSignOut = true } }
+            row { LinkRow(Icons.Rounded.DeleteOutline, Tint.DANGER, "Delete account", danger = true) { confirmDelete = true } }
+        }
     }
 
     if (changing) ChangeAccountPasswordSheet(state) { changing = false }
@@ -406,7 +410,7 @@ private fun SyncSection(state: AppState) {
     var password by remember { mutableStateOf("") }
     val busy = state.isRunning("account-join")
     var error by remember { mutableStateOf<String?>(null) }
-    Section("Sync")
+    LayerHeader(Icons.Rounded.CloudSync, Tint.API, "Sync")
     when (val s = sync) {
         is com.arkhins.akashic.sync.SyncState.OtherVault -> {
             SoftNote(
@@ -446,13 +450,20 @@ private fun SyncSection(state: AppState) {
                 is com.arkhins.akashic.sync.SyncState.Failed -> s.message
                 else -> ""
             }
-            Group {
-                row {
-                    LinkRow(Icons.Rounded.CloudSync, if (s is com.arkhins.akashic.sync.SyncState.Failed) Tint.DANGER else Tint.API, "Sync now", line) {
-                        state.run("sync") { state.sync.syncNow() }
-                    }
-                }
-            }
+            val failed = s is com.arkhins.akashic.sync.SyncState.Failed
+            BentoGroup(listOf(
+                Bento(
+                    Icons.Rounded.CloudSync, if (failed) Tint.DANGER else Tint.API, "Sync now",
+                    figure = when (s) {
+                        is com.arkhins.akashic.sync.SyncState.Synced -> "Synced"
+                        com.arkhins.akashic.sync.SyncState.Working -> "Working"
+                        is com.arkhins.akashic.sync.SyncState.Failed -> "Failed"
+                        else -> "Off"
+                    },
+                    figureTint = when { failed -> Tint.DANGER; s is com.arkhins.akashic.sync.SyncState.Synced -> Tint.ENV; else -> null },
+                    line = line,
+                ) { state.run("sync") { state.sync.syncNow() } },
+            ))
         }
     }
 }

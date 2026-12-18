@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.FolderSpecial
+import androidx.compose.material.icons.rounded.SwitchAccount
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Business
@@ -50,6 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.arkhins.akashic.dev.Service
+import com.arkhins.akashic.dev.known
+import com.arkhins.akashic.dev.typeTag
 import com.arkhins.akashic.dev.serviceKind
 import com.arkhins.akashic.sync.CfAccount
 import com.arkhins.akashic.sync.CfBucket
@@ -118,6 +123,7 @@ fun CloudflareScreen(state: AppState) {
         KeyState.SignedOut -> KeySignIn(
             state, "Cloudflare", Brands.Cloudflare, "Domains and DNS, Pages and Workers values, and what R2, D1 and KV hold", "API token", CloudflareClient.NEW_TOKEN_URL, CF_SITE,
             "Create token › Start from scratch (Custom), then add Read for: Account › Cloudflare Pages, Workers Scripts, Workers R2 Storage, Workers KV Storage, D1 (Edit, to see a database's tables); Zone › Zone, DNS; User › User Details, for your name. Leave out what you don't use.",
+            kept = { it.known()?.sort?.asks != false },
         ) { state.cloudflare.signIn(it) }
         is KeyState.SignedIn -> CloudflareHome(state, s)
     }
@@ -128,18 +134,23 @@ fun CloudflareScreen(state: AppState) {
 private fun CloudflareHome(state: AppState, s: KeyState.SignedIn) {
     var load by state.fetchedState<CfLoad>("cloudflare-home")
     var error by remember { mutableStateOf<String?>(null) }
+    // True when Cloudflare no longer takes the token (rolled, deleted or run out), so another one is offered.
+    var refused by remember { mutableStateOf(false) }
     var round by remember { mutableStateOf(0) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var accountsOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(round) { state.run("cloudflare-home") {
         val c = state.cloudflare.client ?: return@run
         val t = state.cloudflare.token() ?: return@run
         error = null
+        refused = false
         val done = withTimeoutOrNull(60_000) {
             try {
                 coroutineScope {
                     val accounts = c.accounts(t)
+                    state.cloudflare.reaches(accounts.map { it.id })
                     launch { state.cloudflare.refreshName(accounts) }
                     val zones = async { cfPart { c.zones(t) } }
                     // Each account is read on its own; a part refused on one is left out of the total.
@@ -154,7 +165,7 @@ private fun CloudflareHome(state: AppState, s: KeyState.SignedIn) {
                     val kv = each { c.kvNamespaces(t, it) }
                     load = CfLoad(accounts, zones.await(), pages.await(), workers.await(), buckets.await(), d1.await(), kv.await())
                 }
-            } catch (e: CloudflareException) { error = e.message }
+            } catch (e: CloudflareException) { error = e.message; refused = e.status == 401 }
             true
         }
         if (done == null) error = "Cloudflare is taking too long to answer. Tap Reload to try again."
@@ -163,14 +174,17 @@ private fun CloudflareHome(state: AppState, s: KeyState.SignedIn) {
     Page {
         TopBar({ state.pop() }) {
             RefreshAction { load = null; round++ }
-            ToolbarAction(Icons.AutoMirrored.Rounded.Logout, "Sign out") { confirmSignOut = true }
+            ToolbarAction(Icons.Rounded.SwitchAccount, "Accounts") { accountsOpen = true }
         }
         val l = load
         DetailHeader("Cloudflare", s.name, l?.accounts?.let { if (it.size == 1) cfAccountName(it[0].name).takeIf { n -> n != s.name } else "${it.size} accounts" }, CF) {
             TintTile(Brands.Cloudflare, CF, 84.dp)
         }
         when {
-            error != null -> SoftNote(error!!, Tint.DANGER, Icons.Rounded.WarningAmber)
+            error != null -> {
+                SoftNote(error!!, Tint.DANGER, Icons.Rounded.WarningAmber)
+                if (refused) SavedCfTokens(state) { load = null; round++ }
+            }
             l == null -> Busy()
             else -> {
                 val many = l.accounts.size > 1
@@ -249,7 +263,39 @@ private fun CloudflareHome(state: AppState, s: KeyState.SignedIn) {
             }
         }
     }
-    if (confirmSignOut) SignOutSheet("Cloudflare", "API token", CF_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.cloudflare.signOut(); state.signedOutOf("cloudflare") }
+    if (confirmSignOut) KeySignOutSheet(state, state.cloudflare, "Cloudflare", "API token", CF_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.signedOutOf("cloudflare"); load = null; round++ }
+    if (accountsOpen) KeyAccountsSheet(state, state.cloudflare, "Cloudflare", Brands.Cloudflare, CF, "API token", "cloudflare", { accountsOpen = false }, { state.cloudflare.signIn(it) }, { confirmSignOut = true }, kept = { it.known()?.sort?.asks != false }) { load = null; round++ }
+}
+
+/**
+ * The kept Cloudflare tokens the page could read with, shown when the one it holds stopped working:
+ * a token rolled on Cloudflare and pasted into its kept item is one tap from being used here.
+ */
+@Composable
+private fun SavedCfTokens(state: AppState, onUsed: () -> Unit) {
+    val keys by state.vault.apiKeys.collectAsState()
+    val now = state.cloudflare.token()
+    val mine = remember(keys, now) { keys.filter { k -> k.key.trim() != now && k.known().let { it?.service == "Cloudflare" && it.sort?.asks != false } } }
+    var failed by remember { mutableStateOf<String?>(null) }
+    if (mine.isEmpty()) return
+    com.arkhins.akashic.ui.components.Section("Read with a kept token")
+    failed?.let { SoftNote(it, Tint.DANGER, Icons.Rounded.WarningAmber) }
+    Group {
+        mine.forEach { k ->
+            row {
+                LinkRow(Icons.Rounded.Key, CF, k.title, listOfNotNull(k.typeTag, com.arkhins.akashic.dev.maskKey(k.key)).joinToString(" · ")) {
+                    failed = null
+                    state.run("cf-use:${k.id}") {
+                        when (val r = state.cloudflare.signIn(k.key)) {
+                            is com.arkhins.akashic.sync.SignInResult.Failed -> failed = r.message
+                            // The key that stopped working is let go of, so it isn't offered as an account.
+                            else -> { now?.let { state.cloudflare.drop(it) }; state.signedOutOf("cloudflare"); onUsed() }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** One domain: its DNS records, each value a tap from the clipboard. */
@@ -258,12 +304,12 @@ fun CloudflareZoneScreen(state: AppState, accountId: String, zoneId: String, nam
     var records by remember(zoneId) { mutableStateOf<List<CfDns>?>(null) }
     var error by remember(zoneId) { mutableStateOf<String?>(null) }
     var round by remember(zoneId) { mutableStateOf(0) }
-    var filter by remember(zoneId) { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable(zoneId) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
     LaunchedEffect(zoneId, round) {
         val c = state.cloudflare.client ?: return@LaunchedEffect
-        val t = state.cloudflare.token() ?: run { error = "Connect Cloudflare first."; return@LaunchedEffect }
+        val t = state.cloudflare.token(accountId) ?: run { error = "Connect Cloudflare first."; return@LaunchedEffect }
         error = null
         try { records = c.dns(t, zoneId) } catch (e: CloudflareException) { error = e.message }
     }
@@ -326,17 +372,21 @@ internal fun rememberHeld(state: AppState): Map<String, Set<String>> {
  * value, or not kept. A secret shows only its name; one with a different value opens both in full.
  */
 @Composable
-internal fun CfVarRow(state: AppState, v: CfVar, held: Map<String, Set<String>>, where: String, tint: Tint = CF, keeper: String = "Cloudflare") {
+internal fun CfVarRow(
+    state: AppState, v: CfVar, held: Map<String, Set<String>>, where: String, tint: Tint = CF, keeper: String = "Cloudflare",
+    /** A value the service gives back but that is a secret: dots until tapped, whatever else shows. */
+    hide: Boolean = false,
+) {
     val c = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val values = held[v.name.uppercase()].orEmpty().filter { it.isNotEmpty() }
     val same = v.value != null && v.value in values
     val differs = v.value != null && values.isNotEmpty() && !same
     var open by remember(v.name) { mutableStateOf(false) }
-    val shown = v.value != null && shownByDefault(false, false, LocalValueView.current)
+    val shown = v.value != null && shownByDefault(hide, false, LocalValueView.current)
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { if (differs) open = !open else if (v.value != null) state.copy(scope, v.name, v.value) }
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { if (differs || (hide && !shown)) open = !open else if (v.value != null) state.copy(scope, v.name, v.value) }
                 .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -396,6 +446,66 @@ class CfRemote(val worker: Boolean, val accountId: String, val name: String) {
     }
 }
 
+/**
+ * A bucket, database or namespace of Cloudflare kept in a project, by its remote ID: "r2:<account>/<bucket>",
+ * "d1:<account>/<id>" or "kv:<account>/<id>". The set holds the names an app reaches it by, never what is in it,
+ * and leads back to its page.
+ */
+class CfStore(val kind: String, val accountId: String, val id: String) {
+    val remote: String get() = "$kind:$accountId/$id"
+
+    /** "R2 bucket", "D1 database", "KV namespace". */
+    val word: String get() = when (kind) { "r2" -> "R2 bucket"; "d1" -> "D1 database"; else -> "KV namespace" }
+
+    /** Its page, where what it holds is read live. */
+    fun screen(name: String): Screen = when (kind) {
+        "r2" -> Screen.CloudflareBucket(accountId, id)
+        "d1" -> Screen.CloudflareD1(accountId, id, name)
+        else -> Screen.CloudflareKv(accountId, id, name)
+    }
+
+    /** What an app needs to reach it. None of it is secret: the keys are kept as a token of their own. */
+    fun entries(name: String): List<EnvEntry> = when (kind) {
+        "r2" -> listOf("R2_BUCKET" to id, "R2_ACCOUNT_ID" to accountId, "R2_ENDPOINT" to "https://$accountId.r2.cloudflarestorage.com")
+        "d1" -> listOf("D1_DATABASE_NAME" to name, "D1_DATABASE_ID" to id, "CLOUDFLARE_ACCOUNT_ID" to accountId)
+        else -> listOf("KV_NAMESPACE_NAME" to name, "KV_NAMESPACE_ID" to id, "CLOUDFLARE_ACCOUNT_ID" to accountId)
+    }.map { (key, value) -> EnvEntry(key, value, secret = false) }
+
+    companion object {
+        fun parse(remote: String): CfStore? {
+            val kind = remote.substringBefore(':', "")
+            if (kind != "r2" && kind != "d1" && kind != "kv") return null
+            val rest = remote.substringAfter(':')
+            val account = rest.substringBefore('/', "")
+            val id = rest.substringAfter('/', "")
+            return if (account.isEmpty() || id.isEmpty()) null else CfStore(kind, account, id)
+        }
+    }
+}
+
+/**
+ * The top-bar tile that keeps a bucket, database or namespace in a project. Once kept, the tile opens
+ * what was kept.
+ */
+@Composable
+internal fun CfStoreKeep(state: AppState, store: CfStore, name: String) {
+    val sets by state.vault.envFiles.collectAsState()
+    val saved = remember(sets, store.remote) { sets.firstOrNull { it.serviceKind == Service.CLOUDFLARE && it.remoteId == store.remote } }
+    var asking by remember(store.remote) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun keep(projectId: String, repo: String, app: String) {
+        val made = state.vault.saveEnv(EnvFile(
+            project = name, environment = store.word, kind = Service.CLOUDFLARE.storedKind, service = Service.CLOUDFLARE.label,
+            entries = store.entries(name), remoteId = store.remote, projectId = projectId, repo = repo, app = app,
+        ))
+        val where = state.vault.projects.value.firstOrNull { it.id == projectId }?.name
+        state.say(scope, if (where != null) "Kept ${made.project} in $where" else "Kept ${made.project}")
+    }
+    if (saved == null) ToolbarAction(Icons.Rounded.CreateNewFolder, "Keep in a project") { if (state.vault.projects.value.isEmpty()) keep("", "", "") else asking = true }
+    else ToolbarAction(Icons.Rounded.FolderSpecial, "Kept in a project") { state.push(Screen.EnvView(saved.id)) }
+    if (asking) SaveInSheet(state, null, null, { asking = false }) { projectId, repo, app -> keep(projectId, repo, app) }
+}
+
 /** The variables as entries to keep: secrets go in by name, to be filled in here. */
 internal fun cfEntries(vars: List<CfVar>): List<EnvEntry> = vars.map { EnvEntry(it.name, it.value.orEmpty(), secret = it.secret) }
 
@@ -444,7 +554,7 @@ fun CloudflarePagesScreen(state: AppState, accountId: String, name: String) {
     val held = rememberHeld(state)
     LaunchedEffect(name, round) {
         val c = state.cloudflare.client ?: return@LaunchedEffect
-        val t = state.cloudflare.token() ?: run { error = "Connect Cloudflare first."; return@LaunchedEffect }
+        val t = state.cloudflare.token(accountId) ?: run { error = "Connect Cloudflare first."; return@LaunchedEffect }
         error = null
         try { project = c.pagesProject(t, accountId, name) ?: run { error = "This project is no longer on Cloudflare."; null } } catch (e: CloudflareException) { error = e.message }
     }
@@ -484,7 +594,7 @@ fun CloudflareWorkerScreen(state: AppState, accountId: String, name: String) {
     val held = rememberHeld(state)
     LaunchedEffect(name, round) {
         val c = state.cloudflare.client ?: return@LaunchedEffect
-        val t = state.cloudflare.token() ?: run { error = "Connect Cloudflare first."; return@LaunchedEffect }
+        val t = state.cloudflare.token(accountId) ?: run { error = "Connect Cloudflare first."; return@LaunchedEffect }
         error = null
         try { settings = c.workerSettings(t, accountId, name) } catch (e: CloudflareException) { error = e.message }
     }

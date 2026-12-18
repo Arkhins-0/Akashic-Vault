@@ -19,6 +19,9 @@ class CloudCopy(val text: String, val updatedAt: Long, val device: String, val c
 class CloudException(message: String) : Exception(message)
 
 /**
+ * The old sync: the encrypted vault file in Firestore, whole. The cloud copy now lives in [CloudStore];
+ * this is only read, to bring over what devices on an older Akashic still send here.
+ *
  * The encrypted vault file in Firestore, over its REST API with the account's ID token. Only the
  * already-encrypted file goes up: Firebase never sees a code, a password or the vault key.
  *
@@ -47,6 +50,10 @@ class CloudVault(private val app: FirebaseApp, private val http: Http) {
         if (size > 0 && text.length.toLong() != size) throw CloudException("The cloud copy is being sent from another device right now. Sync tries again by itself.")
         return CloudCopy(text, meta.int("updatedAt"), meta.str("device"), chunks)
     }
+
+    /** When the copy here was last sent, or null when there is none: one small read. */
+    suspend fun stamp(uid: String, idToken: String): Long? =
+        batchGet(listOf(metaName(uid)), idToken).firstOrNull()?.int("updatedAt")
 
     /**
      * Replaces the cloud copy with [text], removing pieces the old copy had beyond the new ones. Big

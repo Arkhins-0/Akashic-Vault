@@ -29,6 +29,29 @@ data class FamilyPhoto(
 )
 
 /**
+ * What's known about one marriage, kept by both of the two: [state] is "" while they're married, "sep" once
+ * they live apart, "div" once divorced. The years are 0 when not known.
+ */
+@Serializable
+data class Marriage(val with: String, val state: String = "", val since: Int = 0, val until: Int = 0) {
+    val ended: Boolean get() = state == DIVORCED
+    val apart: Boolean get() = state == DIVORCED || state == SEPARATED
+    /** "2008 – 2019", "Since 2021", "Until 2019", or "". */
+    val years: String get() = when {
+        since > 0 && until > 0 -> "$since – $until"
+        since > 0 -> "Since $since"
+        until > 0 -> "Until $until"
+        else -> ""
+    }
+
+    companion object {
+        const val MARRIED = ""
+        const val SEPARATED = "sep"
+        const val DIVORCED = "div"
+    }
+}
+
+/**
  * Someone in the family tree. Brothers and sisters aren't stored: they're the people who share a parent. A person
  * nobody knows yet ("Velu's 1st son") is kept with [known] off, so the birth order around them stays right.
  */
@@ -49,6 +72,11 @@ data class FamilyPerson(
     val birthOrder: Int = 0,
     /** Their place among their husband's or wife's marriages: 1 for the first, 2 for the second; 0 for by when they were added. */
     val wedOrder: Int = 0,
+    /** What's said about each marriage in [spouses]; one with nothing said is simply a marriage. */
+    val marriages: List<Marriage> = emptyList(),
+    /** The parent they live with, when their parents are apart; "" for both, or not said. */
+    val livesWith: String = "",
+    val livesSince: Int = 0,
     val born: FamilyDate = FamilyDate(),
     /** The birth year was worked out from "about N years old", so ages show with a "~". */
     val bornAbout: Boolean = false,
@@ -104,6 +132,21 @@ object Family {
         fun parents(p: FamilyPerson): List<FamilyPerson> = p.parents.mapNotNull { byId[it] }
         fun childrenOf(id: String): List<FamilyPerson> = children[id].orEmpty()
         fun spousesOf(id: String): List<FamilyPerson> = spouses[id].orEmpty().mapNotNull { byId[it] }
+        /** What's said about the marriage of [a] and [b], as [a] would say it; a plain marriage when nothing is. */
+        fun marriage(a: String, b: String): Marriage =
+            byId[a]?.marriages?.firstOrNull { it.with == b } ?: byId[b]?.marriages?.firstOrNull { it.with == a }?.copy(with = b) ?: Marriage(b)
+        /** Divorced: they stay in the tree, but aren't husband and wife any more. */
+        fun ended(a: String, b: String): Boolean = marriage(a, b).ended
+        /** Husbands and wives now: not the ones divorced. */
+        fun wedNow(id: String): List<FamilyPerson> = spousesOf(id).filter { !ended(id, it.id) }
+        /**
+         * The parents a child hangs under on the map: both, or the one they live with once those two are apart.
+         */
+        fun home(p: FamilyPerson): List<String> {
+            val here = p.parents.filter { it in byId }
+            val with = p.livesWith.takeIf { it in here && here.size == 2 && marriage(here[0], here[1]).apart }
+            return if (with != null) listOf(with) else here
+        }
         /** [id]'s husbands or wives in order of marriage: the order set, else when they were added. */
         fun marriages(id: String): List<FamilyPerson> =
             spousesOf(id).sortedWith(compareBy<FamilyPerson> { if (it.wedOrder > 0) it.wedOrder else Int.MAX_VALUE }.thenBy { it.createdAt })
@@ -214,7 +257,7 @@ object Family {
         while (up.isNotEmpty()) for (parent in index.parents(up.removeFirst())) if (out.add(parent.id)) up += parent
         val down = ArrayDeque(listOf(me.id))
         while (down.isNotEmpty()) for (kid in index.childrenOf(down.removeFirst())) if (out.add(kid.id)) down += kid.id
-        index.spousesOf(me.id).forEach { out += it.id }
+        index.wedNow(me.id).forEach { out += it.id }
         return out
     }
 
@@ -229,7 +272,8 @@ object Family {
         return null
     }
 
-    private class Hop(val step: Char, val from: FamilyPerson, val to: FamilyPerson)
+    /** One step on the way to someone. [ex]: a step to a husband or wife who is divorced from the one before. */
+    private class Hop(val step: Char, val from: FamilyPerson, val to: FamilyPerson, val ex: Boolean = false)
 
     /** The shortest way from you to [id]: up to parents, across to brothers, sisters and spouses, down to children. */
     private fun path(index: Index, id: String): List<Hop>? {
@@ -240,7 +284,9 @@ object Family {
         while (queue.isNotEmpty()) {
             val p = queue.removeFirst()
             val next = index.parents(p).map { Hop('U', p, it) } + index.siblings(p).map { Hop('B', p, it) } +
-                index.spousesOf(p.id).map { Hop('S', p, it) } + index.childrenOf(p.id).map { Hop('D', p, it) }
+                // A husband or wife now comes before one divorced, so the nearer word wins where both lead there.
+                index.spousesOf(p.id).map { Hop('S', p, it, index.ended(p.id, it.id)) }.sortedBy { it.ex } +
+                index.childrenOf(p.id).map { Hop('D', p, it) }
             for (h in next) {
                 if (h.to.id in came) continue
                 came[h.to.id] = h
@@ -275,7 +321,8 @@ object Family {
         val step = steps != "US" || index.parents(me).count { !FamilyEdits.bare(it) } >= 2
         val en = (if (step) titleEn(steps, hops, target) else null) ?: spell(steps, hops, pathEn.ifEmpty { "You" }, { s, h -> titleEn(s, h, h.last().to) }, ::wordEn)
         val ta = titleTa(steps, hops, target, me) ?: spell(steps, hops, pathTa.ifEmpty { "Neenga" }, { s, h -> titleTa(s, h, h.last().to, me) }) { wordTa(it).lowercase() }
-        return Relation(if (hops.isEmpty()) "You" else en, if (hops.isEmpty()) "Neenga" else ta, pathEn.ifEmpty { "You" }, pathTa.ifEmpty { "Neenga" }, side, steps)
+        val apart = if (steps == "S" && index.marriage(me.id, id).state == Marriage.SEPARATED) " · separated" else ""
+        return Relation(if (hops.isEmpty()) "You" else en + apart, if (hops.isEmpty()) "Neenga" else ta, pathEn.ifEmpty { "You" }, pathTa.ifEmpty { "Neenga" }, side, steps)
     }
 
     /**
@@ -299,14 +346,14 @@ object Family {
     private fun wordEn(h: Hop): String = when (h.step) {
         'U' -> g(h.to, "father", "mother", "parent")
         'D' -> g(h.to, "son", "daughter", "child")
-        'S' -> g(h.to, "husband", "wife", "spouse")
+        'S' -> (if (h.ex) "ex-" else "") + g(h.to, "husband", "wife", "spouse")
         else -> when (elder(h.to, h.from)) { true -> "elder "; false -> "younger "; null -> "" } + g(h.to, "brother", "sister", "sibling")
     }
 
     private fun wordTa(h: Hop): String = when (h.step) {
         'U' -> g(h.to, "Appa", "Amma", "Petror")
         'D' -> g(h.to, "Magan", "Magal", "Pillai")
-        'S' -> g(h.to, "Kanavar", "Manaivi", "Thunai")
+        'S' -> (if (h.ex) "Munnaal " else "") + g(h.to, "Kanavar", "Manaivi", "Thunai").let { if (h.ex) it.lowercase() else it }
         else -> sibTa(h.to, elder(h.to, h.from))
     }
 
@@ -327,8 +374,16 @@ object Family {
             1 -> g(t, "Son", "Daughter", "Child")
             else -> greats(steps.length) + g(t, "Grandson", "Granddaughter", "Grandchild").let { if (steps.length > 2) it.lowercase() else it }
         }
+        // Through a marriage that ended: an ex, and the ex's family as it was. Anyone further is spelled out.
+        if (hops.any { it.ex }) return when (steps) {
+            "S" -> g(t, "Ex-husband", "Ex-wife", "Ex-spouse")
+            "SU" -> g(t, "Former father-in-law", "Former mother-in-law", "Former parent-in-law")
+            "SB", "BS" -> g(t, "Former brother-in-law", "Former sister-in-law", "Former sibling-in-law")
+            "DS" -> g(t, "Former son-in-law", "Former daughter-in-law", "Former child-in-law")
+            else -> null
+        }
         return when (steps) {
-            "S" -> g(t, "Husband", "Wife", "Spouse")
+            "S" -> g(t, "Husband", "Wife", "Spouse").let { if (t.died) "Late " + it.lowercase() else it }
             "B" -> g(t, "Brother", "Sister", "Sibling")
             "UB", "UBS" -> g(t, "Uncle", "Aunt", "Parent's sibling")
             "UUB", "UUBS" -> g(t, "Grand-uncle", "Grand-aunt", "Grand-relative")
@@ -351,6 +406,12 @@ object Family {
 
     private fun titleTa(steps: String, hops: List<Hop>, t: FamilyPerson, me: FamilyPerson): String? {
         val sideMale = hops.firstOrNull()?.to?.gender == "m"
+        if (hops.any { it.ex }) return when (steps) {
+            "S" -> "Munnaal " + g(t, "kanavar", "manaivi", "thunai")
+            "SU" -> "Munnaal " + g(t, "maamanaar", "maamiyaar", "maamanaar/maamiyaar")
+            "DS" -> "Munnaal " + g(t, "maappillai", "marumagal", "maappillai/marumagal")
+            else -> null
+        }
         return when (steps) {
             "U" -> g(t, "Appa", "Amma", "Petror")
             "UU" -> g(t, "Thatha", "Paati", "Thatha/Paati")
@@ -358,7 +419,7 @@ object Family {
             "D" -> g(t, "Magan", "Magal", "Pillai")
             "DD" -> g(t, "Peran", "Pethi", "Peran/Pethi")
             "DDD" -> g(t, "Kollu peran", "Kollu pethi", "Kollu peran/pethi")
-            "S" -> g(t, "Kanavar", "Manaivi", "Thunai")
+            "S" -> g(t, "Kanavar", "Manaivi", "Thunai").let { if (t.died) "Kaalamaana " + it.lowercase() else it }
             "B" -> sibTa(t, elder(t, me)).takeIf { t.gender == "m" || t.gender == "f" }
             "UB" -> {
                 val parent = hops[0].to

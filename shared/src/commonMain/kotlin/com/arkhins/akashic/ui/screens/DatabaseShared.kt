@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -38,6 +39,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import com.arkhins.akashic.dev.DbSets
+import com.arkhins.akashic.dev.family
+import com.arkhins.akashic.dev.typeTag
+import com.arkhins.akashic.vault.ApiKeyItem
 import com.arkhins.akashic.dev.DbUse
 import com.arkhins.akashic.dev.DbUses
 import com.arkhins.akashic.dev.PgUrl
@@ -77,7 +81,7 @@ internal val DBT = Tint.CLOUD
 internal fun KeyState.line(): String = when (this) {
     KeyState.NotSetUp -> "Not available here"
     KeyState.SignedOut -> "Not connected"
-    is KeyState.SignedIn -> "Signed in as $name"
+    is KeyState.SignedIn -> "Signed in as $name" + if (more > 0) " +$more" else ""
 }
 
 /** Neon as a tile on the You tab. */
@@ -126,6 +130,8 @@ internal fun NotHere(state: AppState, name: String, brand: ImageVector) {
 @Composable
 internal fun KeySignIn(
     state: AppState, name: String, brand: ImageVector, about: String, keyWord: String, newUrl: String, site: String, note: String,
+    /** Which of the service's kept keys can sign in: a Supabase access token can, its project keys can't. */
+    kept: (ApiKeyItem) -> Boolean = { it.isToken },
     signIn: suspend (String) -> SignInResult,
 ) {
     var sheet by remember { mutableStateOf(false) }
@@ -139,6 +145,7 @@ internal fun KeySignIn(
             QuickAction(Icons.Rounded.Key, keyWord, "Paste one made on $site") { sheet = true },
             QuickAction(Icons.Rounded.Add, "New $word", "Opens $site to make one", Icons.AutoMirrored.Rounded.OpenInNew) { runCatching { uri.openUri(newUrl) } },
         ))
+        KeptTokens(state, name, null, DBT, kept, signIn) {}
         SoftNote("Read only: the app looks, it doesn't change anything on $name. The $word stays encrypted on this device.", Tint.NEUTRAL, Icons.Rounded.Lock)
         SoftNote(note, Tint.NEUTRAL, Icons.Rounded.Shield)
     }
@@ -173,6 +180,131 @@ internal fun SignOutSheet(name: String, keyWord: String, site: String, onCancel:
         "Sign out of $name?", "The ${if (keyWord.take(2).all { it.isUpperCase() }) keyWord else keyWord.lowercase()} is removed from this device. It still works until you delete it on $site.",
         "Sign out", Icons.AutoMirrored.Rounded.Logout, danger = false, onCancel = onCancel, onConfirm = onConfirm,
     )
+}
+
+/**
+ * The keys of a service kept in the vault, each a tap from being signed in with, so nothing is pasted
+ * twice. Those already signed in with ([account]) are left out.
+ */
+@Composable
+internal fun KeptTokens(
+    state: AppState, name: String, account: com.arkhins.akashic.sync.ManyAccounts?, tint: Tint, fits: (ApiKeyItem) -> Boolean,
+    signIn: suspend (String) -> SignInResult, inSheet: Boolean = false, onDone: () -> Unit,
+) {
+    val keys by state.vault.apiKeys.collectAsState()
+    val held = account?.accounts?.collectAsState()?.value
+    val mine = remember(keys, held) { keys.filter { it.key.isNotBlank() && it.family().equals(name, ignoreCase = true) && fits(it) && account?.holds(it.key) != true } }
+    var failed by remember { mutableStateOf<String?>(null) }
+    if (mine.isEmpty()) return
+    if (!inSheet) com.arkhins.akashic.ui.components.Section("Kept in the vault")
+    failed?.let { SoftNote(it, Tint.DANGER, Icons.Rounded.WarningAmber) }
+    Group {
+        mine.forEach { k ->
+            row {
+                LinkRow(Icons.Rounded.Key, tint, k.title, listOfNotNull(k.typeTag, com.arkhins.akashic.dev.maskKey(k.key)).joinToString(" · ")) {
+                    failed = null
+                    state.run("connect:$name") {
+                        when (val r = signIn(k.key)) {
+                            is SignInResult.Done -> { state.say(state.appScope, "Reading $name as ${r.login}"); onDone() }
+                            is SignInResult.Failed -> { failed = r.message; state.say(state.appScope, r.message) }
+                            else -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Signing out of one account of a service. Its key leaves the sign-in and stays in the vault as a
+ * token, unless that is switched off: signing in again is then a tap, and it is there until deleted.
+ */
+@Composable
+internal fun KeySignOutSheet(
+    state: AppState, account: com.arkhins.akashic.sync.KeyAccount, name: String, keyWord: String, site: String, onCancel: () -> Unit, onDone: () -> Unit,
+) {
+    val word = if (keyWord.take(2).all { it.isUpperCase() }) keyWord else keyWord.lowercase()
+    val v by account.state.collectAsState()
+    val who = (v as? KeyState.SignedIn)?.name.orEmpty()
+    val keys by state.vault.apiKeys.collectAsState()
+    val token = account.token().orEmpty()
+    val there = remember(keys, token) { keys.firstOrNull { it.key.trim() == token } }
+    var keep by remember { mutableStateOf(true) }
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    KitSheet("Sign out of $name?", Tint.PROJECT, Icons.AutoMirrored.Rounded.Logout, onCancel, subtitle = who.takeIf { it.isNotBlank() && it != name }) { close ->
+        if (there != null) androidx.compose.material3.Text("The $word stays in the vault as ${there.title}.", style = MaterialTheme.typography.bodyLarge, color = quiet)
+        else {
+            ChoiceRow("Keep the $word in the vault", null, keep, Tint.API, Icons.Rounded.Key) { keep = !keep }
+            if (!keep) {
+                androidx.compose.foundation.layout.Spacer(Modifier.size(10.dp))
+                androidx.compose.material3.Text("The $word is removed from this device. It still works until you delete it on $site.", style = MaterialTheme.typography.bodyMedium, color = quiet)
+            }
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.size(20.dp))
+        MainButton("Sign out", Modifier.fillMaxWidth()) {
+            close {
+                if (there == null && keep && token.isNotEmpty()) {
+                    val known = com.arkhins.akashic.dev.knownApi(name, true)
+                    state.vault.saveApiKey(ApiKeyItem(
+                        name = listOf(name, who).filter { it.isNotBlank() }.distinct().joinToString(" · "), service = name, key = token, kind = "token",
+                        envName = known?.let { it.of(it.sortOf("", token)).envName }.orEmpty(), url = known?.let { it.of(it.sortOf("", token)).url }.orEmpty(),
+                    ))
+                }
+                account.signOut()
+                onDone()
+            }
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+        androidx.compose.material3.TextButton({ close {} }, Modifier.fillMaxWidth()) { androidx.compose.material3.Text("Cancel", style = MaterialTheme.typography.titleMedium) }
+    }
+}
+
+/**
+ * The accounts a service is signed in with: one key for each organization or person. A tap reads
+ * with another; one more is added from the vault's kept tokens or by pasting its key.
+ */
+@Composable
+internal fun KeyAccountsSheet(
+    state: AppState, account: com.arkhins.akashic.sync.ManyAccounts, name: String, brand: ImageVector, tint: Tint, keyWord: String, prefix: String,
+    onDismiss: () -> Unit, signIn: suspend (String) -> SignInResult, onSignOut: () -> Unit,
+    kept: (ApiKeyItem) -> Boolean = { it.isToken }, onChanged: () -> Unit,
+) {
+    val accounts by account.accounts.collectAsState()
+    var adding by remember { mutableStateOf(false) }
+    var token by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val busy = state.isRunning("connect:$name")
+    KitSheet("$name accounts", tint, brand, onDismiss) { close ->
+        fun go() {
+            if (busy || token.isBlank()) return
+            error = null
+            val typed = token
+            state.run("connect:$name") {
+                when (val r = signIn(typed)) {
+                    is SignInResult.Done -> { state.signedOutOf(prefix); state.say(state.appScope, "Reading $name as ${r.login}"); close { onChanged() } }
+                    is SignInResult.Failed -> { error = r.message; state.say(state.appScope, r.message) }
+                    else -> {}
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            accounts.forEach { a ->
+                ChoiceRow(a.name, listOfNotNull(a.orgName.takeIf { it.isNotBlank() && it != a.name }, "••••" + a.tail).joinToString(" · "), a.current, tint, Icons.Rounded.AccountCircle) {
+                    if (!a.current) { account.use(a.at); state.signedOutOf(prefix); close { onChanged() } }
+                }
+            }
+            if (adding) {
+                KeptTokens(state, name, account, tint, kept, signIn, inSheet = true) { state.signedOutOf(prefix); close { onChanged() } }
+                PasswordField(token, { token = it; error = null }, keyWord, error = error, onDone = { go() })
+                MainButton(if (busy) "Checking…" else "Add", Modifier.fillMaxWidth(), enabled = !busy && token.isNotBlank()) { go() }
+            }
+        }
+        if (!adding) Group {
+            row { LinkRow(Icons.Rounded.Add, tint, "Add an account") { adding = true } }
+            row { LinkRow(Icons.AutoMirrored.Rounded.Logout, Tint.NEUTRAL, "Sign out of ${accounts.firstOrNull { it.current }?.name ?: name}") { close { onSignOut() } } }
+        }
+    }
 }
 
 /** A value shown safely, with a tap to copy it. */
@@ -334,6 +466,12 @@ fun DatabaseSetLink(state: AppState, set: EnvFile) {
         DbSets.isNeon(set) -> Group { row { LinkRow(Brands.Neon, DBT, "Check with Neon", "See what Neon gives now, and what else uses it") { state.push(Screen.NeonProjectView(set.remoteId.substringBefore('/'), set.project)) } } }
         DbSets.isSupabase(set) -> Group { row { LinkRow(Brands.Supabase, DBT, "Check with Supabase", "See the keys Supabase gives now, and what else uses them") { state.push(Screen.SupabaseProjectView(set.remoteId, set.project)) } } }
         set.serviceKind == Service.NETLIFY -> Group { row { LinkRow(Brands.Netlify, DBT, "Check with Netlify", "See the site's variables as Netlify has them now") { state.push(Screen.NetlifySite(set.remoteId, set.project)) } } }
+        set.serviceKind == Service.AWS -> com.arkhins.akashic.sync.AwsRemote.parse(set.remoteId)?.let { r ->
+            Group { row { LinkRow(AwsMark, DBT, "Check with AWS", "See it as AWS has it now") { state.push(r.screen(set.project)) } } }
+        }
+        set.serviceKind == Service.CLOUDFLARE && CfStore.parse(set.remoteId) != null -> CfStore.parse(set.remoteId)?.let { st ->
+            Group { row { LinkRow(Brands.Cloudflare, DBT, "Look inside", "What the ${st.word} holds on Cloudflare now") { state.push(st.screen(set.project)) } } }
+        }
         set.serviceKind == Service.CLOUDFLARE -> CfRemote.parse(set.remoteId)?.let { r ->
             Group {
                 row {

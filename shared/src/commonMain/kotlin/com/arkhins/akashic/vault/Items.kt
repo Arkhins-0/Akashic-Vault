@@ -189,7 +189,46 @@ data class ProjectItem(
      * Kept here, not on the app, so an app a repo makes by itself can have them too.
      */
     val platforms: Map<String, List<String>> = emptyMap(),
+    /**
+     * Zips of each app's source code, by app id, newest first, at most [SourceZip.KEEP]. Only the key and
+     * facts are here: the bytes live in the cloud alone, never on a device or in a backup.
+     */
+    val sources: Map<String, List<SourceZip>> = emptyMap(),
 )
+
+/** A zip of an app's source code kept in the cloud: [file] names it there, [key] opens it (base64, AES-256). */
+@Serializable
+data class SourceZip(
+    val file: String,
+    val name: String,
+    val size: Long,
+    val parts: Int,
+    val key: String,
+    val at: Long,
+    val device: String = "",
+) {
+    companion object {
+        /** Versions kept for each app; a new one pushes the oldest out of the cloud. */
+        const val KEEP = 3
+    }
+}
+
+/** [zip] as the newest of [appId]'s zips, and the files that fell out (to drop from the cloud). */
+fun ProjectItem.withSource(appId: String, zip: SourceZip): Pair<ProjectItem, List<String>> {
+    val all = listOf(zip) + sources[appId].orEmpty().filter { it.file != zip.file }
+    val kept = all.take(SourceZip.KEEP)
+    return copy(sources = sources + (appId to kept)) to all.drop(SourceZip.KEEP).map { it.file }
+}
+
+/** The project without [file] among [appId]'s zips. */
+fun ProjectItem.withoutSource(appId: String, file: String): ProjectItem {
+    val left = sources[appId].orEmpty().filter { it.file != file }
+    return copy(sources = if (left.isEmpty()) sources - appId else sources + (appId to left))
+}
+
+/** Every zip file of the project, or of one app. */
+fun ProjectItem.sourceFiles(appId: String? = null): List<String> =
+    (if (appId == null) sources.values.flatten() else sources[appId].orEmpty()).map { it.file }
 
 /** One app of a project (a site, an API, a mobile app): its repo, the Vercel projects that host it. */
 @Serializable
@@ -334,6 +373,10 @@ data class ApiKeyItem(
     val iconId: String = "",
     /** "key" for an API key, "token" for an access token (GitHub, npm, Vercel…). */
     val kind: String = "key",
+    /** Which of its provider's credentials it is, where a provider has several ("account", "r2" for Cloudflare); "" = told by how it starts. */
+    val sort: String = "",
+    /** A plain address that goes with it, like an R2 token's S3 endpoint. */
+    val endpoint: String = "",
     /**
      * Everything else known about it, as JSON text: what the provider said when checked (a Telegram
      * bot's getMe, webhook and commands). The page shows the important parts and keeps the rest

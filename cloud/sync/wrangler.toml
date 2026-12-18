@@ -1,0 +1,27 @@
+# The sync Worker: the only way into the vault copies in R2. See README.md.
+name = "akashic-sync"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT = "akashic-arkhins"
+REQUIRE_VERIFIED = "true"
+
+[[r2_buckets]]
+binding = "VAULTS"
+bucket_name = "akashic-vault"
+
+# For trying changes without touching real vaults: npx wrangler deploy --env test
+[env.test]
+name = "akashic-sync-test"
+workers_dev = true
+
+[env.test.vars]
+FIREBASE_PROJECT = "akashic-arkhins"
+# Throwaway test accounts can't confirm an email, so the test Worker takes unconfirmed ones.
+REQUIRE_VERIFIED = "false"
+
+[[env.test.r2_buckets]]
+binding = "VAULTS"
+bucket_name = "akashic-vault-beta"

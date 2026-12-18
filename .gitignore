@@ -48,3 +48,6 @@ Thumbs.db
 desktop.ini
 .vercel
 .env*
+
+# Cloudflare wrangler cache
+.wrangler/

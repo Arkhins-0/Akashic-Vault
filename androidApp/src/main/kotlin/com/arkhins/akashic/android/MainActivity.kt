@@ -97,6 +97,7 @@ class MainActivity : FragmentActivity(), ActivityHost {
     private var pickKey: String? = null
 
     private lateinit var imagePicker: ActivityResultLauncher<PickVisualMediaRequest>
+    private lateinit var galleryPicker: ActivityResultLauncher<Intent>
     private lateinit var documentPicker: ActivityResultLauncher<Array<String>>
 
     override val activity: FragmentActivity get() = this
@@ -117,6 +118,9 @@ class MainActivity : FragmentActivity(), ActivityHost {
 
         imagePicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             imageCallback?.invoke(uri); imageCallback = null
+        }
+        galleryPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            imageCallback?.invoke(result.data?.data); imageCallback = null
         }
         documentPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             val callback = documentCallback
@@ -244,7 +248,21 @@ class MainActivity : FragmentActivity(), ActivityHost {
 
     override fun pickImage(onResult: (Uri?) -> Unit) {
         imageCallback = onResult
-        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        val photos = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        // The phone's own gallery app (Xiaomi's Gallery, Samsung's...), not Google's photo picker or Google Photos.
+        // Only when there is no gallery does the photo picker open.
+        val pick = Intent(Intent.ACTION_PICK).setDataAndType(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+        val gallery = ownGallery(pick)
+        if (gallery == null) { imagePicker.launch(photos); return }
+        runCatching { galleryPicker.launch(pick.setPackage(gallery)) }.onFailure { imagePicker.launch(photos) }
+    }
+
+    /** The gallery app that came with the phone: a system app that picks images, never Google Photos; else any other gallery. */
+    private fun ownGallery(pick: Intent): String? {
+        val found = runCatching { packageManager.queryIntentActivities(pick, 0) }.getOrDefault(emptyList())
+            .map { it.activityInfo.applicationInfo }
+            .filter { it.packageName != "com.google.android.apps.photos" && it.packageName != "com.google.android.providers.media.module" && !it.packageName.endsWith(".photopicker") }
+        return (found.firstOrNull { it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0 } ?: found.firstOrNull())?.packageName
     }
 
     override fun startIntentSender(sender: android.content.IntentSender, onResult: (Intent?) -> Unit) {

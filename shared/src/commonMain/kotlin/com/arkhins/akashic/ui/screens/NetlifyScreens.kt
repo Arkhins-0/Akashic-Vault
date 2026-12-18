@@ -2,12 +2,14 @@ package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.RefreshAction
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SwitchAccount
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -31,6 +33,10 @@ import com.arkhins.akashic.sync.NetlifyException
 import com.arkhins.akashic.sync.NetlifySite
 import com.arkhins.akashic.sync.NetlifyVar
 import com.arkhins.akashic.ui.AppState
+import androidx.compose.material.icons.rounded.Folder
+import com.arkhins.akashic.ui.components.BentoLead
+import com.arkhins.akashic.ui.components.BentoGroup
+import com.arkhins.akashic.ui.components.Bento
 import com.arkhins.akashic.ui.Screen
 import com.arkhins.akashic.ui.components.Brands
 import com.arkhins.akashic.ui.components.DetailHeader
@@ -92,6 +98,7 @@ private fun NetlifyHome(state: AppState, s: KeyState.SignedIn) {
     var error by remember { mutableStateOf<String?>(null) }
     var round by remember { mutableStateOf(0) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var accountsOpen by remember { mutableStateOf(false) }
     val sets by state.vault.envFiles.collectAsState()
 
     LaunchedEffect(round) {
@@ -99,14 +106,14 @@ private fun NetlifyHome(state: AppState, s: KeyState.SignedIn) {
             val c = state.netlify.client ?: return@run
             val t = state.netlify.token() ?: return@run
             error = null
-            try { sites = c.sites(t).also { state.netlify.sites = it } } catch (e: NetlifyException) { error = e.message }
+            try { sites = c.sites(t).also { state.netlify.sites = it; state.netlify.reaches(it.map { site -> site.id }) } } catch (e: NetlifyException) { error = e.message }
         }
     }
 
     Page {
         TopBar({ state.pop() }) {
             RefreshAction { sites = null; round++ }
-            ToolbarAction(Icons.AutoMirrored.Rounded.Logout, "Sign out") { confirmSignOut = true }
+            ToolbarAction(Icons.Rounded.SwitchAccount, "Accounts") { accountsOpen = true }
         }
         val list = sites
         val teams = list.orEmpty().map { it.accountName }.filter { it.isNotBlank() }.distinct()
@@ -116,11 +123,18 @@ private fun NetlifyHome(state: AppState, s: KeyState.SignedIn) {
             list == null -> Busy()
             else -> {
                 val saved = list.count { setsOf(sets, it).isNotEmpty() }
-                StatTiles(listOf(
-                    Stat(Icons.Rounded.Language, NF, list.size.toString(), "Sites"),
-                    Stat(Icons.Rounded.Lock, Tint.ENV, saved.toString(), "Saved here"),
-                    Stat(Icons.Rounded.Link, Tint.PROJECT, list.count { it.repo.isNotBlank() }.toString(), "From a repo"),
-                ))
+                BentoLead(
+                    Bento(Icons.Rounded.Language, NF, "Sites", "${list.size}", dots = list.take(3).map { NF to it.name }) {},
+                    listOf(
+                        Bento(Icons.Rounded.Public, NF, "Domains", "${list.count { it.customDomain.isNotBlank() }}") {},
+                        Bento(Icons.Rounded.Link, Tint.PROJECT, "From a repo", "${list.count { it.repo.isNotBlank() }}") {},
+                    ),
+                )
+                if (saved > 0) {
+                    LayerHeader(Icons.Rounded.Folder, Tint.PROJECT, "Kept in projects")
+                    val total = list.sumOf { setsOf(sets, it).size }
+                    BentoGroup(listOf(Bento(Icons.Rounded.Lock, Tint.PROJECT, if (total == 1) "Value set" else "Value sets", "$total", if (saved == 1) "In 1 site" else "In $saved sites") {}))
+                }
                 error?.let { SoftNote(it, Tint.DANGER, Icons.Rounded.WarningAmber) }
                 if (list.isEmpty()) SoftNote("No sites on this account yet.", Tint.NEUTRAL, Icons.Rounded.Info)
                 else {
@@ -141,7 +155,8 @@ private fun NetlifyHome(state: AppState, s: KeyState.SignedIn) {
             }
         }
     }
-    if (confirmSignOut) SignOutSheet("Netlify", "Personal access token", NF_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.netlify.signOut(); state.signedOutOf("netlify") }
+    if (confirmSignOut) KeySignOutSheet(state, state.netlify, "Netlify", "Personal access token", NF_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.signedOutOf("netlify"); sites = null; round++ }
+    if (accountsOpen) KeyAccountsSheet(state, state.netlify, "Netlify", Brands.Netlify, NF, "Personal access token", "netlify", { accountsOpen = false }, { state.netlify.signIn(it) }, { confirmSignOut = true }) { sites = null; round++ }
 }
 
 /**
@@ -162,7 +177,7 @@ fun NetlifySiteScreen(state: AppState, id: String, name: String) {
 
     LaunchedEffect(id, round) {
         val c = state.netlify.client ?: return@LaunchedEffect
-        val t = state.netlify.token() ?: run { error = "Connect Netlify first."; return@LaunchedEffect }
+        val t = state.netlify.token(id) ?: run { error = "Connect Netlify first."; return@LaunchedEffect }
         error = null
         try {
             val s = site ?: c.site(t, id) ?: run { error = "This site is no longer on Netlify."; return@LaunchedEffect }

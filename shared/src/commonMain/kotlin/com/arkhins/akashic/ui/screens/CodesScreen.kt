@@ -142,11 +142,11 @@ internal const val HIDDEN = "••• •••"
 fun CodesTab(state: AppState) {
     val entries by state.vault.entries.collectAsState()
     val settings by state.settings.state.collectAsState()
-    var query by remember { mutableStateOf("") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var recoveryFor by remember { mutableStateOf<String?>(null) }
-    var filter by remember { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val grid = settings.codesGrid

@@ -1,8 +1,8 @@
 package com.arkhins.akashic.ui.screens
 
-import com.arkhins.akashic.ui.components.TileGrid
+import com.arkhins.akashic.ui.components.Bento
+import com.arkhins.akashic.ui.components.BentoGroup
 import com.arkhins.akashic.ui.components.sinkAway
-import com.arkhins.akashic.ui.components.GridTile
 import androidx.compose.material.icons.rounded.Lock
 import com.arkhins.akashic.ui.components.Group
 import com.arkhins.akashic.ui.components.LinkRow
@@ -154,23 +154,21 @@ fun BackupScreen(state: AppState) {
             }
         }
         // Four ways in and out, as tiles.
-        TileGrid(
-            listOf(
-                GridTile(Icons.Rounded.Save, Tint.ENV, "Save backup", "Encrypted file") { saveBackup() },
-                GridTile(Icons.Rounded.FolderOpen, Tint.LOGIN, "Add from backup", "An .akashic file") { result = null; pickRequest++ },
-                GridTile(Icons.Rounded.FileDownload, Tint.API, "Export JSON", "Not encrypted") { confirmExport = true },
-                GridTile(Icons.Rounded.CloudSync, Tint.CLOUD, "Sync", "Across devices") { state.push(Screen.Account) },
-            ),
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-        Section("Move to another app")
-        TileGrid(
-            listOf(
-                GridTile(Icons.Rounded.Password, Tint.LOGIN, "Export passwords", "Chrome, Edge, Firefox…") { state.push(Screen.ExportPasswords) },
-                GridTile(Icons.Rounded.Shield, Tint.CODE, "Export codes", "Google, Microsoft, Aegis…") { state.push(Screen.ExportCodes) },
-            ),
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        BentoGroup(listOf(
+            Bento(
+                Icons.Rounded.Save, Tint.ENV, "Save backup",
+                figure = if (settings.lastBackupAt > 0) "Saved" else "Never",
+                line = if (settings.lastBackupAt > 0) formatDate(settings.lastBackupAt) else "One encrypted file", figureTint = if (settings.lastBackupAt > 0) Tint.ENV else Tint.API,
+            ) { saveBackup() },
+            Bento(Icons.Rounded.FolderOpen, Tint.LOGIN, "Add from backup", line = "An .akashic file") { result = null; pickRequest++ },
+            Bento(Icons.Rounded.FileDownload, Tint.API, "Export JSON", line = "Not encrypted") { confirmExport = true },
+            Bento(Icons.Rounded.CloudSync, Tint.CLOUD, "Sync") { state.push(Screen.Account) },
+        ))
+        LayerHeader(Icons.Rounded.Password, Tint.LOGIN, "Move to another app")
+        BentoGroup(listOf(
+            Bento(Icons.Rounded.Password, Tint.LOGIN, "Export passwords", line = "Chrome, Edge, Firefox…") { state.push(Screen.ExportPasswords) },
+            Bento(Icons.Rounded.Shield, Tint.CODE, "Export codes", line = "Google, Microsoft, Aegis…") { state.push(Screen.ExportCodes) },
+        ))
 
         BackupOpener(state, "Add items", "Opening…", restored, pickRequest, "Add from a backup") { backup, secret ->
             val r = state.vault.merge(backup, secret) ?: return@BackupOpener "That password or recovery code doesn't open this backup."

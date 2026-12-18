@@ -97,7 +97,8 @@ class GedcomTest {
         assertEquals(listOf("ZZ First Velu", "ZZ Second Velu"), index.childrenOf(raja.id).map { it.name })
         assertEquals(listOf(1, 2), index.childrenOf(raja.id).map { it.birthOrder })
         assertEquals("ZZ a note that\ngoes on", people[3].notes)
-        assertTrue(read.skipped >= 2, "the work and the wedding aren't kept, and are counted")
+        assertTrue(read.skipped >= 1, "the work isn't kept, and is counted")
+        assertEquals(1960, index.marriage(raja.id, people[1].id).since, "the wedding year is kept")
         assertEquals(people, FamilyEdits.tidy(people, null, newId, ++clock))
     }
 

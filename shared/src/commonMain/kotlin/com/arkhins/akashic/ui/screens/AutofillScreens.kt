@@ -72,34 +72,34 @@ fun AutofillScreen(state: AppState) {
 @Composable
 private fun AutofillBody(state: AppState, auto: com.arkhins.akashic.platform.AutofillSwitch, on: Boolean, switches: List<BackgroundSwitch>, scope: kotlinx.coroutines.CoroutineScope, setOn: (Boolean) -> Unit) {
     run {
-        Group {
-            row {
-                FormToggle(
-                    Icons.Rounded.Key, Tint.LOGIN, "Fill in with Akashic", on,
-                    detail = if (on) "Akashic is this device's autofill app" else "Choose Akashic on Android's list",
-                ) { want ->
-                    if (want) {
-                        if (!auto.turnOn()) state.say(scope, "In the device settings, search for Autofill service and choose Akashic")
-                    } else {
-                        auto.turnOff(); setOn(false)
-                    }
+        CfgPanel(
+            Icons.Rounded.Key, Tint.LOGIN, "Fill in with Akashic",
+            line = if (on) "Akashic is this device's autofill app" else "Choose Akashic on Android's list",
+            checked = on,
+            onToggle = { want ->
+                if (want) {
+                    if (!auto.turnOn()) state.say(scope, "In the device settings, search for Autofill service and choose Akashic")
+                } else {
+                    auto.turnOff(); setOn(false)
                 }
-            }
-        }
+            },
+        )
         val st by state.settings.state.collectAsState()
-        Section("While Akashic is locked")
-        Group {
-            row {
-                FormToggle(
-                    Icons.Rounded.LockOpen, Tint.LOGIN, "Fill while locked", st.fillWhileLocked,
-                    detail = if (st.fillWhileLocked) "Logins for the site you're on, without unlocking" else "Only while Akashic is unlocked",
-                ) { v -> state.settings.update { it.copy(fillWhileLocked = v) } }
+        LayerHeader(Icons.Rounded.LockOpen, Tint.LOGIN, "While Akashic is locked")
+        CfgGrid {
+            tile { m ->
+                CfgTile(
+                    Icons.Rounded.LockOpen, Tint.LOGIN, "Fill while locked", m, checked = st.fillWhileLocked,
+                    line = if (st.fillWhileLocked) "Logins for the site you're on, without unlocking" else "Only while Akashic is unlocked",
+                    onToggle = { v -> state.settings.update { it.copy(fillWhileLocked = v) } },
+                )
             }
-            if (st.fillWhileLocked) row {
-                FormToggle(
-                    Icons.Rounded.Fingerprint, Tint.LOGIN, "Fingerprint to fill", st.fillFingerprint,
-                    detail = if (st.fillFingerprint) "Or the phone's PIN, before each fill" else "Fills at a tap, with no check",
-                ) { v -> state.settings.update { it.copy(fillFingerprint = v) } }
+            if (st.fillWhileLocked) tile { m ->
+                CfgTile(
+                    Icons.Rounded.Fingerprint, Tint.LOGIN, "Fingerprint to fill", m, checked = st.fillFingerprint,
+                    line = if (st.fillFingerprint) "Or the phone's PIN, before each fill" else "Fills at a tap, with no check",
+                    onToggle = { v -> state.settings.update { it.copy(fillFingerprint = v) } },
+                )
             }
         }
         if (st.fillWhileLocked) SoftNote(
@@ -107,15 +107,12 @@ private fun AutofillBody(state: AppState, auto: com.arkhins.akashic.platform.Aut
             Tint.NEUTRAL, Icons.Rounded.Info,
         )
         if (st.fillWhileLocked && !st.fillFingerprint) SoftNote("Anyone holding this phone unlocked can fill your passwords on the sites they belong to.", Tint.DANGER, Icons.Rounded.Warning)
-        Section("What it does")
-        Group {
-            row { LinkRow(Icons.Rounded.Password, Tint.LOGIN, "Fills a sign-in", "Tap a login under the box, in an app or on a site") }
-            row { LinkRow(Icons.Rounded.Save, Tint.ENV, "Asks to save", "After a sign-in with a password that isn't here yet") }
-            row { LinkRow(Icons.Rounded.Autorenew, Tint.API, "Asks to update", "After a sign-in with a password you changed") }
-        }
-        Section("Browsers")
-        Group {
-            row { LinkRow(Icons.Rounded.Language, Tint.CLOUD, "Chrome", "In Chrome's Settings, open Autofill services and choose Autofill using another service") }
+        LayerHeader(Icons.Rounded.Password, Tint.LOGIN, "What it does")
+        CfgGrid {
+            tile { m -> CfgTile(Icons.Rounded.Password, Tint.LOGIN, "Fills a sign-in", m, line = "Tap a login under the box, in an app or on a site") }
+            tile { m -> CfgTile(Icons.Rounded.Save, Tint.ENV, "Asks to save", m, line = "After a sign-in with a password that isn't here yet") }
+            tile { m -> CfgTile(Icons.Rounded.Autorenew, Tint.API, "Asks to update", m, line = "After a sign-in with a password you changed") }
+            tile { m -> CfgTile(Icons.Rounded.Language, Tint.CLOUD, "Chrome", m, line = "In Chrome's Settings, open Autofill services and choose Autofill using another service") }
         }
         val notes = remember { FillNotes.read(state.platform.files) }
         if (notes.isNotEmpty()) {
@@ -137,9 +134,9 @@ private fun AutofillBody(state: AppState, auto: com.arkhins.akashic.platform.Aut
             Tint.LOGIN, Icons.Rounded.Info,
         )
         state.platform.passkeySettings?.let { open ->
-            Section("Passkeys")
-            Group {
-                row { LinkRow(Icons.Rounded.Fingerprint, Tint.LOGIN, "Keep passkeys in Akashic", "Turn on Akashic Vault in Android's list of passkey managers") { open() } }
+            LayerHeader(Icons.Rounded.Fingerprint, Tint.LOGIN, "Passkeys")
+            CfgGrid {
+                tile { m -> CfgTile(Icons.Rounded.Fingerprint, Tint.LOGIN, "Keep passkeys in Akashic", m, line = "Turn on Akashic Vault in Android's list of passkey managers", onClick = { open() }) }
             }
         }
         SoftNote(

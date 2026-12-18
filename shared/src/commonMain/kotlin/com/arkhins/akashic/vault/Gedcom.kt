@@ -50,6 +50,7 @@ object Gedcom {
                 if (p.me) append("1 _ME Y\n")
                 if (p.birthOrder > 0) append("1 _ORDER ${p.birthOrder}\n")
                 if (p.wedOrder > 0) append("1 _WED ${p.wedOrder}\n")
+                ref[p.livesWith]?.let { append("1 _HOME $it\n"); if (p.livesSince > 0) append("2 DATE ${p.livesSince}\n") }
                 if (p.relationEn.isNotBlank()) text(1, "_RELATION", p.relationEn.trim())
                 if (p.relationTa.isNotBlank()) text(1, "_RELATION_TA", p.relationTa.trim())
                 p.parents.filter { it in ref }.sorted().takeIf { it.isNotEmpty() }?.let { append("1 FAMC ${famRef.getValue(it)}\n") }
@@ -62,6 +63,13 @@ object Gedcom {
                 val wife = pair.firstOrNull { it.id != husband?.id }
                 husband?.let { append("1 HUSB ${ref.getValue(it.id)}\n") }
                 wife?.let { append("1 WIFE ${ref.getValue(it.id)}\n") }
+                // A marriage's years, and how it ended. Living apart has no word in GEDCOM, so it gets one of ours.
+                if (pair.size == 2 && index.spousesOf(pair[0].id).any { it.id == pair[1].id }) {
+                    val m = index.marriage(pair[0].id, pair[1].id)
+                    if (m.since > 0) append("1 MARR\n2 DATE ${m.since}\n")
+                    val end = if (m.until > 0) "\n2 DATE ${m.until}\n" else " Y\n"
+                    if (m.ended) append("1 DIV$end") else if (m.state == Marriage.SEPARATED) append("1 _SEPARATED$end")
+                }
                 Family.inOrder(kids).forEach { append("1 CHIL ${ref.getValue(it.id)}\n") }
             }
             append("0 TRLR\n")
@@ -111,7 +119,11 @@ object Gedcom {
         // Akashic's own files say each place in the line; in anyone else's, the order children are listed in is it.
         val ours = all.any { it.level == 1 && it.tag == "SOUR" && it.value.trim() == "AKASHIC" }
         val people = linkedMapOf<String, FamilyPerson>()
-        class Fam(var husband: String? = null, var wife: String? = null, val kids: MutableList<String> = mutableListOf())
+        class Fam(
+            var husband: String? = null, var wife: String? = null, val kids: MutableList<String> = mutableListOf(),
+            var state: String = Marriage.MARRIED, var since: Int = 0, var until: Int = 0,
+        )
+        val homes = mutableMapOf<String, Pair<String, Int>>()   // who each child lives with (the file's name for them), and since when
         val fams = mutableListOf<Fam>()
         val asked = mutableMapOf<String, Int>()   // the place in the line each was given by hand
         var skipped = 0
@@ -152,6 +164,7 @@ object Gedcom {
                             "_ME" -> p = p.copy(me = true)
                             "_ORDER" -> l.value.trim().toIntOrNull()?.let { asked[p.id] = it }
                             "_WED" -> p = p.copy(wedOrder = l.value.trim().toIntOrNull()?.coerceIn(0, 50) ?: 0)
+                            "_HOME" -> homes[p.id] = l.value.trim() to (dated()?.first?.year ?: 0)
                             "_RELATION" -> p = p.copy(relationEn = whole(at).trim())
                             "_RELATION_TA" -> p = p.copy(relationTa = whole(at).trim())
                             "FAMC", "FAMS", "CHAN", "RIN", "REFN", "_UID" -> {}
@@ -164,12 +177,19 @@ object Gedcom {
                 }
                 "FAM" -> {
                     val f = Fam()
-                    for (l in body) if (l.level == 1) when (l.tag) {
-                        "HUSB" -> f.husband = l.value.trim()
-                        "WIFE" -> f.wife = l.value.trim()
-                        "CHIL" -> f.kids += l.value.trim()
-                        "CHAN", "RIN", "REFN", "_UID", "NCHI" -> {}
-                        else -> skipped++
+                    body.forEachIndexed { at, l ->
+                        if (l.level != 1) return@forEachIndexed
+                        fun year() = body.drop(at + 1).takeWhile { it.level > 1 }.firstOrNull { it.tag == "DATE" }?.let { readDate(it.value).first.year } ?: 0
+                        when (l.tag) {
+                            "HUSB" -> f.husband = l.value.trim()
+                            "WIFE" -> f.wife = l.value.trim()
+                            "CHIL" -> f.kids += l.value.trim()
+                            "MARR" -> f.since = year()
+                            "DIV" -> { f.state = Marriage.DIVORCED; f.until = year() }
+                            "_SEPARATED" -> if (f.state != Marriage.DIVORCED) { f.state = Marriage.SEPARATED; f.until = year() }
+                            "CHAN", "RIN", "REFN", "_UID", "NCHI" -> {}
+                            else -> skipped++
+                        }
                     }
                     fams += f
                 }
@@ -181,6 +201,12 @@ object Gedcom {
         for (f in fams) {
             val pair = listOfNotNull(f.husband, f.wife).mapNotNull { people[it] }.distinctBy { it.id }
             if (pair.size == 2) people.entries.first { it.value.id == pair[0].id }.let { e -> e.setValue(e.value.copy(spouses = (e.value.spouses + pair[1].id).distinct())) }
+            // What the file says about the marriage, kept by both of them.
+            if (pair.size == 2 && (f.state != Marriage.MARRIED || f.since > 0)) for ((one, other) in listOf(pair[0] to pair[1], pair[1] to pair[0])) {
+                people.entries.first { it.value.id == one.id }.let { e ->
+                    e.setValue(e.value.copy(marriages = e.value.marriages.filter { it.with != other.id } + Marriage(other.id, f.state, f.since.coerceIn(0, 9999), f.until.coerceIn(0, 9999))))
+                }
+            }
             val kids = f.kids.distinct().mapNotNull { r -> people[r]?.let { r to it } }
             val places = kids.map { asked[it.second.id] ?: 0 }
             // Places set by hand are kept; otherwise the order the children are listed in is their order, once there are parents to be children of.
@@ -189,6 +215,10 @@ object Gedcom {
                 if (pair.isEmpty() || kid.parents.isNotEmpty()) return@forEachIndexed
                 people[r] = kid.copy(parents = pair.map { it.id }, birthOrder = (if (byHand || ours) places[n] else if (kids.size > 1) n + 1 else 0).coerceIn(0, FamilyEdits.MOST))
             }
+        }
+        for ((child, home) in homes) {
+            val parent = people[home.first]?.id ?: continue
+            people.entries.firstOrNull { it.value.id == child && parent in it.value.parents }?.let { e -> e.setValue(e.value.copy(livesWith = parent, livesSince = home.second.coerceIn(0, 9999))) }
         }
         return Read(people.values.toList(), skipped)
     }

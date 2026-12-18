@@ -301,8 +301,15 @@ internal fun KeyPlaces(
     val c = MaterialTheme.colorScheme
     val byId = remember(sets) { sets.associateBy { it.id } }
     val cells = grid.columns.map { it to grid.cell(row, it) }.filter { only == null || it.second.state in only }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // The place whose value is shown whole: a tap on the value's end shows it, and it hides again by itself.
+    var shown by remember(row.key) { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(shown) { if (shown != null) { kotlinx.coroutines.delay(30_000); shown = null } }
     cells.filter { it.second.state != CellState.NONE }.forEach { (col, cell) ->
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onOpen(col.setId) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val whole = cell.place?.value?.trim().orEmpty()
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            // The place's name opens its page; the value beside it only shows itself.
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { onOpen(col.setId) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             TintTile(byId[col.setId]?.symbol() ?: col.service.icon(), col.service.tint, 36.dp)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(col.full(), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -320,7 +327,14 @@ internal fun KeyPlaces(
                     color = if (cell.state == CellState.DIFFERENT || cell.state == CellState.MISSING) Tint.DANGER.ink else c.onSurfaceVariant,
                 )
             }
-            Text(cell.tail(), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = c.onSurfaceVariant, modifier = Modifier.padding(end = 10.dp))
+            }
+            if (whole.isNotEmpty()) Text(
+                cell.tail(), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = if (shown == col.id) c.primary else c.onSurfaceVariant,
+                modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = if (shown == col.id) "Hide the value" else "Show the value") {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    shown = if (shown == col.id) null else col.id
+                }.padding(horizontal = 8.dp, vertical = 12.dp),
+            )
             // A key that is missing only because it belongs elsewhere (a signing password, for GitHub Actions alone): say so once.
             if (onNeed != null && (cell.state == CellState.MISSING || cell.state == CellState.NOT_NEEDED)) {
                 val missing = cell.state == CellState.MISSING
@@ -332,6 +346,10 @@ internal fun KeyPlaces(
             }
             CellMark(cell.state)
         }
+        if (shown == col.id && whole.isNotEmpty()) Text(
+            whole, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = c.onSurface,
+            modifier = Modifier.fillMaxWidth().padding(start = 48.dp, bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(c.surfaceContainerHigh).padding(12.dp),
+        )
     }
     val absent = cells.filter { it.second.state == CellState.NONE }.map { it.first.full() }
     if (absent.isNotEmpty()) Text("Not in " + absent.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.outline, modifier = Modifier.padding(top = 8.dp))

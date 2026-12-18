@@ -121,7 +121,12 @@ fun vercelRemote(state: AppState, set: EnvFile): SyncRemote? {
         read = {
             val c = state.vercel.client ?: throw VercelException(0, "Vercel isn't available here.")
             val t = state.vercel.token() ?: throw VercelException(401, "Sign in to Vercel first.")
-            com.arkhins.akashic.ui.vercelValues(c, t, project(), state.vercel.teamId(), target, branch)
+            val got = com.arkhins.akashic.ui.vercelValues(c, t, project(), state.vercel.teamId(), target, branch)
+            // A value Vercel didn't send this time, unchanged since one of the sets last read it, is that value.
+            val known = state.vault.envFiles.value.filter { it.serviceKind == Service.VERCEL }
+                .flatMap { it.seen?.values.orEmpty() }.filter { it.value != null && it.id.isNotBlank() && it.stamp.isNotBlank() }
+                .associateBy { it.id + "/" + it.stamp }
+            got.map { v -> if (v.value == null && !v.sensitive) known[v.id + "/" + v.stamp]?.let { v.copy(value = it.value) } ?: v else v }
         },
         write = { e, there ->
             val c = state.vercel.client!!; val t = state.vercel.token()!!
@@ -281,3 +286,26 @@ fun removeGone(state: AppState, g: com.arkhins.akashic.sync.SeenProject) {
 /** The ids of the saved sets whose Vercel project was deleted: kept copies, which no longer sync. */
 fun goneSetIds(gone: List<com.arkhins.akashic.sync.SeenProject>, sets: List<EnvFile>): Set<String> =
     gone.flatMap { goneSets(it, sets) }.map { it.id }.toSet()
+
+/**
+ * After a sync sent values to one Vercel environment, the project's other environment sets look
+ * again: a value shared between environments changed there too. One that now matches all through
+ * counts as synced at this moment.
+ */
+suspend fun settleVercelSiblings(state: AppState, set: EnvFile) {
+    val others = state.vault.envFiles.value.filter { o ->
+        o.id != set.id && o.serviceKind == Service.VERCEL && o.syncs() &&
+            ((set.remoteId.isNotBlank() && o.remoteId == set.remoteId) || o.project.equals(set.project, true))
+    }
+    for (o in others) {
+        val remote = vercelRemote(state, o) ?: continue
+        val values = try { remote.read() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { continue }
+        val at = nowMillis()
+        val cur = state.vault.envFiles.value.firstOrNull { it.id == o.id } ?: continue
+        var next = cur.sawRemote(values, at)
+        if (RemoteSync.rows(next.entries, next.synced, values, remote.include, remote.fold).none { it.moves })
+            next = next.copy(synced = RemoteSync.baseAfter(values, next.entries, at, remote.include, remote.fold))
+        if (next != cur) state.vault.saveEnv(next)
+        state.watch.saw(o.id)
+    }
+}

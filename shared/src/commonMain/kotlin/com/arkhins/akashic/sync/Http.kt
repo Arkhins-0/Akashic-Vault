@@ -3,6 +3,11 @@ package com.arkhins.akashic.sync
 /** A reply: the HTTP status, the body as text, and the reply's headers with their names in lower case. */
 class HttpResponse(val status: Int, val body: String, val headers: Map<String, String> = emptyMap())
 
+/** A reply as bytes: a file part, or the error text as bytes when [status] isn't 2xx. */
+class BytesReply(val status: Int, val bytes: ByteArray) {
+    val text: String get() = bytes.decodeToString()
+}
+
 /** Just enough HTTP for Firebase's and GitHub's REST endpoints. Throws on a network failure. */
 interface Http {
     suspend fun post(url: String, body: String, contentType: String = "application/json", headers: Map<String, String> = emptyMap()): HttpResponse
@@ -26,6 +31,10 @@ interface Http {
      * sign-in, no cookie, no name of this app. Null when it isn't there, is over [max] bytes, or can't be fetched here.
      */
     suspend fun bytes(url: String, max: Int = 400_000): ByteArray? = null
+
+    /** A POST of raw bytes ([body], or nothing), answered with raw bytes: parts of a big file. HTTPS only. */
+    suspend fun exchange(url: String, body: ByteArray?, headers: Map<String, String> = emptyMap()): BytesReply =
+        throw UnsupportedOperationException("Files can't be sent from here")
 }
 
 /**

@@ -4,6 +4,7 @@ import com.arkhins.akashic.ui.components.RefreshAction
 import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SwitchAccount
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -41,6 +42,12 @@ import com.arkhins.akashic.sync.NeonOrg
 import com.arkhins.akashic.sync.NeonProject
 import com.arkhins.akashic.sync.NeonRole
 import com.arkhins.akashic.ui.AppState
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Business
+import com.arkhins.akashic.ui.components.BentoLead
+import com.arkhins.akashic.ui.components.BentoGroup
+import com.arkhins.akashic.ui.components.Bento
 import com.arkhins.akashic.ui.Screen
 import com.arkhins.akashic.ui.components.Brands
 import com.arkhins.akashic.ui.components.Chip
@@ -83,8 +90,9 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
     var orgs by remember { mutableStateOf<List<NeonOrg>>(state.neon.orgs) }
     var error by remember(s.orgId) { mutableStateOf<String?>(null) }
     var round by remember { mutableStateOf(0) }
-    var filter by remember { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var accountsOpen by remember { mutableStateOf(false) }
     val sets by state.vault.envFiles.collectAsState()
 
     LaunchedEffect(s.orgId, round) {
@@ -93,7 +101,7 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
             val t = state.neon.token() ?: return@run
             error = null
             val done = withTimeoutOrNull(45_000) {
-                try { projects = c.projects(t, state.neon.orgId()) } catch (e: NeonException) { error = e.message }
+                try { projects = c.projects(t, state.neon.orgId()).also { all -> state.neon.alsoReaches(all.map { it.id }) } } catch (e: NeonException) { error = e.message }
                 true
             }
             if (done == null) error = "Neon is taking too long to answer. Tap Reload to try again."
@@ -104,7 +112,7 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
     Page {
         TopBar({ state.pop() }) {
             RefreshAction { projects = null; round++ }
-            ToolbarAction(Icons.AutoMirrored.Rounded.Logout, "Sign out") { confirmSignOut = true }
+            ToolbarAction(Icons.Rounded.SwitchAccount, "Accounts") { accountsOpen = true }
         }
         DetailHeader("Neon", s.orgName.ifBlank { s.name }, if (s.orgName.isNotBlank() && s.orgName != s.name) s.name else null, DBT) { TintTile(Brands.Neon, DBT, 84.dp) }
         if (orgs.size > 1) ChipRow(FormPadding.padding(bottom = 8.dp)) {
@@ -116,6 +124,20 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
             list == null -> Busy()
             list.isEmpty() -> SoftNote("No projects here.", Tint.NEUTRAL, Icons.Rounded.Info)
             else -> {
+                val regions = list.map { it.region }.filter { it.isNotBlank() }.distinct()
+                BentoLead(
+                    Bento(Icons.Rounded.Storage, DBT, "Projects", "${list.size}", dots = list.take(3).map { DBT to it.name }) {},
+                    listOfNotNull(
+                        if (regions.isNotEmpty()) Bento(Icons.Rounded.Place, Tint.CLOUD, "Regions", "${regions.size}", regions.take(2).joinToString(" · ")) {} else null,
+                        if (orgs.size > 1) Bento(Icons.Rounded.Business, Tint.CLOUD, "Orgs", "${orgs.size}") {} else null,
+                    ),
+                )
+                val kept = sets.filter { DbSets.isNeon(it) }
+                if (kept.isNotEmpty()) {
+                    LayerHeader(Icons.Rounded.Folder, Tint.PROJECT, "Kept in projects")
+                    val inProjects = list.count { p -> kept.any { it.remoteId.substringBefore('/') == p.id } }
+                    BentoGroup(listOf(Bento(Icons.Rounded.Link, Tint.PROJECT, "Connection sets", "${kept.size}", if (inProjects == 1) "In 1 project" else "In $inProjects projects") {}))
+                }
                 if (list.size > 8) VaultTextField(filter, { filter = it }, "Search projects", FormPadding.padding(top = 8.dp, bottom = 8.dp).sinkAway())
                 LayerHeader(Icons.Rounded.Storage, DBT, "Projects", "${list.size}")
                 val shown = list.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
@@ -132,7 +154,8 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
             }
         }
     }
-    if (confirmSignOut) SignOutSheet("Neon", "API key", NEON_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.neon.signOut(); state.signedOutOf("neon") }
+    if (confirmSignOut) KeySignOutSheet(state, state.neon, "Neon", "API key", NEON_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.signedOutOf("neon"); projects = null; round++ }
+    if (accountsOpen) KeyAccountsSheet(state, state.neon, "Neon", Brands.Neon, DBT, "API key", "neon", { accountsOpen = false }, { state.neon.signIn(it) }, { confirmSignOut = true }) { projects = null; round++ }
 }
 
 /** The role an app would sign in as: the owner of [database] when it's listed, else the first that isn't Neon's own. */
@@ -164,14 +187,14 @@ fun NeonProjectScreen(state: AppState, id: String, name: String) {
     LaunchedEffect(id, round) {
         state.neon.load()
         val c = state.neon.client ?: run { error = "Neon isn't available here."; return@LaunchedEffect }
-        val t = state.neon.token() ?: run { error = "Connect Neon first."; return@LaunchedEffect }
+        val t = state.neon.token(id) ?: run { error = "Connect Neon first."; return@LaunchedEffect }
         error = null
         val done = withTimeoutOrNull(45_000) {
             try {
                 coroutineScope {
                     val b = async { c.branches(t, id) }
                     val e = async { c.endpoints(t, id) }
-                    val p = async { runCatching { c.projects(t, state.neon.orgId()).firstOrNull { it.id == id } }.getOrNull() }
+                    val p = async { runCatching { c.projects(t, state.neon.orgId(id)).firstOrNull { it.id == id } }.getOrNull() }
                     val list = b.await()
                     endpoints = e.await()
                     project = p.await()
@@ -189,7 +212,7 @@ fun NeonProjectScreen(state: AppState, id: String, name: String) {
     LaunchedEffect(id, branch, round) {
         val b = branch ?: return@LaunchedEffect
         val c = state.neon.client ?: return@LaunchedEffect
-        val t = state.neon.token() ?: return@LaunchedEffect
+        val t = state.neon.token(id) ?: return@LaunchedEffect
         withTimeoutOrNull(45_000) {
             try {
                 coroutineScope {
@@ -208,7 +231,7 @@ fun NeonProjectScreen(state: AppState, id: String, name: String) {
         pooled = null; direct = null; uriNote = null
         if (b == null || d == null || r == null) return@LaunchedEffect
         val c = state.neon.client ?: return@LaunchedEffect
-        val t = state.neon.token() ?: return@LaunchedEffect
+        val t = state.neon.token(id) ?: return@LaunchedEffect
         reading = true
         withTimeoutOrNull(45_000) {
             try {

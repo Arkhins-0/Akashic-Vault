@@ -27,6 +27,9 @@ import com.arkhins.akashic.dev.serviceKind
 import com.arkhins.akashic.vault.ProjectItem
 import com.arkhins.akashic.vault.hasVercel
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Groups
+import com.arkhins.akashic.ui.components.Bento
+import com.arkhins.akashic.ui.components.BentoGroup
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +47,7 @@ import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.SwitchAccount
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -250,19 +254,23 @@ private fun VercelTokenSheet(state: AppState, onDismiss: () -> Unit) {
 /** Signed in: the account or team, then every project with how its latest deployment went. */
 @Composable
 private fun VercelProjects(state: AppState, s: VercelState.SignedIn) {
-    var projects by state.fetchedState<List<VercelProject>>("vercel-projects:${s.teamId}")
+    var projects by state.fetchedState<List<VercelProject>>("vercel-projects:${s.username}:${s.teamId}")
     var teams by remember { mutableStateOf<List<VercelTeam>>(emptyList()) }
     var error by remember(s.teamId) { mutableStateOf<String?>(null) }
     var round by remember { mutableStateOf(0) }
-    var filter by remember { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var accountsOpen by remember { mutableStateOf(false) }
+    var only by remember { mutableStateOf<DeployStatus?>(null) }
+    var goneOpen by remember { mutableStateOf(false) }
+    var teamsOpen by remember { mutableStateOf(false) }
     val gone by state.vercel.gone.collectAsState()
     val sets by state.vault.envFiles.collectAsState()
     val scope = rememberCoroutineScope()
 
     // On the app, not the page: leaving while it loads doesn't lose the answer.
-    LaunchedEffect(s.teamId, round) {
-        state.run("vercel-projects:${s.teamId}") {
+    LaunchedEffect(s.username, s.teamId, round) {
+        state.run("vercel-projects:${s.username}:${s.teamId}") {
             val c = state.vercel.client ?: return@run
             val t = state.vercel.token() ?: return@run
             error = null
@@ -274,7 +282,8 @@ private fun VercelProjects(state: AppState, s: VercelState.SignedIn) {
             if (done == null) error = "Vercel is taking too long to answer. Tap Reload to try again."
         }
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(s.username) {
+        teams = emptyList()
         val c = state.vercel.client ?: return@LaunchedEffect
         val t = state.vercel.token() ?: return@LaunchedEffect
         teams = runCatching { c.teams(t) }.getOrDefault(emptyList())
@@ -283,7 +292,7 @@ private fun VercelProjects(state: AppState, s: VercelState.SignedIn) {
     Page {
         TopBar({ state.pop() }) {
             RefreshAction { projects = null; round++ }
-            ToolbarAction(Icons.AutoMirrored.Rounded.Logout, "Sign out") { confirmSignOut = true }
+            ToolbarAction(Icons.Rounded.SwitchAccount, "Accounts") { accountsOpen = true }
         }
         DetailHeader(
             "Vercel", s.teamName.ifBlank { s.name.ifBlank { s.username } },
@@ -300,18 +309,29 @@ private fun VercelProjects(state: AppState, s: VercelState.SignedIn) {
             list == null -> SkeletonRows()
             list.isEmpty() -> SoftNote("No projects here.", Tint.NEUTRAL, Icons.Rounded.Info)
             else -> {
-                StatTiles(listOf(
-                    Stat(Icons.Rounded.RocketLaunch, VC, "${list.size}", if (list.size == 1) "Project" else "Projects"),
-                    Stat(Icons.Rounded.CheckCircle, Tint.ENV, "${list.count { it.current?.status == DeployStatus.READY }}", "Live"),
-                    Stat(Icons.Rounded.WarningAmber, Tint.DANGER, "${list.count { it.current?.status == DeployStatus.ERROR }}", "Failing"),
+                val live = list.count { it.current?.status == DeployStatus.READY }
+                val failing = list.count { it.current?.status == DeployStatus.ERROR }
+                BentoGroup(listOfNotNull(
+                    Bento(
+                        Icons.Rounded.Folder, Tint.PROJECT, if (list.size == 1) "Project" else "Projects", "${list.size}",
+                        dots = list.take(3).map { Tint.PROJECT to it.name } + if (list.size > 3) listOf(Tint.NEUTRAL to "${list.size - 3} more") else emptyList(),
+                    ) { only = null; filter = "" },
+                    Bento(Icons.Rounded.CheckCircle, Tint.ENV, "Live", "$live", line = if (only == DeployStatus.READY) "Showing" else null) { only = if (only == DeployStatus.READY) null else DeployStatus.READY },
+                    Bento(Icons.Rounded.WarningAmber, if (failing > 0) Tint.DANGER else Tint.NEUTRAL, "Failing", "$failing", line = if (only == DeployStatus.ERROR) "Showing" else null) { only = if (only == DeployStatus.ERROR) null else DeployStatus.ERROR },
+                    if (gone.isNotEmpty()) Bento(Icons.Rounded.LinkOff, Tint.DANGER, "Gone", "${gone.size}") { goneOpen = true } else null,
                 ))
                 if (list.size > 8) VaultTextField(filter, { filter = it }, "Search projects", FormPadding.padding(top = 8.dp, bottom = 8.dp).sinkAway())
                 LayerHeader(Icons.Rounded.RocketLaunch, VC, "Projects")
-                val shown = list.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
+                val shown = list.filter { (only == null || it.current?.status == only) && (filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true)) }
                 Group { shown.forEach { p -> row { ProjectRow(p) { state.push(Screen.VercelProjectView(p.id, p.name)) } } } }
                 if (shown.isEmpty()) SoftNote("No project matches.", Tint.NEUTRAL)
             }
         }
+        LayerHeader(Icons.Rounded.Key, Tint.API, "Access")
+        BentoGroup(listOfNotNull(
+            Bento(Icons.Rounded.Key, Tint.API, "Tokens", line = "Listed by name") { state.push(Screen.Tokens) },
+            if (teams.isNotEmpty()) Bento(Icons.Rounded.Groups, Tint.NEUTRAL, if (teams.size == 1) "Team" else "Teams", "${teams.size}") { teamsOpen = true } else null,
+        ))
         // Projects that were here once: kept on record so a deletion is never silent.
         // Ones still to settle are in red; ones already settled sit quietly below, asking nothing.
         val (settled, open) = gone.partition { it.quiet }
@@ -324,9 +344,23 @@ private fun VercelProjects(state: AppState, s: VercelState.SignedIn) {
             Group { settled.sortedByDescending { it.goneAt }.forEach { g -> row { LinkRow(Icons.Rounded.CheckCircle, Tint.NEUTRAL, g.name, goneLine(g, sets)) { state.push(Screen.VercelProjectView(g.id, g.name)) } } } }
         }
     }
+    if (teamsOpen) {
+        KitSheet("Teams", Tint.NEUTRAL, Icons.Rounded.Groups, { teamsOpen = false }) { close ->
+            Group {
+                row { LinkRow(Icons.Rounded.Folder, if (s.teamId.isBlank()) VC else Tint.NEUTRAL, "Personal", null) { close { state.vercel.useTeam(null) } } }
+                teams.forEach { t -> row { LinkRow(Icons.Rounded.Groups, if (t.id == s.teamId) VC else Tint.NEUTRAL, t.name, null) { close { state.vercel.useTeam(t) } } } }
+            }
+        }
+    }
+    if (goneOpen) {
+        KitSheet("Gone on Vercel", Tint.DANGER, Icons.Rounded.LinkOff, { goneOpen = false }) { close ->
+            Group { gone.sortedByDescending { it.goneAt }.forEach { g -> row { LinkRow(Icons.Rounded.DeleteOutline, if (g.quiet) Tint.NEUTRAL else Tint.DANGER, g.name, goneLine(g, sets)) { close { state.push(Screen.VercelProjectView(g.id, g.name)) } } } } }
+        }
+    }
+    if (accountsOpen) KeyAccountsSheet(state, state.vercel, "Vercel", Brands.Vercel, VC, "Token", "vercel", { accountsOpen = false }, { state.vercel.signInWithToken(it) }, { confirmSignOut = true }) { projects = null; round++ }
     if (confirmSignOut) {
         ConfirmSheet(
-            "Sign out of Vercel?",
+            "Sign out of ${s.username}?",
             if (state.vercel.signedInWith() == "cli") "The sign-in is removed from this device. The Vercel CLI stays signed in." else "The token is removed from this device. It still works until you delete it on vercel.com.",
             "Sign out", Icons.AutoMirrored.Rounded.Logout, danger = false, onCancel = { confirmSignOut = false },
         ) { confirmSignOut = false; state.vercel.signOut(); state.signedOutOf("vercel") }
@@ -649,7 +683,7 @@ private fun DomainSheet(d: VercelDomain, c: DomainCheck?, onDismiss: () -> Unit,
 }
 
 @Composable
-private fun DeploymentRow(d: VercelDeployment, onClick: () -> Unit) {
+internal fun DeploymentRow(d: VercelDeployment, onClick: () -> Unit) {
     val st = d.status
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick).padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),

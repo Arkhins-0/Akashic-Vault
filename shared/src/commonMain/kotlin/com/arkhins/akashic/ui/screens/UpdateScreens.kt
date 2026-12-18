@@ -77,7 +77,7 @@ fun checkForUpdates(state: AppState, scope: CoroutineScope, openUri: (String) ->
     }
 }
 
-/** The offer of a newer build: what changed, then download and install, with the progress. */
+/** A newer build is out and this one must give way: what changed, then download and install, with the progress. */
 @Composable
 fun UpdateSheet() {
     val updater = AppUpdates.updater ?: return
@@ -85,15 +85,12 @@ fun UpdateSheet() {
     val s = stage ?: return
     val uri = LocalUriHandler.current
     val c = MaterialTheme.colorScheme
-    // Stays up until the update is done: a swipe, a tap outside or back doesn't close it while it downloads or installs.
-    KitSheet(
-        "Update to ${s.info.version}", Tint.PROJECT, Icons.Rounded.SystemUpdate, onDismiss = { updater.dismiss() },
-        dismissible = s !is UpdateStage.Downloading && s !is UpdateStage.Installing,
-    ) { close ->
+    // An out-of-date Akashic updates before it goes on: no swipe, tap outside or back closes this.
+    KitSheet("Update needed", Tint.PROJECT, Icons.Rounded.SystemUpdate, onDismiss = { updater.dismiss() }, dismissible = false) { close ->
         when (s) {
             is UpdateStage.Available -> {
                 Text(
-                    "A newer Akashic is out. You have ${AppInfo.label()}. Your vault stays as it is; only the app changes.",
+                    "This Akashic (${AppInfo.label()}) is out of date. Update to ${s.info.version} to keep using it. Your vault stays as it is; only the app changes.",
                     style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant,
                 )
                 if (s.info.notes.isNotBlank()) {
@@ -144,10 +141,11 @@ fun UpdateSheet() {
                 MainButton("Try again", Modifier.fillMaxWidth()) { updater.update() }
             }
         }
-        if (s !is UpdateStage.Downloading) {
+        // The one way past: an update that can't be had just now (no network, no file to install) mustn't lock the vault away.
+        if (s is UpdateStage.Failed || (s is UpdateStage.Available && !s.info.hasApk)) {
             Spacer(Modifier.height(8.dp))
             TextButton({ close {} }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = CircleShape) {
-                Text("Not now", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Open the vault for now", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
         }
     }

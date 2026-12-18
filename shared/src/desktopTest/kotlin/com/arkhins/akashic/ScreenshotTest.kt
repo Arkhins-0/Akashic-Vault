@@ -688,7 +688,29 @@ class ScreenshotTest {
         sheet("299-icon-sheet-dark", dark, heightDp = 1150) { com.arkhins.akashic.ui.components.IconSheet(dark, "", "ZZ Unknown", null, {}) {} }
     }
 
-    /** What a list looks like while it is still loading. */
+    /** The tree with a marriage that ended and one that is on hold, and the page that finds people in it. */
+    @Test fun renderTreeApart() {
+        fun v(dark: DarkMode) = sampleVault(dark = dark).also { s ->
+            plantFamily(s, "Sam Rivera", "Alex Rivera", "Maria Rivera", "Leo Rivera", "Dan Rivera", "Rosa Rivera", "Nina Rivera", "Eva Rivera", "Mia Rivera")
+            var t = s.vault.family.value
+            fun id(name: String) = t.first { it.name == name }.id
+            val e = com.arkhins.akashic.vault.FamilyEdits
+            t = e.setMarriage(t, id("Dan Rivera"), id("Nina Rivera"), com.arkhins.akashic.vault.Marriage.DIVORCED, 2005, 2012, 9_001)
+            t = e.setMarriage(t, id("Dan Rivera"), id("Eva Rivera"), com.arkhins.akashic.vault.Marriage.SEPARATED, 2014, 2025, 9_002)
+            t = e.setHome(t, id("Mia Rivera"), id("Nina Rivera"), 2012, 9_003)
+            t = t.map { if (it.name == "Rosa Rivera") it.copy(died = true, diedOn = com.arkhins.akashic.vault.FamilyDate(2019)) else it }
+            s.vault.setFamily(t)
+        }
+        fun who(s: AppState, name: String) = s.vault.family.value.first { it.name == name }.id
+        shoot("tree-apart-light", v(DarkMode.LIGHT).also { it.push(Screen.Yggdrasil()) }, heightDp = 1000)
+        shoot("tree-apart-dark", v(DarkMode.DARK).also { it.push(Screen.Yggdrasil()) }, heightDp = 1000)
+        shoot("tree-apart-person-light", v(DarkMode.LIGHT).also { s -> s.push(Screen.Yggdrasil(who(s, "Dan Rivera"))) }, heightDp = 1400)
+        shoot("tree-apart-child-dark", v(DarkMode.DARK).also { s -> s.push(Screen.Yggdrasil(who(s, "Mia Rivera"))) }, heightDp = 1400)
+        shoot("tree-find-light", v(DarkMode.LIGHT).also { it.push(Screen.Yggdrasil(find = true)) }, heightDp = 1000)
+        shoot("tree-find-dark", v(DarkMode.DARK).also { it.push(Screen.Yggdrasil(find = true)) }, heightDp = 1000)
+        shoot("tree-find-narrow-light", v(DarkMode.LIGHT).also { it.push(Screen.Yggdrasil(find = true)) }, widthDp = 340, heightDp = 800)
+    }
+
     /** A made-up family of nine around [me]: parents, a brother, the father's parents and brother, his two wives and a cousin. */
     private fun plantFamily(state: AppState, me: String, dad: String, mum: String, brother: String, uncle: String, gran: String, aunt: String, aunt2: String, cousin: String) {
         val how = com.arkhins.akashic.vault.FamilyEdits.How.entries.associateBy { it.name }
@@ -822,8 +844,74 @@ class ScreenshotTest {
         shoot("700-tree-light", tree(DarkMode.LIGHT).also { it.push(Screen.Yggdrasil()) })
         shoot("701-tree-dark", tree(DarkMode.DARK).also { it.push(Screen.Yggdrasil()) })
         shoot("702-tree-person-light", tree(DarkMode.LIGHT).also { s -> s.push(Screen.Yggdrasil(s.named("ZZ Senthil"))) }, heightDp = 1300)
+        // Two photos: the sheet's photo swipes and counts, and carries save and share.
+        fun shot(w: Int, h: Int, rgb: Int): com.arkhins.akashic.vault.FamilyPhoto {
+            val img = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            val g = img.createGraphics(); g.color = java.awt.Color(rgb); g.fillRect(0, 0, w, h); g.color = java.awt.Color(0xFFFFFF); g.fillOval(w / 3, h / 4, w / 3, w / 3); g.dispose()
+            val out = java.io.ByteArrayOutputStream(); javax.imageio.ImageIO.write(img, "png", out)
+            return com.arkhins.akashic.ui.screens.familyPhoto(out.toByteArray())!!.copy(id = "zzph$rgb")
+        }
+        shoot("702a-tree-person-photos-light", tree(DarkMode.LIGHT).also { s ->
+            val id = s.named("ZZ Senthil")
+            s.vault.setFamily(s.vault.family.value.map { if (it.id == id) it.copy(photos = listOf(shot(900, 600, 0x7C3AED), shot(600, 900, 0x0EA5E9))) else it })
+            s.push(Screen.Yggdrasil(id))
+        }, heightDp = 1300)
         shoot("703-tree-edit-light", tree(DarkMode.LIGHT).also { s -> s.push(Screen.FamilyEdit(s.named("ZZ Mohan Kumar"))) }, heightDp = 1700)
         shoot("704-tree-new-brother-dark", tree(DarkMode.DARK).also { s -> s.push(Screen.FamilyEdit(null, s.named("ZZ Mohan Kumar"), "sibling")) }, heightDp = 1500)
+    }
+
+    /** The crop page's picture turned with its corners, a family card's two sides, and the update that can't be put off. */
+    @Test fun renderTurnsCardsAndUpdate() {
+        // A fake card on a table, its top marked with a dark band, so a turn shows.
+        val img = java.awt.image.BufferedImage(900, 600, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val g = img.createGraphics()
+        g.color = java.awt.Color(0x8A7F72); g.fillRect(0, 0, 900, 600)
+        g.color = java.awt.Color(0xF4F1EA); g.fillRoundRect(150, 100, 600, 400, 30, 30)
+        g.color = java.awt.Color(0x166534); g.fillRect(150, 130, 600, 60)
+        g.color = java.awt.Color(0x9CA3AF); g.fillRect(190, 230, 130, 170); g.fillRect(360, 250, 320, 22); g.fillRect(360, 300, 240, 22)
+        g.dispose()
+        val bytes = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(img, "png", it) }.toByteArray()
+        val picture = com.arkhins.akashic.platform.Images.decode(bytes)!!
+        val card = listOf(com.arkhins.akashic.vault.Pt(150f, 100f), com.arkhins.akashic.vault.Pt(750f, 100f), com.arkhins.akashic.vault.Pt(750f, 500f), com.arkhins.akashic.vault.Pt(150f, 500f))
+        shootPart("720-crop-light", DarkMode.LIGHT, 320) {
+            com.arkhins.akashic.ui.screens.CropPreview(picture, 900, 600, card, 0, com.arkhins.akashic.ui.components.Tint.ID.color, "Front") {}
+        }
+        shootPart("721-crop-turned-light", DarkMode.LIGHT, 620) {
+            com.arkhins.akashic.ui.screens.CropPreview(picture, 900, 600, com.arkhins.akashic.vault.DocPhoto.turnBack(card), 1, com.arkhins.akashic.ui.components.Tint.ID.color, "Front") {}
+        }
+        shootPart("722-crop-turned-twice-dark", DarkMode.DARK, 320) {
+            com.arkhins.akashic.ui.screens.CropPreview(picture, 900, 600, com.arkhins.akashic.vault.DocPhoto.turnBack(com.arkhins.akashic.vault.DocPhoto.turnBack(card)), 2, com.arkhins.akashic.ui.components.Tint.ID.color, "Front") {}
+        }
+
+        fun day(y: Int, mo: Int, d: Int) = java.time.LocalDate.of(y, mo, d).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        val family = com.arkhins.akashic.vault.IdDocItem(
+            kind = com.arkhins.akashic.vault.IdKinds.RATION, number = "330000000001", name = "ZZ MOHAN KUMAR", relation = "ZZ SENTHIL", dob = day(1970, 1, 5),
+            address = "12 EXAMPLE STREET, EXAMPLE NAGAR, CHENNAI, TAMIL NADU 600001",
+            more = listOf(com.arkhins.akashic.vault.IdField("Card type", "PHH"), com.arkhins.akashic.vault.IdField("Fair price shop", "ZZ001"), com.arkhins.akashic.vault.IdField("Taluk", "EXAMPLE")),
+            members = listOf("ZZ MOHAN KUMAR", "ZZ LAKSHMI", "ZZ ARUN", "ZZ PRIYA", "ZZ SENTHIL"),
+        )
+        shootPart("724-family-card-front", DarkMode.LIGHT, 290) { com.arkhins.akashic.ui.screens.IdRealCard(family, null, false) {} }
+        shootPart("725-family-card-back", DarkMode.LIGHT, 290) { com.arkhins.akashic.ui.screens.IdRealCard(family, null, false, turned = true) {} }
+        shootPart("726-family-card-plain-front", DarkMode.DARK, 290) {
+            com.arkhins.akashic.ui.screens.IdRealCard(family.copy(address = "", more = emptyList(), members = emptyList(), issuer = "Civil Supplies"), null, false) {}
+        }
+
+        class Fake(s: com.arkhins.akashic.update.UpdateStage) : com.arkhins.akashic.update.AppUpdater {
+            override val stage = kotlinx.coroutines.flow.MutableStateFlow<com.arkhins.akashic.update.UpdateStage?>(s)
+            override fun checkNow(onResult: (com.arkhins.akashic.update.UpdateCheckResult) -> Unit) {}
+            override fun update() {}
+            override fun openInstallSettings() {}
+            override fun dismiss() { stage.value = null }
+        }
+        val info = com.arkhins.akashic.update.UpdateInfo("9.9.0", "## Fixes\n- The crop page turns the picture itself\n- Updates can't be put off", "https://example.com", true)
+        try {
+            com.arkhins.akashic.update.AppUpdates.updater = Fake(com.arkhins.akashic.update.UpdateStage.Available(info))
+            shoot("730-update-needed-light", sampleVault(dark = DarkMode.LIGHT))
+            com.arkhins.akashic.update.AppUpdates.updater = Fake(com.arkhins.akashic.update.UpdateStage.Failed(info, "Couldn't reach GitHub: the name didn't resolve (DNS)"))
+            shoot("731-update-failed-dark", sampleVault(dark = DarkMode.DARK))
+        } finally {
+            com.arkhins.akashic.update.AppUpdates.updater = null
+        }
     }
 
     @Test fun renderSkeleton() {
@@ -1542,6 +1630,130 @@ class ScreenshotTest {
         shoot("178-cloudflare-kv-light", cf().also { s -> s.push(Screen.CloudflareKv("acc_zz", "kvzz0001", "ZZ_CACHE")) }, heightDp = 1000)
         shoot("175-you-light", cf().also { s -> s.tab = Tab.YOU }, heightDp = 1900)
         shoot("175a-you-dark", cf(DarkMode.DARK).also { s -> s.tab = Tab.YOU }, heightDp = 1900)
+    }
+
+    /** AWS signed in with the fake: connecting, the account's parts, a list, values against the vault, a bucket, and a key that may read little. ZZ data only. */
+    @Test fun renderAws() {
+        val fake = AwsTest.FakeAws
+        fun base(dark: DarkMode = DarkMode.LIGHT): AppState = AppState(FakePlatform(MemoryStore(), true, AwsTest.FakeAws())).also { s ->
+            // Nothing pumps the main thread here, so the home's reads run on background threads.
+            s.jobDispatcher = kotlinx.coroutines.Dispatchers.Default
+            s.settings.update { it.copy(theme = ThemeId.IRIS, darkMode = dark) }
+            runBlocking { s.vault.create("correct horse battery".toCharArray()) }
+            s.setupInProgress = false
+        }
+        fun aws(dark: DarkMode = DarkMode.LIGHT, key: com.arkhins.akashic.sync.AwsKey = fake.KEY): AppState = base(dark).also { s ->
+            runBlocking { s.aws.signIn(fake.file(key)) }
+            // One value the same, one different, one secret the same.
+            s.vault.saveEnv(EnvFile(project = "zz-api", environment = "production", entries = listOf(
+                com.arkhins.akashic.vault.EnvEntry("ZZ_API_URL", "https://api.zz-example.com", secret = false),
+                com.arkhins.akashic.vault.EnvEntry("ZZ_MODE", "test", secret = false),
+                com.arkhins.akashic.vault.EnvEntry("ZZ_STRIPE_KEY", "zz-stripe-0001"))))
+        }
+        val acc = "111122223333"
+        val r = "us-east-1"
+        shoot("740-aws-connect-light", base().also { s -> s.push(Screen.Aws) }, heightDp = 1000)
+        // The home reads every list at once on other threads: the picture is taken once they are all in.
+        fun home(name: String, s: AppState, account: String = acc) {
+            s.push(Screen.Aws)
+            val scene = ImageComposeScene(824, 2800 * 2, Density(2f)) {
+                androidx.compose.runtime.CompositionLocalProvider(com.arkhins.akashic.ui.LocalStillSky provides true) { AkashicApp(s) }
+            }
+            var t = 0L
+            var waited = 0
+            while (waited < 200 && !s.fetched.containsKey("aws-home:$r:$account")) { scene.render(t); t += 50_000_000L; Thread.sleep(50); waited++ }
+            kotlin.test.assertTrue(s.fetched.containsKey("aws-home:$r:$account"), "The AWS home never finished reading")
+            repeat(30) { scene.render(t); t += 50_000_000L }
+            File(out, "$name.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+            scene.close()
+        }
+        home("741-aws-home-light", aws())
+        home("741a-aws-home-dark", aws(DarkMode.DARK))
+        shoot("742-aws-secrets-light", aws().also { s -> s.push(Screen.AwsList("secrets", r, acc)) }, heightDp = 900)
+        shoot("743-aws-secret-light", aws().also { s -> s.push(Screen.AwsRow("secrets", "zz/prod/stripe", "zz/prod/stripe", r, acc)) }, heightDp = 1300)
+        shoot("744-aws-lambda-dark", aws(DarkMode.DARK).also { s -> s.push(Screen.AwsRow("lambda", "zz-api", "zz-api", r, acc)) }, heightDp = 1500)
+        shoot("745-aws-bucket-light", aws().also { s -> s.push(Screen.AwsBucket("zz-files", "", r, acc)) }, heightDp = 900)
+        shoot("746-aws-database-light", aws().also { s -> s.push(Screen.AwsRow("rds", "zz-db", "zz-db", r, acc)) }, heightDp = 1300)
+        shoot("747-aws-mail-light", aws().also { s -> s.push(Screen.AwsRow("sesids", "zz-example.com", "zz-example.com", r, acc)) }, heightDp = 1300)
+        home("748-aws-narrow-light", aws(key = fake.NARROW), "444455556666")
+        shoot("749-aws-you-light", aws().also { s -> s.tab = Tab.YOU }, heightDp = 1900)
+    }
+
+    /** Cloudflare's kinds of credential, what it says about a kept token, and a rolled token on its page. ZZ data only. */
+    @Test fun renderCloudflareTokens() {
+        // Cloudflare as the fake has it, until a token is rolled: then the old value is refused.
+        class Rolling(val inner: com.arkhins.akashic.sync.Http = CloudflareTest.FakeCloudflare()) : com.arkhins.akashic.sync.Http {
+            var dead = ""
+            override suspend fun post(url: String, body: String, contentType: String, headers: Map<String, String>) = inner.post(url, body, contentType, headers)
+            override suspend fun request(method: String, url: String, body: String?, headers: Map<String, String>, contentType: String) =
+                if (dead.isNotEmpty() && headers["Authorization"] == "Bearer $dead") com.arkhins.akashic.sync.HttpResponse(401, """{"success":false,"errors":[{"code":1000,"message":"Invalid API Token"}]}""")
+                else inner.request(method, url, body, headers, contentType)
+        }
+        val client = com.arkhins.akashic.sync.CloudflareClient(CloudflareTest.FakeCloudflare())
+        val said = runBlocking { com.arkhins.akashic.sync.CloudflareTokens.note(client.look(CloudflareTest.TOKEN), client.reach(CloudflareTest.TOKEN), "2026-12-18") }
+        fun vault(dark: DarkMode = DarkMode.LIGHT, http: com.arkhins.akashic.sync.Http = CloudflareTest.FakeCloudflare()): AppState = AppState(FakePlatform(MemoryStore(), true, http)).also { s ->
+            s.settings.update { it.copy(theme = ThemeId.IRIS, darkMode = dark) }
+            runBlocking { s.vault.create("correct horse battery".toCharArray()) }
+            s.setupInProgress = false
+            s.vault.saveApiKey(com.arkhins.akashic.vault.ApiKeyItem(
+                name = "ZZ deploy", service = "Cloudflare", key = CloudflareTest.TOKEN, kind = "token", envName = "CLOUDFLARE_API_TOKEN",
+                expiresAt = com.arkhins.akashic.sync.CloudflareTokens.endOf("2027-06-01"), details = said.toString()))
+            s.vault.saveApiKey(com.arkhins.akashic.vault.ApiKeyItem(
+                name = "ZZ files", service = "Cloudflare", key = CloudflareTest.NARROW, kind = "token", sort = "r2", envName = "CLOUDFLARE_API_TOKEN",
+                keyId = "0123456789abcdef0123456789abcdef", secret = "zz" + "0f".repeat(31), endpoint = "https://00000000000000000000000000000zzz.r2.cloudflarestorage.com"))
+            s.vault.saveApiKey(com.arkhins.akashic.vault.ApiKeyItem(name = "ZZ account", service = "Cloudflare", key = CloudflareTest.ACCT, kind = "token", keyId = "acc_zz"))
+            s.vault.saveApiKey(com.arkhins.akashic.vault.ApiKeyItem(name = "ZZ old key", service = "Cloudflare", key = "cfk_" + "zz0".repeat(11), kind = "key", keyId = "zz@zz.test"))
+        }
+        fun key(s: AppState, name: String) = s.vault.apiKeys.value.first { it.name == name }.id
+        shoot("179-cloudflare-token-view-light", vault().also { s -> s.push(Screen.ApiKeyView(key(s, "ZZ deploy"))) }, heightDp = 2000)
+        shoot("179a-cloudflare-token-view-dark", vault(DarkMode.DARK).also { s -> s.push(Screen.ApiKeyView(key(s, "ZZ deploy"))) }, heightDp = 2000)
+        shoot("179b-cloudflare-r2-view-light", vault().also { s -> s.push(Screen.ApiKeyView(key(s, "ZZ files"))) }, heightDp = 1500)
+        shoot("179c-cloudflare-r2-edit-light", vault().also { s -> s.push(Screen.ApiKeyEdit(key(s, "ZZ files"))) }, heightDp = 1500)
+        shoot("179d-cloudflare-global-edit-dark", vault(DarkMode.DARK).also { s -> s.push(Screen.ApiKeyEdit(key(s, "ZZ old key"))) }, heightDp = 1300)
+        shoot("179e-cloudflare-token-new-light", vault().also { s -> s.push(Screen.ApiKeyEdit(null, kind = "token")) }, heightDp = 1100)
+        shoot("179f-cloudflare-tokens-light", vault().also { s -> runBlocking { s.cloudflare.signIn(CloudflareTest.TOKEN) }; s.push(Screen.Tokens) }, heightDp = 1500)
+        // Several accounts of one service, and signing out of one: its token stays in the vault.
+        fun part(name: String, s: AppState, heightDp: Int = 900, content: @Composable () -> Unit) {
+            val scene = ImageComposeScene(824, heightDp * 2, Density(2f)) {
+                com.arkhins.akashic.ui.theme.AkashicTheme(s.settings.state.value, null) {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.background)) { content() }
+                }
+            }
+            var t = 0L
+            repeat(24) { scene.render(t); t += 50_000_000L }
+            File(out, "$name.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+            scene.close()
+        }
+        fun twice(dark: DarkMode = DarkMode.LIGHT) = vault(dark).also { s -> runBlocking { s.cloudflare.signIn(CloudflareTest.TOKEN); s.cloudflare.signIn(CloudflareTest.NARROW) } }
+        twice().let { s ->
+            part("179h-accounts-sheet-light", s) {
+                com.arkhins.akashic.ui.screens.KeyAccountsSheet(s, s.cloudflare, "Cloudflare", com.arkhins.akashic.ui.components.Brands.Cloudflare, com.arkhins.akashic.ui.components.Tint.KEYSTORE, "API token", "cloudflare", {}, { s.cloudflare.signIn(it) }, {}) {}
+            }
+        }
+        twice(DarkMode.DARK).let { s ->
+            part("179i-sign-out-keeps-dark", s) { com.arkhins.akashic.ui.screens.KeySignOutSheet(s, s.cloudflare, "Cloudflare", "API token", "Cloudflare", {}) {} }
+        }
+        shoot("179j-cloudflare-two-accounts-light", twice().also { s -> s.push(Screen.Cloudflare) }, heightDp = 1100)
+        // Signed out: the tokens kept in the vault are a tap from signing in.
+        shoot("179k-sign-in-kept-light", vault().also { s -> s.push(Screen.Cloudflare) }, heightDp = 1200)
+        // Other providers' kinds: a Supabase key from before the new ones, and Stripe's.
+        fun kinds(): AppState = vault().also { s ->
+            s.vault.saveApiKey(com.arkhins.akashic.vault.ApiKeyItem(name = "ZZ older server key", service = "Supabase", key = "zz-older-service-role-key-0000", sort = "service_role", keyId = "zz-older-anon-key-0000", envName = "SUPABASE_SERVICE_ROLE_KEY", scope = "zz-project"))
+            s.vault.saveApiKey(com.arkhins.akashic.vault.ApiKeyItem(name = "ZZ pay limited", service = "Stripe", key = "rk_test_" + "Zz0".repeat(10), envName = "STRIPE_RESTRICTED_KEY"))
+        }
+        shoot("179l-supabase-legacy-edit-light", kinds().also { s -> s.push(Screen.ApiKeyEdit(key(s, "ZZ older server key"))) }, heightDp = 1400)
+        shoot("179m-stripe-restricted-view-dark", kinds().also { s -> s.settings.update { it.copy(darkMode = DarkMode.DARK) }; s.push(Screen.ApiKeyView(key(s, "ZZ pay limited"))) }, heightDp = 1200)
+        // A bucket kept in a project: its names for an app, and the way back to its files.
+        val kept = vault().also { s ->
+            runBlocking { s.cloudflare.signIn(CloudflareTest.TOKEN) }
+            val st = com.arkhins.akashic.ui.screens.CfStore("r2", "acc_zz", "zz-files")
+            s.vault.saveEnv(EnvFile(project = "zz-files", environment = st.word, kind = com.arkhins.akashic.dev.Service.CLOUDFLARE.storedKind, service = com.arkhins.akashic.dev.Service.CLOUDFLARE.label, entries = st.entries("zz-files"), remoteId = st.remote))
+        }
+        shoot("179n-bucket-kept-set-light", kept.also { s -> s.push(Screen.EnvView(s.vault.envFiles.value.first { it.project == "zz-files" }.id)) }, heightDp = 1300)
+        shoot("179o-bucket-page-light", vault().also { s -> runBlocking { s.cloudflare.signIn(CloudflareTest.TOKEN) }; s.push(Screen.CloudflareBucket("acc_zz", "zz-files")) }, heightDp = 900)
+        // The token the page was reading with is rolled: it offers the kept ones.
+        val rolling = Rolling()
+        shoot("179g-cloudflare-rolled-light", vault(http = rolling).also { s -> runBlocking { s.cloudflare.signIn(CloudflareTest.TOKEN) }; rolling.dead = CloudflareTest.TOKEN; s.push(Screen.Cloudflare) }, heightDp = 1100)
     }
 
     /**

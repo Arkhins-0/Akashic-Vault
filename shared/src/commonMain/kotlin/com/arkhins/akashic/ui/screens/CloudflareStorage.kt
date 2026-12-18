@@ -96,13 +96,14 @@ fun CloudflareBucketScreen(state: AppState, accountId: String, bucket: String, p
     val uri = LocalUriHandler.current
     LaunchedEffect(bucket, prefix, round) {
         val c = state.cloudflare.client ?: return@LaunchedEffect
-        val t = state.cloudflare.token() ?: run { note = "Connect Cloudflare first."; return@LaunchedEffect }
+        val t = state.cloudflare.token(accountId) ?: run { note = "Connect Cloudflare first."; return@LaunchedEffect }
         note = null
         val (o, why) = cfLive { c.objects(t, accountId, bucket, prefix) }
         found = o; note = why
     }
     Page {
         TopBar({ state.pop() }) {
+            if (prefix.isEmpty()) CfStoreKeep(state, CfStore("r2", accountId, bucket), bucket)
             ToolbarAction(Icons.AutoMirrored.Rounded.OpenInNew, "Open on Cloudflare") { runCatching { uri.openUri("https://dash.cloudflare.com/$accountId/r2/default/buckets/$bucket") } }
             RefreshAction { found = null; round++ }
         }
@@ -155,7 +156,7 @@ fun CloudflareD1Screen(state: AppState, accountId: String, id: String, name: Str
     val uri = LocalUriHandler.current
     LaunchedEffect(id, round) {
         val c = state.cloudflare.client ?: return@LaunchedEffect
-        val t = state.cloudflare.token() ?: run { note = "Connect Cloudflare first."; return@LaunchedEffect }
+        val t = state.cloudflare.token(accountId) ?: run { note = "Connect Cloudflare first."; return@LaunchedEffect }
         note = null
         val (r, why) = cfLive {
             c.d1Query(t, accountId, id, "select name, type from sqlite_master where type in ('table', 'view') and name not like 'sqlite_%' and name not like '_cf_%' order by name")
@@ -171,6 +172,7 @@ fun CloudflareD1Screen(state: AppState, accountId: String, id: String, name: Str
     }
     Page {
         TopBar({ state.pop() }) {
+            CfStoreKeep(state, CfStore("d1", accountId, id), name)
             ToolbarAction(Icons.AutoMirrored.Rounded.OpenInNew, "Open on Cloudflare") { runCatching { uri.openUri("https://dash.cloudflare.com/$accountId/workers/d1/databases/$id") } }
             RefreshAction { tables = null; counts = emptyMap(); round++ }
         }
@@ -206,7 +208,7 @@ fun CloudflareD1TableScreen(state: AppState, accountId: String, dbId: String, db
     var open by remember(dbId, table) { mutableStateOf<Int?>(null) }
     LaunchedEffect(dbId, table, round) {
         val c = state.cloudflare.client ?: return@LaunchedEffect
-        val t = state.cloudflare.token() ?: run { note = "Connect Cloudflare first."; return@LaunchedEffect }
+        val t = state.cloudflare.token(accountId) ?: run { note = "Connect Cloudflare first."; return@LaunchedEffect }
         note = null
         val (info, why) = cfLive { c.d1Query(t, accountId, dbId, "select name, type, \"notnull\", pk from pragma_table_info(${"'" + table.replace("'", "''") + "'"})") }
         if (info == null) { note = if (why != null && "isn't allowed" in why) D1_EDIT else why; return@LaunchedEffect }
@@ -260,18 +262,19 @@ fun CloudflareKvScreen(state: AppState, accountId: String, id: String, title: St
     var keys by remember(id) { mutableStateOf<Pair<List<CfKvKey>, Boolean>?>(null) }
     var note by remember(id) { mutableStateOf<String?>(null) }
     var round by remember(id) { mutableStateOf(0) }
-    var filter by remember(id) { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable(id) { mutableStateOf("") }
     var open by remember(id) { mutableStateOf<String?>(null) }
     val uri = LocalUriHandler.current
     LaunchedEffect(id, round) {
         val c = state.cloudflare.client ?: return@LaunchedEffect
-        val t = state.cloudflare.token() ?: run { note = "Connect Cloudflare first."; return@LaunchedEffect }
+        val t = state.cloudflare.token(accountId) ?: run { note = "Connect Cloudflare first."; return@LaunchedEffect }
         note = null
         val (k, why) = cfLive { c.kvKeys(t, accountId, id) }
         keys = k; note = why
     }
     Page {
         TopBar({ state.pop() }) {
+            CfStoreKeep(state, CfStore("kv", accountId, id), title)
             ToolbarAction(Icons.AutoMirrored.Rounded.OpenInNew, "Open on Cloudflare") { runCatching { uri.openUri("https://dash.cloudflare.com/$accountId/workers/kv/namespaces/$id") } }
             RefreshAction { keys = null; round++ }
         }
@@ -304,7 +307,7 @@ private fun KvValueSheet(state: AppState, accountId: String, namespace: String, 
     val scope = rememberCoroutineScope()
     LaunchedEffect(key) {
         val c = state.cloudflare.client ?: return@LaunchedEffect
-        val t = state.cloudflare.token() ?: return@LaunchedEffect
+        val t = state.cloudflare.token(accountId) ?: return@LaunchedEffect
         val (v, why) = cfLive { c.kvValue(t, accountId, namespace, key) }
         value = v; note = why
     }

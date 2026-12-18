@@ -4,10 +4,14 @@ package com.arkhins.akashic.vault
 data class FamilySpot(val x: Float, val y: Float, val row: Int)
 
 /**
- * One family's line: from the parents (a couple's join, or one parent) down to a lane, along it, and down to each
+ * One family's line: from the parents a child hangs under (a couple's join, or one parent) down to a lane, along it, and down to each
  * child. Each family gets its own lane in the gap between rows, so two families' lines never lie on each other.
  */
-data class FamilyBus(val parents: List<String>, val kids: List<String>, val laneY: Float)
+data class FamilyBus(
+    val parents: List<String>, val kids: List<String>, val laneY: Float,
+    /** For a child who lives with one parent: the other one, who a faint line still reaches. Child id to parent id. */
+    val away: Map<String, String> = emptyMap(),
+)
 
 /** The whole map: each person's spot, the couples joined side by side, each family's line, and the size. */
 class FamilyMap(
@@ -92,7 +96,7 @@ object FamilyLayout {
                 }
             }
             // Children of parents already on the map, family by family, left to right under their parents.
-            val families = here.filter { p -> p.parents.any { it in x } }.groupBy { p -> p.parents.sorted() }
+            val families = here.filter { p -> p.parents.any { it in x } }.groupBy { p -> home(index, p) { it in x } }
             val ordered = families.entries.sortedBy { (parents, _) -> parents.mapNotNull { x[it] }.average() }
             for ((parents, kids) in ordered) {
                 val run = mutableListOf<String>()
@@ -126,7 +130,7 @@ object FamilyLayout {
                 if (seen.add(key) && spots[p.id]?.row == spots[s.id]?.row) add(if (spots.getValue(p.id).x < spots.getValue(s.id).x) p.id to s.id else s.id to p.id)
             }
         }
-        val buses = lanes(people, spots)
+        val buses = lanes(index, spots)
         val width = (spots.values.maxOfOrNull { it.x } ?: 0f) + CELL + PAD
         val height = TOP + (maxG - minG + 1) * ROW
         return FamilyMap(spots, couples, buses, maxG - minG + 1, width, height)
@@ -181,7 +185,9 @@ object FamilyLayout {
     private fun centreOverChildren(groups: List<Pair<List<String>, List<String>>>, index: Family.Index, x: MutableMap<String, Float>) {
         val order = groups.flatMap { it.first }
         val place = order.withIndex().associate { (i, id) -> id to i }
-        val kidsAt = order.map { id -> index.childrenOf(id).mapNotNull { x[it.id] } }
+        // A child who lives with one parent stands under that one alone.
+        val homes = order.associateWith { id -> index.childrenOf(id).filter { id in index.home(it) } }
+        val kidsAt = order.map { id -> homes.getValue(id).mapNotNull { x[it.id] } }
         /** Where a parent wants to stand: over the middle of their children, half a step aside when the other parent is next to them. */
         fun over(i: Int): Float {
             val id = order[i]
@@ -189,8 +195,8 @@ object FamilyLayout {
             val prev = order.getOrNull(i - 1)
             val middle = kidsAt[i].average().toFloat()
             return when {
-                next != null && index.childrenOf(id).any { k -> next in k.parents } -> middle - STEP / 2
-                prev != null && index.childrenOf(id).any { k -> prev in k.parents } -> middle + STEP / 2
+                next != null && homes.getValue(id).any { k -> next in index.home(k) } -> middle - STEP / 2
+                prev != null && homes.getValue(id).any { k -> prev in index.home(k) } -> middle + STEP / 2
                 else -> middle
             }
         }
@@ -214,13 +220,14 @@ object FamilyLayout {
     }
 
     /** One line per family, each on a lane of its own in the gap under the parents' row. */
-    private fun lanes(people: List<FamilyPerson>, spots: Map<String, FamilySpot>): List<FamilyBus> {
-        val families = people.filter { p -> p.parents.isNotEmpty() && p.id in spots && p.parents.any { it in spots } }
-            .groupBy { p -> p.parents.filter { it in spots }.sorted() }
-        class Span(val parents: List<String>, val kids: List<String>, val row: Int, val from: Float, val to: Float)
+    private fun lanes(index: Family.Index, spots: Map<String, FamilySpot>): List<FamilyBus> {
+        val families = index.people.filter { p -> p.parents.isNotEmpty() && p.id in spots && p.parents.any { it in spots } }
+            .groupBy { p -> home(index, p) { it in spots } }
+        class Span(val parents: List<String>, val kids: List<String>, val away: Map<String, String>, val row: Int, val from: Float, val to: Float)
         val spans = families.map { (parents, kids) ->
-            val xs = parents.map { spots.getValue(it).x + CELL / 2 } + kids.map { spots.getValue(it.id).x + CELL / 2 }
-            Span(parents, kids.map { it.id }, parents.maxOf { spots.getValue(it).row }, xs.min(), xs.max())
+            val away = kids.mapNotNull { k -> k.parents.firstOrNull { it !in parents && it in spots }?.let { k.id to it } }.toMap()
+            val xs = (parents + away.values).map { spots.getValue(it).x + CELL / 2 } + kids.map { spots.getValue(it.id).x + CELL / 2 }
+            Span(parents, kids.map { it.id }, away, parents.maxOf { spots.getValue(it).row }, xs.min(), xs.max())
         }
         val out = mutableListOf<FamilyBus>()
         for ((row, inRow) in spans.groupBy { it.row }) {
@@ -229,11 +236,15 @@ object FamilyLayout {
                 var lane = ends.indexOfFirst { it < s.from - 6f }
                 if (lane < 0) { lane = ends.size; ends += s.to } else ends[lane] = s.to
                 val y = TOP + row * ROW + LANE0 + (lane % 4) * LANE
-                out += FamilyBus(s.parents, s.kids, y)
+                out += FamilyBus(s.parents, s.kids, y, s.away)
             }
         }
         return out
     }
+
+    /** The parents on the map that [p] hangs under, in a fixed order: the one they live with, or all of them. */
+    private fun home(index: Family.Index, p: FamilyPerson, onMap: (String) -> Boolean): List<String> =
+        index.home(p).filter(onMap).sorted().ifEmpty { p.parents.filter(onMap).sorted() }
 
     /** The middle of the photo, where lines join a person. */
     fun photoCentre(s: FamilySpot): Pair<Float, Float> = (s.x + CELL / 2) to (s.y + PHOTO / 2)

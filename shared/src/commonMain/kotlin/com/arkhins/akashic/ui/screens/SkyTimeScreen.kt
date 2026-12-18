@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,7 +20,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,7 +50,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arkhins.akashic.ui.AppState
+import com.arkhins.akashic.ui.components.Chip
+import com.arkhins.akashic.ui.components.DetailHeader
 import com.arkhins.akashic.ui.components.Group
+import com.arkhins.akashic.ui.components.TintTile
 import com.arkhins.akashic.ui.components.Tint
 import com.arkhins.akashic.ui.components.TopBar
 import com.arkhins.akashic.ui.components.cardColor
@@ -97,10 +101,7 @@ fun SkyTimeScreen(state: AppState) {
         val h = maxHeight
         Column(Modifier.fillMaxWidth()) {
             TopBar({ state.pop() })
-            Text(
-                "Sky time", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold, fontSize = 28.sp),
-                color = c.onSurface, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-            )
+            DetailHeader("Appearance", "Sky time", if (fixed) "${skyClock(minute)} · ${skyPhase(minute)}" else "Follows the clock", Tint.API) { TintTile(Icons.Rounded.WbTwilight, Tint.API, 84.dp) }
             Group {
                 row {
                     FormToggle(Icons.Rounded.Schedule, Tint.CLOUD, "Always this time", fixed, detail = if (fixed) "The sky stays at the time below" else "The sky follows the clock") { on ->
@@ -108,9 +109,13 @@ fun SkyTimeScreen(state: AppState) {
                     }
                 }
             }
-            Row(Modifier.padding(horizontal = 22.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.TouchApp, null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
-                Text("Turn the clock. Each full turn moves the hour.", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+            // The usual hours, one tap each.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Dawn" to 6 * 60 + 30, "Noon" to 12 * 60, "Dusk" to 18 * 60 + 30, "Night" to DEFAULT_MINUTE).forEach { (name, at) ->
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Chip(name, Tint.API, selected = fixed && minute == at, onClick = { minute = at; save(at) })
+                    }
+                }
             }
         }
 

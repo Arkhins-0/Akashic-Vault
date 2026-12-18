@@ -54,6 +54,16 @@ class PrintTest {
     }
 
     @Test
+    fun aTurnBringsTheNextSideUp() {
+        var q = DocPhoto.whole(400, 300)
+        assertEquals(0, DocPhoto.facing(q))
+        for (want in listOf(1, 2, 3, 0)) { q = DocPhoto.turnBack(q); assertEquals(want, DocPhoto.facing(q)) }
+        assertEquals(3, DocPhoto.facing(DocPhoto.turn(DocPhoto.whole(400, 300))))
+        // A card lying a little askew still faces the way its top edge mostly runs.
+        assertEquals(0, DocPhoto.facing(listOf(Pt(220f, 160f), Pt(980f, 210f), Pt(950f, 690f), Pt(190f, 640f))))
+    }
+
+    @Test
     fun keepsTheWholePictureWhenNothingStandsOut() {
         val plain = Pixels(400, 300, IntArray(400 * 300) { card })
         assertEquals(DocPhoto.whole(400, 300), DocPhoto.corners(plain, Paper.CARD))

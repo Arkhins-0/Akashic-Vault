@@ -97,7 +97,7 @@ sealed interface Screen {
     /** Everything a developer keeps: projects, env files, keys, keystores and each service. */
     data object Developer : Screen
     /** Yggdrasil, the family tree; [focus] is the person to open on it ("" for you). */
-    data class Yggdrasil(val focus: String = "") : Screen
+    data class Yggdrasil(val focus: String = "", val find: Boolean = false) : Screen
     /** A person in the tree; id null = someone new, added to [base] as [how] (parent, spouse, child, sibling, me). */
     data class FamilyEdit(val id: String?, val base: String = "", val how: String = "") : Screen
     /** A4 copies of documents and RCs to save, share or print; [start] is the one it opened from ("" for all). */
@@ -139,6 +139,14 @@ sealed interface Screen {
     data object Cloudflare : Screen
     /** The Netlify connection: the sites the token reaches. */
     data object Netlify : Screen
+    /** The AWS connection: an account read with an access key. */
+    data object Aws : Screen
+    /** One list of an AWS account: its secrets, its functions, its buckets. */
+    data class AwsList(val list: String, val region: String, val account: String) : Screen
+    /** One thing in such a list, with all AWS says of it. */
+    data class AwsRow(val list: String, val key: String, val title: String, val region: String, val account: String) : Screen
+    /** An S3 bucket's files and folders under [prefix]. */
+    data class AwsBucket(val bucket: String, val prefix: String, val region: String, val account: String) : Screen
     /** One Netlify site and its environment variables for each deploy context. */
     data class NetlifySite(val id: String, val name: String) : Screen
     /** One Cloudflare domain and its DNS records. */
@@ -209,9 +217,23 @@ class AppState(val platform: Platform) {
     val account = com.arkhins.akashic.sync.Account(vault, platform.firebaseApp, platform.http)
     val sync = com.arkhins.akashic.sync.CloudSync(
         vault, account,
-        platform.firebaseApp?.let { app -> platform.http?.let { com.arkhins.akashic.sync.CloudVault(app, it) } },
+        platform.firebaseApp?.let { platform.http?.takeIf { com.arkhins.akashic.sync.CloudSync.SERVER.isNotBlank() }?.let { com.arkhins.akashic.sync.CloudStore(com.arkhins.akashic.sync.CloudSync.SERVER, it) } },
         platform.name,
+        legacy = platform.firebaseApp?.let { app -> platform.http?.let { com.arkhins.akashic.sync.CloudVault(app, it) } },
     )
+    /** Zips of source code, kept only in the cloud through the sync server. */
+    val cloudFiles = platform.http?.takeIf { com.arkhins.akashic.sync.CloudSync.SERVER.isNotBlank() }
+        ?.let { com.arkhins.akashic.sync.CloudFiles(com.arkhins.akashic.sync.CloudSync.SERVER, it, account) }
+    /** How far each running upload or download is, by its job key: bytes done, of how many. */
+    val transferred = androidx.compose.runtime.mutableStateMapOf<String, Pair<Long, Long>>()
+
+    /** Removes [files] from the cloud, in the background: a zip whose app or project went. */
+    fun dropCloudFiles(files: List<String>) {
+        val f = cloudFiles ?: return
+        if (files.isEmpty()) return
+        appScope.launch { runCatching { f.drop(files) } }
+    }
+
     /** The optional GitHub sign-in, for importing repos and pushing Actions secrets. */
     val github = com.arkhins.akashic.sync.GitHubAccount(vault, platform.http)
     val vercel = com.arkhins.akashic.sync.VercelAccount(vault, platform.http)
@@ -219,6 +241,7 @@ class AppState(val platform: Platform) {
     val supabase = com.arkhins.akashic.sync.SupabaseAccount(vault, platform.http)
     val cloudflare = com.arkhins.akashic.sync.CloudflareAccount(vault, platform.http)
     val netlify = com.arkhins.akashic.sync.NetlifyAccount(vault, platform.http)
+    val aws = com.arkhins.akashic.sync.AwsAccount(vault, platform.http)
     val firebase = com.arkhins.akashic.sync.FirebaseAccount(vault, platform.http, platform.googleAccess)
     /** The vault's contacts kept the same as Google Contacts, through the same Google authorization. */
     val googleContacts = com.arkhins.akashic.sync.GoogleContactsAccount(vault, platform.http, platform.googleAccess) { settings.state.value.contactCountry }
@@ -422,6 +445,7 @@ class AppState(val platform: Platform) {
         supabase.forget()
         cloudflare.forget()
         netlify.forget()
+        aws.forget()
         firebase.forget()
         googleContacts.forget()
         db.forget()

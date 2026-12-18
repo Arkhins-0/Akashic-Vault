@@ -372,17 +372,18 @@ internal fun rememberServiceGet(state: AppState, node: HostingNode, projectId: S
         })
         node.service == Service.NETLIFY && netlifyIn is KeyState.SignedIn && state.netlify.client != null -> rememberGet(state, "Netlify", node.key, suspend {
             val c = state.netlify.client!!
-            val t = state.netlify.token() ?: throw IllegalStateException("Connect Netlify first.")
             // The site a set was saved from, else the one of the same name in the account.
             val id = node.sets.firstOrNull { it.remoteId.isNotBlank() }?.remoteId
+            val t = state.netlify.token(id.orEmpty()) ?: throw IllegalStateException("Connect Netlify first.")
             val site = (if (id != null) c.site(t, id) else null)
                 ?: (state.netlify.sites ?: c.sites(t).also { state.netlify.sites = it }).firstOrNull { it.name.equals(node.name, ignoreCase = true) }
                 ?: throw IllegalStateException("No site called ${node.name} on Netlify.")
             GetHere.netlify(site, node.name, c.env(t, site.accountId, site.id), mine(), into)
         })
-        node.service == Service.CLOUDFLARE && cloudflareIn is KeyState.SignedIn && state.cloudflare.client != null -> rememberGet(state, "Cloudflare", cf?.id ?: node.key, suspend {
+        // A kept bucket, database or namespace has no values to get: only a Pages project or a Worker does.
+        node.service == Service.CLOUDFLARE && (cf != null || node.sets.none { CfStore.parse(it.remoteId) != null }) && cloudflareIn is KeyState.SignedIn && state.cloudflare.client != null -> rememberGet(state, "Cloudflare", cf?.id ?: node.key, suspend {
             val c = state.cloudflare.client!!
-            val t = state.cloudflare.token() ?: throw IllegalStateException("Connect Cloudflare first.")
+            val t = state.cloudflare.token(cf?.accountId.orEmpty()) ?: throw IllegalStateException("Connect Cloudflare first.")
             // A card typed by hand names no place on Cloudflare: the Pages project or Worker of its name is looked for.
             val at = cf ?: c.accounts(t).firstNotNullOfOrNull { a ->
                 cfPart { c.pagesProjects(t, a.id) }?.firstOrNull { it.name.equals(node.name, ignoreCase = true) }?.let { CfRemote(false, a.id, it.name) }
@@ -395,10 +396,10 @@ internal fun rememberServiceGet(state: AppState, node: HostingNode, projectId: S
         })
         node.service == Service.NEON && neonIn is KeyState.SignedIn && state.neon.client != null -> rememberGet(state, "Neon", node.key, suspend {
             val c = state.neon.client!!
-            val t = state.neon.token() ?: throw IllegalStateException("Connect Neon first.")
             // The project a config was saved from, else the one of the same name in the account.
             val id = node.sets.firstOrNull { it.remoteId.isNotBlank() }?.remoteId?.substringBefore('/')
-            val project = c.projects(t, state.neon.orgId()).firstOrNull { if (id != null) it.id == id else it.name.equals(node.name, ignoreCase = true) }
+            val t = state.neon.token(id.orEmpty()) ?: throw IllegalStateException("Connect Neon first.")
+            val project = c.projects(t, state.neon.orgId(id.orEmpty())).firstOrNull { if (id != null) it.id == id else it.name.equals(node.name, ignoreCase = true) }
                 ?: throw IllegalStateException("No project called ${node.name} on Neon.")
             val saved = state.vault.envFiles.value.filter { s -> DbSets.isNeon(s) && (s.remoteId.substringBefore('/') == project.id || node.sets.any { it.id == s.id }) }
             val fresh = c.branches(t, project.id).filter { it.state != "archived" && !GetHere.neonSaved(saved, project.id, it) }

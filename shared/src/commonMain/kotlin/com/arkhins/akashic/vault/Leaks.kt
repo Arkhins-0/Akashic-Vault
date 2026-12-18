@@ -2,7 +2,10 @@ package com.arkhins.akashic.vault
 
 import com.arkhins.akashic.sync.Http
 
-/** SHA-1, for the leak check only: the list of leaked passwords is looked up by it. Not used to protect anything. */
+/**
+ * SHA-1, for looking things up, never to protect anything: the list of leaked passwords is searched by it, and
+ * the cloud names each sealed item by it (the seal itself is what keeps an item from being changed).
+ */
 object Sha1 {
     /** The 40 hex characters, in capitals. */
     fun hex(data: ByteArray): String {

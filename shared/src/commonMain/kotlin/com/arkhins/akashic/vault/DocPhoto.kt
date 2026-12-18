@@ -31,6 +31,23 @@ object DocPhoto {
     /** The corners a quarter turn on: the copy comes out turned a quarter. */
     fun turn(q: List<Pt>): List<Pt> = q.drop(1) + q.first()
 
+    /** The corners a quarter turn the other way: the copy comes out turned a quarter clockwise. */
+    fun turnBack(q: List<Pt>): List<Pt> = listOf(q.last()) + q.dropLast(1)
+
+    /**
+     * How many quarter turns clockwise bring the corners' top edge to the top: 0 when the first two
+     * run left to right. A picture shown turned this far looks the way its copy will come out.
+     */
+    fun facing(q: List<Pt>): Int {
+        val dx = q[1].x - q[0].x
+        val dy = q[1].y - q[0].y
+        return when {
+            abs(dx) >= abs(dy) -> if (dx >= 0) 0 else 2
+            dy < 0 -> 1
+            else -> 3
+        }
+    }
+
     /** How wide and tall the shape the corners mark is, on average. */
     fun sides(q: List<Pt>): Pair<Float, Float> {
         fun d(a: Pt, b: Pt) = sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))

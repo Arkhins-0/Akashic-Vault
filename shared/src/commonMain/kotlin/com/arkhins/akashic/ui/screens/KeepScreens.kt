@@ -40,7 +40,7 @@ enum class VaultSection(val id: String, val title: String, val detail: String, v
     CONTACTS("contacts", "Contacts", "People, numbers, birthdays, labels", Icons.Rounded.Contacts, Tint.CONTACT, listOf(Category.CONTACTS)),
     DEV("dev", "For developers", "Projects, env files, keystores, API keys and services", Icons.Rounded.Code, Tint.API,
         listOf(Category.PROJECTS, Category.ENV, Category.KEYSTORES, Category.API, Category.GITHUB, Category.VERCEL, Category.FIREBASE,
-            Category.SUPABASE, Category.NEON, Category.CLOUDFLARE, Category.NETLIFY, Category.WINDOWS, Category.CLOUD)),
+            Category.SUPABASE, Category.NEON, Category.CLOUDFLARE, Category.NETLIFY, Category.AWS, Category.WINDOWS, Category.CLOUD)),
 }
 
 /** True when the section is kept: on, or one that can't be turned off. */
@@ -87,27 +87,36 @@ fun KeepScreen(state: AppState) {
     Page {
         TopBar({ state.pop() })
         DetailHeader("Settings", "What Akashic keeps", "Turn off what you don't use", Tint.CODE) { TintTile(Icons.Rounded.Inventory2, Tint.CODE, 84.dp) }
-        VaultSection.entries.forEach { s ->
-            val on = settings.keeps(s)
-            val n = if (s == VaultSection.SIGNINS) total - items.values.sumOf { it.size } else items[s].orEmpty().size
-            Group {
-                row {
-                    FormToggle(
-                        s.icon, s.tint, s.title, checked = on,
+        fun count(s: VaultSection) = if (s == VaultSection.SIGNINS) total - items.values.sumOf { it.size } else items[s].orEmpty().size
+        CfgGrid {
+            VaultSection.entries.forEach { s ->
+                val on = settings.keeps(s)
+                val n = count(s)
+                tile { m ->
+                    CfgTile(
+                        s.icon, s.tint, s.title, m, checked = on,
                         // Off only once empty, so turning a section off never hides anything kept.
                         enabled = s.canTurnOff && (!on || n == 0),
-                        detail = when {
+                        line = when {
                             !s.canTurnOff -> "Always kept · ${s.detail}"
                             on && n > 0 -> "${if (n == 1) "1 item" else "$n items"} · empty it to turn it off"
                             on -> s.detail
                             else -> "Off · ${s.detail}"
                         },
-                    ) { keep ->
-                        state.settings.update { st -> st.copy(sectionsOff = if (keep) st.sectionsOff - s.id else (st.sectionsOff + s.id).distinct()) }
-                    }
+                        onToggle = { keep ->
+                            state.settings.update { st -> st.copy(sectionsOff = if (keep) st.sectionsOff - s.id else (st.sectionsOff + s.id).distinct()) }
+                        },
+                    )
                 }
-                if (s.canTurnOff && on && n > 0) row {
-                    LinkRow(Icons.Rounded.DeleteOutline, Tint.DANGER, "Delete all ${s.title.lowercase()}", "${if (n == 1) "1 item" else "$n items"}, for good", danger = true) { deleting = s }
+            }
+        }
+        val deletable = VaultSection.entries.filter { it.canTurnOff && settings.keeps(it) && count(it) > 0 }
+        if (deletable.isNotEmpty()) {
+            LayerHeader(Icons.Rounded.DeleteOutline, Tint.DANGER, "Delete")
+            Group {
+                deletable.forEach { s ->
+                    val n = count(s)
+                    row { LinkRow(Icons.Rounded.DeleteOutline, Tint.DANGER, "Delete all ${s.title.lowercase()}", "${if (n == 1) "1 item" else "$n items"}, for good", danger = true) { deleting = s } }
                 }
             }
         }

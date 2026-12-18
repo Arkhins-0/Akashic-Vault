@@ -17,8 +17,9 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Cloud
-import com.arkhins.akashic.ui.components.StatTiles
-import com.arkhins.akashic.ui.components.Stat
+import com.arkhins.akashic.ui.components.Bento
+import com.arkhins.akashic.ui.components.BentoGroup
+import com.arkhins.akashic.ui.components.BentoSquares
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -71,6 +72,7 @@ import com.arkhins.akashic.vault.ProjectApp
 import com.arkhins.akashic.vault.ProjectItem
 import com.arkhins.akashic.vault.allRepos
 import com.arkhins.akashic.vault.autoAppId
+import com.arkhins.akashic.vault.sourceFiles
 import com.arkhins.akashic.vault.ownsApp
 import com.arkhins.akashic.dev.Service
 import com.arkhins.akashic.dev.childLabel
@@ -164,8 +166,14 @@ fun HostingCard(state: AppState, node: HostingNode, projectId: String, repo: Str
             node.sets.firstOrNull { it.remoteId.isNotBlank() }?.takeIf { node.service == Service.NETLIFY }?.let { s ->
                 PlaceAction(Icons.Rounded.Cloud, "Open its Netlify page", "The variables as Netlify has them now") { state.push(Screen.NetlifySite(s.remoteId, s.project)) }
             },
+            node.sets.firstNotNullOfOrNull { s -> com.arkhins.akashic.sync.AwsRemote.parse(s.remoteId)?.let { it to s.project } }?.takeIf { node.service == Service.AWS }?.let { (r, name) ->
+                PlaceAction(Icons.Rounded.Cloud, "Open its AWS page", "As AWS has it now") { state.push(r.screen(name)) }
+            },
             node.sets.firstNotNullOfOrNull { CfRemote.parse(it.remoteId) }?.takeIf { node.service == Service.CLOUDFLARE }?.let { r ->
                 PlaceAction(Icons.Rounded.Cloud, "Open its Cloudflare page", "The values as Cloudflare has them now") { state.push(if (r.worker) Screen.CloudflareWorker(r.accountId, r.name) else Screen.CloudflarePages(r.accountId, r.name)) }
+            },
+            node.sets.firstNotNullOfOrNull { s -> CfStore.parse(s.remoteId)?.let { it to s.project } }?.takeIf { node.service == Service.CLOUDFLARE }?.let { (st, name) ->
+                PlaceAction(Icons.Rounded.Cloud, "Look inside", "What the ${st.word} holds on Cloudflare now") { state.push(st.screen(name)) }
             },
             PlaceAction(Icons.Rounded.DeleteOutline, "Remove", if (isVercel) "Disconnect it and delete its saved values" else "Delete its saved values", danger = true) { removing = true },
         ),
@@ -298,13 +306,14 @@ fun AppTile(state: AppState, app: ProjectApp, size: androidx.compose.ui.unit.Dp)
 
 /** What "Add hosting" offers on an app's page, and what "Add a service" does. */
 private val HOSTING_KINDS = listOf(Service.VERCEL, Service.NETLIFY, Service.CLOUDFLARE)
-private val SERVICE_KINDS = listOf(Service.FIREBASE, Service.SUPABASE, Service.NEON, Service.WINDOWS, Service.OTHER)
+private val SERVICE_KINDS = listOf(Service.FIREBASE, Service.SUPABASE, Service.NEON, Service.AWS, Service.WINDOWS, Service.OTHER)
 
 /** What one tile of those sheets says under the service's name. */
 private fun kindLine(s: Service): String = when (s) {
     Service.VERCEL -> "Production and preview env vars"
     Service.NETLIFY -> "A site's env vars, by context"
     Service.CLOUDFLARE -> "Pages and Workers values"
+    Service.AWS -> "Secrets, parameters and settings"
     Service.FIREBASE -> "Web, Android and iOS apps"
     Service.SUPABASE -> "Keys and the database password"
     Service.NEON -> "A branch's connection"
@@ -359,13 +368,38 @@ fun RepoViewScreen(state: AppState, projectId: String, appArg: String) {
             if (node.listed) ToolbarAction(Icons.Rounded.DeleteOutline, "Remove from project", danger = true) { confirmRemove = true }
         }
         DetailHeader("App · ${p.name}", node.name, repo.ifBlank { "No repo" }, Tint.PROJECT) { AppTile(state, node.app, 84.dp) }
-        // How many values each layer of the app holds.
-        StatTiles(listOf(
-            Stat(Brands.GitHub, Service.GITHUB.tint, node.actions.sumOf { it.entries.size }.toString(), "Code"),
-            Stat(Icons.Rounded.Cloud, Tint.CLOUD, node.hosting.sumOf { h -> h.sets.sumOf { it.entries.size } }.toString(), "Hosting"),
-            Stat(Service.ENV.icon(), Service.ENV.tint, node.envFiles.sumOf { it.entries.size }.toString(), "Local"),
-            Stat(Icons.Rounded.Key, Tint.API, (node.keystores.size + node.apiKeys.size).toString(), "Keys"),
+        // What the app keeps, as tiles: signing, config files, keys, and what its layers hold.
+        val keyDots = remember(node.keystores) { node.keystores.any { k -> k.aliases.any { it.cert?.sha256?.isNotBlank() == true } } }
+        val appServices = hosting.filter { it.service !in Service.HOSTING }
+        BentoGroup(listOfNotNull(
+            node.keystores.takeIf { it.isNotEmpty() }?.let { list ->
+                val first = list.first()
+                Bento(Icons.Rounded.VerifiedUser, Tint.KEYSTORE, if (list.size == 1) "Keystore" else "Keystores", "${list.size}",
+                    line = listOfNotNull(first.name, first.expiryLine(now)?.first).joinToString(" · "),
+                    dots = if (keyDots) listOf(Tint.ENV to "SHA-256 kept") else emptyList(),
+                ) { state.push(Screen.KeystoreView(first.id)) }
+            },
+            node.envFiles.takeIf { it.isNotEmpty() }?.let { list ->
+                val values = list.sumOf { it.entries.size }
+                Bento(Service.ENV.icon(), Service.ENV.tint, "Env files", "${list.size}", line = "$values ${if (values == 1) "value" else "values"}") { state.openPlaceOf(list) }
+            },
+            node.apiKeys.takeIf { it.isNotEmpty() }?.let { list ->
+                Bento(Icons.Rounded.Key, Tint.API, "API keys", "${list.size}") { state.push(Screen.ApiKeyView(list.first().id)) }
+            },
+            node.actions.takeIf { it.isNotEmpty() }?.let { list ->
+                Bento(Brands.GitHub, Service.GITHUB.tint, "Code", "${list.sumOf { it.entries.size }}", line = "Actions values") { state.openPlaceOf(list) }
+            },
+            hosting.filter { it.service in Service.HOSTING }.flatMap { it.sets }.takeIf { it.isNotEmpty() }?.let { list ->
+                Bento(Icons.Rounded.Cloud, Tint.CLOUD, "Hosting", "${list.sumOf { it.entries.size }}", line = "values") { state.openPlaceOf(list) }
+            },
         ))
+        if (appServices.isNotEmpty()) {
+            LayerHeader(Icons.Rounded.Extension, Tint.CLOUD, "Services")
+            BentoSquares(appServices.map { h ->
+                val values = h.sets.sumOf { it.entries.size }
+                Bento(h.sets.firstOrNull()?.symbol() ?: h.service.icon(), h.service.tint, h.label, "$values", line = h.name.takeIf { !it.equals(h.label, true) }) { state.openPlaceOf(h.sets) }
+            }, perRow = 2)
+        }
         Spacer(Modifier.height(8.dp))
         if (!node.listed && repo.isNotBlank()) QuickActions(Tint.PROJECT, listOf(
             QuickAction(Icons.Rounded.Add, "List this repo", "Items name this repo, but the project doesn't list it") {
@@ -410,6 +444,9 @@ fun RepoViewScreen(state: AppState, projectId: String, appArg: String) {
         EnvFilesCards(state, node.envFiles, projectId, repo)
         if (node.envFiles.isEmpty()) SoftNote("No config files yet: a .env, local.properties or .xcconfig.", Service.ENV.tint, Icons.Rounded.Description)
 
+        // 5. Its source code, zipped, in the cloud only.
+        SourceSection(state, p, node.id, node.name)
+
         if (node.sets.isNotEmpty()) KeyMapLink(state, remember(node.sets) { KeyMap.build(node.sets) }, node.sets, node.name)
         if (node.apiKeys.isNotEmpty()) {
             LayerHeader(Icons.Rounded.Key, Tint.API, "Keys", "API keys and tokens")
@@ -440,7 +477,8 @@ fun RepoViewScreen(state: AppState, projectId: String, appArg: String) {
                 untag(state, node)
                 val others = p.apps.filter { it.id != node.id }
                 val keepRepo = others.any { it.repo.equals(repo, true) }
-                state.vault.saveProject(p.copy(apps = others).withRepos(if (keepRepo || repo.isBlank()) p.allRepos else p.allRepos.filterNot { it.equals(repo, true) }))
+                state.dropCloudFiles(p.sourceFiles(node.id))
+                state.vault.saveProject(p.copy(apps = others, sources = p.sources - node.id).withRepos(if (keepRepo || repo.isBlank()) p.allRepos else p.allRepos.filterNot { it.equals(repo, true) }))
             } else {
                 state.vault.saveProject(p.withRepos(p.allRepos.filterNot { it.equals(repo, true) }))
             }

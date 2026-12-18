@@ -14,6 +14,11 @@ import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -96,6 +101,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Scale
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -236,26 +242,6 @@ private fun dueStat(icon: ImageVector, label: String, millis: Long, now: Long): 
 
 // ---- dates and files in forms ----
 
-/** A day typed as 16-12-2026 (or 16122026): the field, the day it reads as at the end, or why it doesn't read. */
-@Composable
-private fun FormDate(icon: ImageVector, tint: Tint, label: String, text: String, onChange: (String) -> Unit) {
-    val parsed = Dates.parse(text)
-    // The field holds only the digits; the dashes are drawn in (DD-MM-YYYY) and kept in the text handed back.
-    val digits = if (Regex("^[0-9-]*$").matches(text)) text.filter { it.isDigit() }.take(8) else text
-    FormField(
-        icon, tint, label, digits, { t -> onChange(dashedDate(t.filter { it.isDigit() }.take(8))) }, "DD-MM-YYYY",
-        visualTransformation = if (digits.all { it.isDigit() }) DateDashes else androidx.compose.ui.text.input.VisualTransformation.None,
-        error = if (text.isNotBlank() && parsed == null) "$label: write it like 16-12-2026" else null,
-        keyboardType = KeyboardType.Number,
-        trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                parsed?.let { p -> Text(Dates.show(p), style = MaterialTheme.typography.labelMedium, color = tint.ink, modifier = Modifier.padding(start = 6.dp)) }
-                com.arkhins.akashic.ui.components.DatePickButton(parsed ?: 0L, tint, label.lowercase()) { onChange(Dates.field(it)) }
-            }
-        },
-    )
-}
-
 /** The classes printed on an RC, as Parivahan names them. */
 private val rcClasses = listOf(
     "M-CYCLE/SCOOTER (2WN)", "MOPED (2WN)", "MOTOR CAR (LMV)", "MOTOR CAB", "THREE WHEELER", "GOODS CARRIER", "TRACTOR", "E-RICKSHAW",
@@ -284,20 +270,6 @@ private fun FormClasses(icon: ImageVector, tint: Tint, label: String, value: Str
                 })
             }
         }
-    }
-}
-
-/** "24022023" → "24-02-2023", as far as it is typed. */
-private fun dashedDate(d: String) = buildString { d.forEachIndexed { i, ch -> if (i == 2 || i == 4) append('-'); append(ch) } }
-
-/** Shows a date's digits with the dashes in, the cursor stepping over them. */
-private object DateDashes : androidx.compose.ui.text.input.VisualTransformation {
-    override fun filter(text: androidx.compose.ui.text.AnnotatedString): androidx.compose.ui.text.input.TransformedText {
-        val map = object : androidx.compose.ui.text.input.OffsetMapping {
-            override fun originalToTransformed(offset: Int) = offset + (if (offset > 2) 1 else 0) + (if (offset > 4) 1 else 0)
-            override fun transformedToOriginal(offset: Int) = (offset - (if (offset > 2) 1 else 0) - (if (offset > 5) 1 else 0)).coerceIn(0, text.length)
-        }
-        return androidx.compose.ui.text.input.TransformedText(androidx.compose.ui.text.AnnotatedString(dashedDate(text.text)), map)
     }
 }
 
@@ -447,9 +419,10 @@ private const val MOST_PHOTO_BYTES = 40 * 1024 * 1024
 /** Lets the user pick a photo for a slot and hands it to the corner editor, refusing a file that isn't one. */
 internal fun pickForCrop(
     state: AppState, scope: kotlinx.coroutines.CoroutineScope, slot: Int, label: String, paper: Paper,
-    onPdf: ((Attachment) -> Unit)? = null, onPicked: (CropJob) -> Unit,
+    onPdf: ((Attachment) -> Unit)? = null, onPicked: (CropJob) -> Unit, files: Boolean = false,
 ) {
-    state.platform.pickPicture { f ->
+    val pick: ((com.arkhins.akashic.platform.PickedFile?) -> Unit) -> Unit = { r -> if (files) state.platform.pickPictureFile(r) else state.platform.pickPicture(r) }
+    pick pickPicture@{ f ->
         if (f == null) return@pickPicture
         if (com.arkhins.akashic.platform.looksLikePdf(f.bytes)) {
             when {
@@ -482,14 +455,14 @@ internal fun PhotoSource(state: AppState, slot: PhotoSlot?, tint: Tint, onPicked
     // A document takes a PDF as it is; a photo of it goes through the corners like a card's side.
     val pdf: ((Attachment) -> Unit)? = if (slot.doc) { a -> onPdf(slot.id, a) } else null
     if (state.platform.takePhoto == null) {
-        LaunchedEffect(slot) { onDismiss(); pickForCrop(state, scope, slot.id, slot.label, slot.paper, pdf, onPicked) }
+        LaunchedEffect(slot) { onDismiss(); pickForCrop(state, scope, slot.id, slot.label, slot.paper, pdf, onPicked, files = true) }
         return
     }
     KitSheet(slot.label, tint, if (slot.doc) Icons.Rounded.Description else Icons.Rounded.AddAPhoto, onDismiss) { close ->
-        TileGrid(listOf(
+        TileGrid(listOfNotNull(
             GridTile(Icons.Rounded.PhotoCamera, tint, "Camera", "Take it now") { close { shootForCrop(state, scope, slot.id, slot.label, slot.paper, onPicked) } },
-            if (slot.doc) GridTile(Icons.Rounded.PictureAsPdf, tint, "Files", "A PDF or a picture") { close { pickForCrop(state, scope, slot.id, slot.label, slot.paper, pdf, onPicked) } }
-            else GridTile(Icons.Rounded.Image, tint, "Pick", "From the gallery or files") { close { pickForCrop(state, scope, slot.id, slot.label, slot.paper, onPicked = onPicked) } },
+            GridTile(Icons.Rounded.PhotoLibrary, tint, "Gallery", "Pick a picture") { close { pickForCrop(state, scope, slot.id, slot.label, slot.paper, onPicked = onPicked) } },
+            if (slot.doc) GridTile(Icons.Rounded.PictureAsPdf, tint, "Files", "A PDF or a picture") { close { pickForCrop(state, scope, slot.id, slot.label, slot.paper, pdf, onPicked, files = true) } } else null,
         ))
     }
 }
@@ -601,6 +574,12 @@ internal fun CropScreen(state: AppState, job: CropJob, tint: Tint, onDone: (Atta
     class Opened(val src: Pixels, val preview: ImageBitmap, val found: List<Pt>)
     var opened by remember(job) { mutableStateOf<Opened?>(null) }
     var quad by remember(job) { mutableStateOf<List<Pt>?>(null) }
+    // The quarter turns clockwise the picture is shown at, so the copy's top is up. Counted on, never back to 0, so a turn always goes the same way round.
+    var spin by remember(job) { mutableStateOf(0) }
+    fun place(q: List<Pt>) {
+        quad = q
+        spin += ((DocPhoto.facing(q) - spin).mod(4) + 2) % 4 - 2
+    }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -615,6 +594,7 @@ internal fun CropScreen(state: AppState, job: CropJob, tint: Tint, onDone: (Atta
         if (o == null) { state.say(scope, "That isn't a picture the app can read"); onCancel(); return@LaunchedEffect }
         opened = o
         quad = o.found
+        spin = DocPhoto.facing(o.found)
     }
 
     fun use() {
@@ -635,9 +615,14 @@ internal fun CropScreen(state: AppState, job: CropJob, tint: Tint, onDone: (Atta
         TopBar(onCancel) {
             val o = opened
             if (o != null) {
-                ToolbarAction(Icons.Rounded.AutoFixHigh, "Find the edges again") { quad = o.found }
-                ToolbarAction(Icons.Rounded.CropFree, "Keep the whole picture") { quad = DocPhoto.whole(o.src.width, o.src.height) }
-                ToolbarAction(Icons.Rounded.Rotate90DegreesCw, "Turn a quarter") { quad = quad?.let(DocPhoto::turn) }
+                ToolbarAction(Icons.Rounded.AutoFixHigh, "Find the edges again") { place(o.found) }
+                ToolbarAction(Icons.Rounded.CropFree, "Keep the whole picture") {
+                    // The whole picture the way it is turned now.
+                    var all = DocPhoto.whole(o.src.width, o.src.height)
+                    repeat(spin.mod(4)) { all = DocPhoto.turnBack(all) }
+                    place(all)
+                }
+                ToolbarAction(Icons.Rounded.Rotate90DegreesCw, "Turn a quarter") { quad?.let { place(DocPhoto.turnBack(it)) } }
             }
         }
         Text(job.label, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
@@ -647,53 +632,84 @@ internal fun CropScreen(state: AppState, job: CropJob, tint: Tint, onDone: (Atta
             Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = tint.color) }
             return@Page
         }
-        val edge = tint.color
-        val dim = Color.Black.copy(alpha = 0.5f)
-        Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-            val aspect = o.src.width.toFloat() / o.src.height
-            Box(Modifier.aspectRatio(aspect).clip(RoundedCornerShape(12.dp))) {
-                Image(o.preview, job.label, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                var held by remember { mutableStateOf(-1) }
-                Canvas(
-                    Modifier.fillMaxSize().pointerInput(o) {
-                        val k = size.width / o.src.width.toFloat()
-                        detectDragGestures(
-                            onDragStart = { at ->
-                                val now = quad ?: return@detectDragGestures
-                                held = now.indices.minBy { i -> (now[i].x * k - at.x).let { it * it } + (now[i].y * k - at.y).let { it * it } }
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            },
-                            onDragEnd = { held = -1 },
-                            onDragCancel = { held = -1 },
-                        ) { change, drag ->
-                            change.consume()
-                            val now = quad ?: return@detectDragGestures
-                            if (held !in now.indices) return@detectDragGestures
-                            quad = now.mapIndexed { i, p ->
-                                if (i != held) p else Pt((p.x + drag.x / k).coerceIn(0f, o.src.width.toFloat()), (p.y + drag.y / k).coerceIn(0f, o.src.height.toFloat()))
-                            }
+        CropPreview(o.preview, o.src.width, o.src.height, q, spin, tint.color, job.label) { quad = it }
+    }
+}
+
+/**
+ * A picture with its four corners to drag, shown [spin] quarter turns clockwise so its top is the
+ * copy's top. [quad], and what [onQuad] gets, are in the picture's own pixels whichever way it is turned.
+ */
+@Composable
+internal fun CropPreview(picture: ImageBitmap, width: Int, height: Int, quad: List<Pt>, spin: Int, edge: Color, label: String, onQuad: (List<Pt>) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val now by rememberUpdatedState(quad)
+    val move by rememberUpdatedState(onQuad)
+    val r = spin.mod(4)
+    val angle by androidx.compose.animation.core.animateFloatAsState(spin * 90f, androidx.compose.animation.core.tween(260))
+    val sw = width.toFloat()
+    val sh = height.toFloat()
+    // On its side the picture is as wide as it was tall.
+    val across = if (r % 2 == 0) sw else sh
+    val dim = Color.Black.copy(alpha = 0.5f)
+    Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.aspectRatio(if (r % 2 == 0) sw / sh else sh / sw).clip(RoundedCornerShape(12.dp))) {
+            var held by remember { mutableStateOf(-1) }
+            Canvas(
+                Modifier.fillMaxSize().semantics { contentDescription = label }.pointerInput(picture, r) {
+                    val k = size.width / across
+                    // A touch on the screen as a point on the picture: the turn taken back out.
+                    fun onPicture(at: Offset): Pt = when (r) {
+                        1 -> Pt(at.y / k, sh - at.x / k)
+                        2 -> Pt(sw - at.x / k, sh - at.y / k)
+                        3 -> Pt(sw - at.y / k, at.x / k)
+                        else -> Pt(at.x / k, at.y / k)
+                    }
+                    detectDragGestures(
+                        onDragStart = { at ->
+                            val p = onPicture(at)
+                            held = now.indices.minBy { i -> (now[i].x - p.x).let { it * it } + (now[i].y - p.y).let { it * it } }
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        onDragEnd = { held = -1 },
+                        onDragCancel = { held = -1 },
+                    ) { change, drag ->
+                        change.consume()
+                        if (held !in now.indices) return@detectDragGestures
+                        val by = when (r) {
+                            1 -> Offset(drag.y, -drag.x)
+                            2 -> Offset(-drag.x, -drag.y)
+                            3 -> Offset(-drag.y, drag.x)
+                            else -> drag
                         }
-                    },
-                ) {
-                    val k = size.width / o.src.width
-                    val pts = q.map { Offset(it.x * k, it.y * k) }
+                        move(now.mapIndexed { i, p -> if (i != held) p else Pt((p.x + by.x / k).coerceIn(0f, sw), (p.y + by.y / k).coerceIn(0f, sh)) })
+                    }
+                },
+            ) {
+                val k = size.width / across
+                val w = sw * k
+                val h = sh * k
+                // The picture and its corners drawn as one, turned about the middle.
+                withTransform({
+                    translate(size.width / 2f, size.height / 2f)
+                    rotate(angle, Offset.Zero)
+                    translate(-w / 2f, -h / 2f)
+                }) {
+                    drawImage(picture, dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)))
+                    val pts = quad.map { Offset(it.x * k, it.y * k) }
                     val shape = Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close() }
                     // Everything outside the card dimmed, so what will be kept stands out.
-                    val outside = Path().apply { fillType = PathFillType.EvenOdd; addRect(Rect(Offset.Zero, size)); addPath(shape) }
+                    val outside = Path().apply { fillType = PathFillType.EvenOdd; addRect(Rect(0f, 0f, w, h)); addPath(shape) }
                     drawPath(outside, dim)
                     drawPath(shape, edge, style = Stroke(2.5.dp.toPx()))
-                    // The top edge drawn bold: the copy's top. Turn until it is the card's own top.
-                    drawLine(Color.White, pts[0], pts[1], 6.dp.toPx(), cap = StrokeCap.Round)
-                    drawLine(edge, pts[0], pts[1], 3.dp.toPx(), cap = StrokeCap.Round)
                     pts.forEachIndexed { i, p ->
-                        val r = if (i == held) 16.dp.toPx() else 12.dp.toPx()
-                        drawCircle(Color.White, r, p)
-                        drawCircle(edge, r, p, style = Stroke(3.dp.toPx()))
+                        val rad = if (i == held) 16.dp.toPx() else 12.dp.toPx()
+                        drawCircle(Color.White, rad, p)
+                        drawCircle(edge, rad, p, style = Stroke(3.dp.toPx()))
                     }
                 }
             }
         }
-        SoftNote("Drag each corner onto the ${if (job.paper == Paper.A4) "page" else "card"}'s. The bold edge is the top.", tint, Icons.Rounded.Crop)
     }
 }
 
@@ -1020,6 +1036,12 @@ fun IdEditScreen(state: AppState, id: String?, startKind: String) {
                     val setValue: (String) -> Unit = { v -> d = d.copy(more = d.more.mapIndexed { j, x -> if (j == i) x.copy(value = v) else x }) }
                     if (f.label.equals("Vehicle classes", true)) row { FormClasses(Icons.Rounded.DirectionsCar, Tint.ID, "Vehicle classes", f.value, licenceClasses, setValue) }
                     else row { FormField(Icons.Rounded.Numbers, Tint.ID, f.label.ifBlank { "Value" }, f.value, setValue) }
+                    // A family card's type is one of a few printed codes: a tap fills it in.
+                    if (d.kind == IdKinds.RATION && f.label.equals("Card type", true)) row {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rationTypes.forEach { t -> Chip(t, Tint.ID, selected = f.value.trim().equals(t, true), onClick = { setValue(t) }) }
+                        }
+                    }
                 }
             }
             if (d.kind == IdKinds.OTHER || d.label.isNotBlank()) Group {

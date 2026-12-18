@@ -306,15 +306,54 @@ fun FormVercelScope(environment: String, onChange: (String) -> Unit) {
     }
 }
 
-/** A day typed as digits only, its slashes put in as it's typed: 11082004 reads 11/08/2004. */
-internal object DaySlashes : androidx.compose.ui.text.input.VisualTransformation {
+// ---- dates ----
+
+/** A day typed as 16-12-2026 (or 16122026): the field, the day it reads as at the end, or why it doesn't read. */
+@Composable
+internal fun FormDate(icon: ImageVector, tint: Tint, label: String, text: String, onChange: (String) -> Unit) {
+    val parsed = com.arkhins.akashic.vault.Dates.parse(text)
+    // The field holds only the digits; the dashes are drawn in (DD-MM-YYYY) and kept in the text handed back.
+    val digits = if (Regex("^[0-9-]*$").matches(text)) text.filter { it.isDigit() }.take(8) else text
+    FormField(
+        icon, tint, label, digits, { t -> onChange(dashedDate(t.filter { it.isDigit() }.take(8))) }, "DD-MM-YYYY",
+        visualTransformation = if (digits.all { it.isDigit() }) DateDashes else androidx.compose.ui.text.input.VisualTransformation.None,
+        error = if (text.isNotBlank() && parsed == null) "$label: write it like 16-12-2026" else null,
+        keyboardType = KeyboardType.Number,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                parsed?.let { p -> Text(com.arkhins.akashic.vault.Dates.show(p), style = MaterialTheme.typography.labelMedium, color = tint.ink, modifier = Modifier.padding(start = 6.dp)) }
+                com.arkhins.akashic.ui.components.DatePickButton(parsed ?: 0L, tint, label.lowercase()) { onChange(com.arkhins.akashic.vault.Dates.field(it)) }
+            }
+        },
+    )
+}
+
+/** "24022023" → "24-02-2023", as far as it is typed. */
+internal fun dashedDate(d: String) = buildString { d.forEachIndexed { i, ch -> if (i == 2 || i == 4) append('-'); append(ch) } }
+
+/** Shows a date's digits with the dashes in, the cursor stepping over them. */
+internal object DateDashes : androidx.compose.ui.text.input.VisualTransformation {
+    override fun filter(text: androidx.compose.ui.text.AnnotatedString): androidx.compose.ui.text.input.TransformedText {
+        val map = object : androidx.compose.ui.text.input.OffsetMapping {
+            override fun originalToTransformed(offset: Int) = offset + (if (offset > 2) 1 else 0) + (if (offset > 4) 1 else 0)
+            override fun transformedToOriginal(offset: Int) = (offset - (if (offset > 2) 1 else 0) - (if (offset > 5) 1 else 0)).coerceIn(0, text.length)
+        }
+        return androidx.compose.ui.text.input.TransformedText(androidx.compose.ui.text.AnnotatedString(dashedDate(text.text)), map)
+    }
+}
+
+/**
+ * A day typed as digits only, its dashes put in as it's typed: 11082004 reads 11-08-2004. The year can be left
+ * out (a birthday), which [FormDate] doesn't allow.
+ */
+internal object DayDashes : androidx.compose.ui.text.input.VisualTransformation {
     override fun filter(text: androidx.compose.ui.text.AnnotatedString): androidx.compose.ui.text.input.TransformedText {
         val d = text.text
         val map = object : androidx.compose.ui.text.input.OffsetMapping {
             override fun originalToTransformed(offset: Int) = offset + (if (offset > 2) 1 else 0) + (if (offset > 4) 1 else 0)
             override fun transformedToOriginal(offset: Int) = (offset - (if (offset > 2) 1 else 0) - (if (offset > 5) 1 else 0)).coerceIn(0, d.length)
         }
-        return androidx.compose.ui.text.input.TransformedText(androidx.compose.ui.text.AnnotatedString(slashed(d)), map)
+        return androidx.compose.ui.text.input.TransformedText(androidx.compose.ui.text.AnnotatedString(slashed(d).replace('/', '-')), map)
     }
 }
 

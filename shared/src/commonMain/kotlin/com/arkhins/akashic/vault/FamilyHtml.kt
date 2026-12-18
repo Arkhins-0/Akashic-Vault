@@ -27,7 +27,7 @@ object FamilyHtml {
             val way = if (x2 > x1) 1f else -1f
             return "M${n(x1)} ${n(y1)}V${n(lane - r)}Q${n(x1)} ${n(lane)} ${n(x1 + way * r)} ${n(lane)}H${n(x2 - way * r)}Q${n(x2)} ${n(lane)} ${n(x2)} ${n(lane + r)}V${n(y2)}"
         }
-        val grey = StringBuilder(); val mine = StringBuilder(); val dots = StringBuilder()
+        val grey = StringBuilder(); val mine = StringBuilder(); val dots = StringBuilder(); val faint = StringBuilder(); val marks = StringBuilder()
         for ((a, b) in map.couples) {
             val sa = map.spots[a] ?: continue
             val sb = map.spots[b] ?: continue
@@ -38,6 +38,16 @@ object FamilyHtml {
                 val xa = sa.x + cell / 2 + photo / 2 - 4
                 val xb = sb.x + cell / 2 - photo / 2 + 4
                 to.append("M${n(xa)} ${n(sa.y - 5)}V${n(top + 10)}Q${n(xa)} ${n(top)} ${n(xa + 10)} ${n(top)}H${n(xb - 10)}Q${n(xb)} ${n(top)} ${n(xb)} ${n(top + 10)}V${n(sb.y - 5)}")
+            }
+            // Divorced, or living apart: a small mark on their line.
+            val m = index.marriage(a, b)
+            if (m.apart) {
+                val near = kotlin.math.abs(sb.x - sa.x) <= FamilyLayout.STEP + 1
+                val cx = (sa.x + sb.x) / 2 + cell / 2
+                val cy = if (near) sa.y + photo / 2 else sa.y - FamilyLayout.TAG - 8
+                marks.append("<g class=\"mark\" transform=\"translate(${n(cx)} ${n(cy)})\"><title>${if (m.ended) "Divorced" else "Separated"}${if (m.years.isNotEmpty()) " · " + esc(m.years) else ""}</title><circle r=\"10\"/>")
+                marks.append(if (m.ended) "<path class=\"heart\" d=\"M0 5.2C-6.5 0-5.6-4.8-2.6-4.8-1.2-4.8-.4-4 0-3.2.4-4 1.2-4.8 2.6-4.8 5.6-4.8 6.5 0 0 5.2Z\"/><path class=\"crack\" d=\"M.6-3.4-1 -.8 1 .6-.4 3.6\"/>" else "<path class=\"pause\" d=\"M-2.4-3.4V3.4M2.4-3.4V3.4\"/>")
+                marks.append("</g>")
             }
         }
         for (bus in map.buses) {
@@ -52,6 +62,11 @@ object FamilyHtml {
                 val d = down(tx, ty, bus.laneY, s.x + cell / 2, s.y - 5)
                 grey.append(d)
                 if (parentsMine && id in line) mine.append(d)
+            }
+            for ((kid, parent) in bus.away) {
+                val k = map.spots[kid] ?: continue
+                val a = map.spots[parent] ?: continue
+                faint.append(down(a.x + cell / 2, a.y + photo + 52, bus.laneY, k.x + cell / 2, k.y - 5))
             }
             if (couple) dots.append("<circle cx=\"${n(trunks[0].first)}\" cy=\"${n(trunks[0].second)}\" r=\"3.5\" class=\"${if (parentsMine && kids.any { it.first in line }) "mine" else "dot"}\"/>")
         }
@@ -117,7 +132,7 @@ header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:20px 20px
 .grow{flex:1;min-width:160px}input,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--edge);border-radius:14px;padding:10px 14px}button{font-weight:700;cursor:pointer}
 .scroll{overflow:auto;margin:8px 12px;border-radius:22px;background:var(--card);border:1px solid var(--edge)}
 .map{position:relative;margin:16px auto}.map svg.lines{position:absolute;inset:0}
-.lines path{fill:none;stroke:var(--line);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.lines path.mine{stroke:var(--mine)}.lines circle.dot{fill:var(--quiet)}.lines circle.mine{fill:var(--mine)}
+.lines path{fill:none;stroke:var(--line);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.lines path.mine{stroke:var(--mine)}.lines circle.dot{fill:var(--quiet)}.lines circle.mine{fill:var(--mine)}.lines path.faint{stroke-width:1.5;stroke-dasharray:5 5;opacity:.5}.lines .mark circle{fill:var(--tag);stroke:var(--line);stroke-width:1.2}.lines .mark path{stroke:none}.lines .mark path.heart{fill:var(--family)}.lines .mark path.crack{fill:none;stroke:var(--tag);stroke-width:1.2}.lines .mark path.pause{fill:none;stroke:var(--quiet);stroke-width:2}
 .node{position:absolute;width:${cell.toInt()}px;display:flex;flex-direction:column;align-items:center;text-decoration:none;color:inherit}
 .pic{position:relative;display:block;width:${photo.toInt()}px;height:${photo.toInt()}px}
 .face{display:flex;align-items:center;justify-content:center;border-radius:30%;background-repeat:no-repeat;flex:none}
@@ -137,7 +152,7 @@ main{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:
 <header><div class="grow"><h1>Family tree</h1><p>$known ${if (known == 1) "person" else "people"} · ${esc(madeOn)}</p></div>
 <input id="find" type="search" placeholder="Find a person" aria-label="Find a person"><button onclick="print()">Print</button></header>
 <div class="scroll"><div class="map" style="width:${n(map.width)}px;height:${n(map.height)}px">
-<svg class="lines" width="${n(map.width)}" height="${n(map.height)}" viewBox="0 0 ${n(map.width)} ${n(map.height)}"><path d="$grey"/><path class="mine" d="$mine"/>$dots</svg>
+<svg class="lines" width="${n(map.width)}" height="${n(map.height)}" viewBox="0 0 ${n(map.width)} ${n(map.height)}"><path class="faint" d="$faint"/><path d="$grey"/><path class="mine" d="$mine"/>$dots$marks</svg>
 $nodes</div></div>
 <main>$list</main>
 <script>

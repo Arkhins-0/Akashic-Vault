@@ -196,14 +196,94 @@ class CloudflareClient(private val http: Http) {
         }.sortedBy { it.name }
     }
 
-    /** Every page of a list, up to ten. */
-    /** The user's API tokens by name (GET /user/tokens). The token asking needs API Tokens Read, or it gets a 403. */
-    suspend fun tokens(token: String): List<TokenName> = pages(token, "/user/tokens", 50).mapNotNull { o ->
-        TokenName(
-            "Cloudflare", o.str("id") ?: return@mapNotNull null, o.str("name").orEmpty(),
+    /**
+     * The user's API tokens by name, those that ran out lately too (GET /user/tokens). The token asking needs
+     * API Tokens Read, or it gets a 403.
+     */
+    suspend fun tokens(token: String): List<TokenName> = pages(token, "/user/tokens?include_expired=true", 50).mapNotNull { tokenOf(it, "") }
+
+    /** The tokens that belong to an account and not to a person. The token asking needs Account API Tokens Read. */
+    suspend fun accountTokens(token: String, accountId: String): List<TokenName> =
+        pages(token, "/accounts/${enc(accountId)}/tokens?include_expired=true", 50).mapNotNull { tokenOf(it, accountId) }
+
+    /**
+     * What a token says of itself: its ID, whether it is active, and when it ends. Any token may ask this,
+     * whatever it is allowed. An account's token is asked through its account ([accountId]).
+     */
+    suspend fun verify(token: String, accountId: String = ""): TokenName {
+        val path = if (accountId.isBlank()) "/user/tokens/verify" else "/accounts/${enc(accountId)}/tokens/verify"
+        val o = obj(api(token, path))?.get("result") as? JsonObject
+        return o?.let { tokenOf(it, accountId) } ?: throw CloudflareException(0, "Cloudflare answered without saying anything about the token")
+    }
+
+    /** One token by its ID, with its name, dates and permissions. Null when the token asking may not read tokens. */
+    suspend fun token(token: String, id: String, accountId: String = ""): TokenName? = cfPart {
+        val path = if (accountId.isBlank()) "/user/tokens/${enc(id)}" else "/accounts/${enc(accountId)}/tokens/${enc(id)}"
+        (obj(api(token, path))?.get("result") as? JsonObject)?.let { tokenOf(it, accountId) }
+    }
+
+    /**
+     * Everything Cloudflare will say about the token [key]: itself first ([verify]), then its name, dates
+     * and permissions, read with [key] or, where it may not, with [helper] (another token of the same person).
+     * [accountId] is the account of an account's token; left out, the one account [key] reaches is used.
+     */
+    suspend fun look(key: String, accountId: String = "", helper: String? = null): TokenName {
+        val k = key.trim()
+        var account = accountId.trim()
+        val accounts = k.startsWith("cfat_")
+        if (accounts && account.isEmpty()) account = cfPart { accounts(k) }?.singleOrNull()?.id.orEmpty()
+        // An account's token is asked through its account; an older token doesn't say which it is, so both are tried.
+        // "" asks as a person's token; the account's way is there only when the account is known.
+        val known = account.takeIf { it.isNotEmpty() }
+        val ways = (if (accounts) listOf(known, "") else listOf("", known)).filterNotNull().distinct()
+        var first: CloudflareException? = null
+        var seen: TokenName? = null
+        for (way in ways) {
+            try { seen = verify(k, way); break } catch (e: CloudflareException) {
+                if (e.status == 0 || e.status == 429) throw e
+                if (first == null) first = e
+            }
+        }
+        val v = seen ?: throw when {
+            accounts && account.isEmpty() -> CloudflareException(first?.status ?: 0, "This is an account's token. Add its Account ID, so Cloudflare can be asked about it")
+            else -> first ?: CloudflareException(0, "Cloudflare didn't answer about the token")
+        }
+        val full = token(k, v.id, v.owner) ?: helper?.trim()?.takeIf { it.isNotEmpty() && it != k }?.let { h -> try { token(h, v.id, v.owner) } catch (e: CloudflareException) { null } }
+        return (full ?: v).let { t -> t.copy(note = v.note.ifBlank { t.note }, expires = t.expires.ifBlank { v.expires }, owner = v.owner) }
+    }
+
+    /**
+     * How much of Cloudflare a token reaches, part by part: accounts, domains, Pages, Workers, R2 buckets,
+     * D1 databases and KV namespaces. A part it may not read is left out.
+     */
+    suspend fun reach(token: String): Map<String, Int> {
+        val out = linkedMapOf<String, Int>()
+        val accounts = cfPart { accounts(token) }.orEmpty()
+        if (accounts.isNotEmpty()) out["account"] = accounts.size
+        cfPart { zones(token) }?.let { out["domain"] = it.size }
+        suspend fun <T> each(name: String, read: suspend (String) -> List<T>) {
+            val parts = accounts.map { a -> cfPart { read(a.id) } }
+            if (parts.any { it != null }) out[name] = parts.filterNotNull().sumOf { it.size }
+        }
+        each("Pages project") { pagesProjects(token, it) }
+        each("Worker") { workers(token, it) }
+        each("R2 bucket") { buckets(token, it) }
+        each("D1 database") { d1(token, it) }
+        each("KV namespace") { kvNamespaces(token, it) }
+        return out
+    }
+
+    private fun tokenOf(o: JsonObject, accountId: String): TokenName? {
+        val scopes = (o["policies"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().filter { it.str("effect") != "deny" }
+            .flatMap { p -> (p["permission_groups"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { it.str("name") } }.distinct()
+        return TokenName(
+            "Cloudflare", o.str("id") ?: return null, o.str("name").orEmpty(),
             created = o.str("issued_on").orEmpty(), used = o.str("last_used_on").orEmpty(), expires = o.str("expires_on").orEmpty(), note = o.str("status").orEmpty(),
+            prefix = o.str("token_prefix").orEmpty(), suffix = o.str("token_suffix").orEmpty(), scopes = scopes, owner = accountId,
         )
     }
+
+    /** Every page of a list, up to ten. */
 
     private suspend fun pages(token: String, path: String, perPage: Int): List<JsonObject> {
         val out = mutableListOf<JsonObject>()
@@ -213,7 +293,8 @@ class CloudflareClient(private val http: Http) {
             val items = (o["result"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             out += items
             val info = o["result_info"] as? JsonObject
-            val total = info?.int("total_pages")
+            // Some lists say how many pages there are, others only how many items.
+            val total = info?.int("total_pages") ?: info?.int("total_count")?.let { (it + perPage - 1) / perPage }
             if (items.size < perPage || total == null || page >= total) break
         }
         return out
@@ -276,7 +357,7 @@ class CloudflareAccount(vault: Vault, http: Http?) : KeyAccount(vault, Vault.CLO
         }
         if (accounts.isEmpty()) return SignInResult.Failed("This token reaches no account. Give it read access to an account when making it.")
         val name = cfOwner(c.me(token), accounts)
-        keep(token, name, "", "")
+        keep(token, name, "", "", accounts.map { it.id })
         return SignInResult.Done(name)
     }
 

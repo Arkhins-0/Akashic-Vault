@@ -202,6 +202,7 @@ fun Service.icon(): ImageVector = when (this) {
     Service.NEON -> Brands.Neon
     Service.CLOUDFLARE -> Brands.Cloudflare
     Service.NETLIFY -> Brands.Netlify
+    Service.AWS -> AwsMark
     Service.OTHER -> Icons.Rounded.Extension
 }
 
@@ -293,6 +294,7 @@ internal fun addTiles(state: AppState, projectId: String, close: (() -> Unit) ->
         GridTile(Service.CLOUDFLARE.icon(), Service.CLOUDFLARE.tint, "Cloudflare", "Pages and Workers values") { set(Service.CLOUDFLARE) },
         GridTile(Service.SUPABASE.icon(), Service.SUPABASE.tint, "Supabase", "Keys and the database password") { set(Service.SUPABASE) },
         GridTile(Service.NEON.icon(), Service.NEON.tint, "Neon", "A branch's connection") { set(Service.NEON) },
+        GridTile(Service.AWS.icon(), Service.AWS.tint, "AWS", "Secrets, parameters and settings") { set(Service.AWS) },
         GridTile(Service.OTHER.icon(), Service.OTHER.tint, "Other service", "Render, Railway, Fly…") { set(Service.OTHER) },
         GridTile(Icons.Rounded.VerifiedUser, Tint.KEYSTORE, "Signing file", "Keystore, .p12, .pfx, .p8, profile") { go(Screen.KeystoreAdd(projectId, repo)) },
         GridTile(Icons.Rounded.VpnKey, Tint.API, "API key", "OpenAI, Stripe, Maps…") { go(Screen.ApiKeyEdit(null, projectId, repo = repo)) },
@@ -303,6 +305,7 @@ internal fun addTiles(state: AppState, projectId: String, close: (() -> Unit) ->
 /** The page a service's own values are read from, for the ones the app signs in to and keeps copies of. */
 internal fun Service.connection(): Screen? = when (this) {
     Service.NETLIFY -> Screen.Netlify
+    Service.AWS -> Screen.Aws
     Service.CLOUDFLARE -> Screen.Cloudflare
     Service.SUPABASE -> Screen.Supabase
     Service.NEON -> Screen.Neon
@@ -311,6 +314,7 @@ internal fun Service.connection(): Screen? = when (this) {
 
 private fun AppState.signedInTo(s: Service): Boolean = when (s) {
     Service.NETLIFY -> netlify
+    Service.AWS -> aws
     Service.CLOUDFLARE -> cloudflare
     Service.SUPABASE -> supabase
     Service.NEON -> neon
@@ -421,7 +425,7 @@ fun EnvViewScreen(state: AppState, id: String) {
 
     /** A long set gets a search field, and its names grouped by how they start (AWS_, SES_). */
     val long = set.entries.size > LONG_SET
-    var find by remember(id) { mutableStateOf("") }
+    var find by androidx.compose.runtime.saveable.rememberSaveable(id) { mutableStateOf("") }
     val opened = remember(id) { mutableStateMapOf<String, Boolean>() }
 
     /** A group of values; with [add] set, its title carries a plus and a paste button for a secret (true) or a plain value (false). */

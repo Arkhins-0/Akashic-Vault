@@ -4,6 +4,8 @@ import com.arkhins.akashic.ui.components.RefreshAction
 import com.arkhins.akashic.ui.components.sinkAway
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import com.arkhins.akashic.dev.known
+import androidx.compose.material.icons.rounded.SwitchAccount
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bolt
@@ -39,6 +41,10 @@ import com.arkhins.akashic.sync.SupabaseKey
 import com.arkhins.akashic.sync.SupabasePooler
 import com.arkhins.akashic.sync.SupabaseProject
 import com.arkhins.akashic.ui.AppState
+import androidx.compose.material.icons.rounded.Folder
+import com.arkhins.akashic.ui.components.BentoLead
+import com.arkhins.akashic.ui.components.BentoGroup
+import com.arkhins.akashic.ui.components.Bento
 import com.arkhins.akashic.ui.Screen
 import com.arkhins.akashic.ui.components.Brands
 import com.arkhins.akashic.ui.components.Chip
@@ -83,6 +89,7 @@ fun SupabaseScreen(state: AppState) {
         KeyState.SignedOut -> KeySignIn(
             state, "Supabase", Brands.Supabase, "Projects, API keys and the database address", "Access token", SupabaseClient.NEW_TOKEN_URL, SUPABASE_SITE,
             "A token limited to reading is enough. To see key values it needs to read API keys and their secrets.",
+            kept = { it.isToken && (it.known()?.sort?.id ?: "access") == "access" },
         ) { state.supabase.signIn(it) }
         is KeyState.SignedIn -> SupabaseProjects(state, s)
     }
@@ -95,8 +102,9 @@ private fun SupabaseProjects(state: AppState, s: KeyState.SignedIn) {
     var orgs by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var error by remember { mutableStateOf<String?>(null) }
     var round by remember { mutableStateOf(0) }
-    var filter by remember { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var accountsOpen by remember { mutableStateOf(false) }
     val sets by state.vault.envFiles.collectAsState()
 
     LaunchedEffect(round) {
@@ -106,7 +114,7 @@ private fun SupabaseProjects(state: AppState, s: KeyState.SignedIn) {
             error = null
             val done = withTimeoutOrNull(45_000) {
                 try {
-                    projects = c.projects(t)
+                    projects = c.projects(t).also { all -> state.supabase.reaches(all.map { it.ref }) }
                     orgs = try { c.orgs(t) } catch (_: SupabaseException) { emptyMap() }
                     // Older sign-ins took the first organization's name for the account's.
                     if (orgs.isNotEmpty()) state.supabase.rename(com.arkhins.akashic.sync.supabaseName(c.profile(t), orgs))
@@ -120,7 +128,7 @@ private fun SupabaseProjects(state: AppState, s: KeyState.SignedIn) {
     Page {
         TopBar({ state.pop() }) {
             RefreshAction { projects = null; round++ }
-            ToolbarAction(Icons.AutoMirrored.Rounded.Logout, "Sign out") { confirmSignOut = true }
+            ToolbarAction(Icons.Rounded.SwitchAccount, "Accounts") { accountsOpen = true }
         }
         val orgLine = when {
             orgs.size > 1 -> "${orgs.size} organizations"
@@ -134,11 +142,21 @@ private fun SupabaseProjects(state: AppState, s: KeyState.SignedIn) {
             list == null -> Busy()
             list.isEmpty() -> SoftNote("No projects here.", Tint.NEUTRAL, Icons.Rounded.Info)
             else -> {
-                StatTiles(listOf(
-                    Stat(Icons.Rounded.Storage, DBT, "${list.size}", if (list.size == 1) "Project" else "Projects"),
-                    Stat(Icons.Rounded.Bolt, Tint.ENV, "${list.count { it.health == SupabaseHealth.HEALTHY }}", "Healthy"),
-                    Stat(Icons.Rounded.Lock, Tint.NEUTRAL, "${list.count { it.health == SupabaseHealth.PAUSED }}", "Paused"),
-                ) + if (orgs.size > 1) listOf(Stat(Icons.Rounded.Business, Tint.CLOUD, "${orgs.size}", "Orgs")) else emptyList())
+                BentoLead(
+                    Bento(Icons.Rounded.Storage, DBT, "Projects", "${list.size}", dots = list.take(3).map { it.health.tint() to "${it.name} · ${it.health.word()}" }) {},
+                    listOf(
+                        Bento(Icons.Rounded.Bolt, Tint.ENV, "Healthy", "${list.count { it.health == SupabaseHealth.HEALTHY }}") {},
+                        Bento(Icons.Rounded.Lock, Tint.NEUTRAL, "Paused", "${list.count { it.health == SupabaseHealth.PAUSED }}") {},
+                    ),
+                )
+                val kept = sets.filter { DbSets.isSupabase(it) }
+                if (kept.isNotEmpty() || orgs.size > 1) {
+                    LayerHeader(Icons.Rounded.Folder, Tint.PROJECT, "Kept in projects")
+                    BentoGroup(listOfNotNull(
+                        if (kept.isNotEmpty()) Bento(Icons.Rounded.Key, Tint.PROJECT, if (kept.size == 1) "Key set" else "Key sets", "${kept.size}", "In ${list.count { p -> kept.any { it.remoteId == p.ref } }} of ${list.size}") {} else null,
+                        if (orgs.size > 1) Bento(Icons.Rounded.Business, Tint.CLOUD, "Orgs", "${orgs.size}") {} else null,
+                    ))
+                }
                 if (list.size > 8) VaultTextField(filter, { filter = it }, "Search projects", FormPadding.padding(top = 8.dp, bottom = 8.dp).sinkAway())
                 val shown = list.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
                 @Composable
@@ -171,7 +189,8 @@ private fun SupabaseProjects(state: AppState, s: KeyState.SignedIn) {
             }
         }
     }
-    if (confirmSignOut) SignOutSheet("Supabase", "Access token", SUPABASE_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.supabase.signOut(); state.signedOutOf("supabase") }
+    if (confirmSignOut) KeySignOutSheet(state, state.supabase, "Supabase", "Access token", SUPABASE_SITE, { confirmSignOut = false }) { confirmSignOut = false; state.signedOutOf("supabase"); projects = null; round++ }
+    if (accountsOpen) KeyAccountsSheet(state, state.supabase, "Supabase", Brands.Supabase, DBT, "Access token", "supabase", { accountsOpen = false }, { state.supabase.signIn(it) }, { confirmSignOut = true }, kept = { it.isToken && (it.known()?.sort?.id ?: "access") == "access" }) { projects = null; round++ }
 }
 
 /** What a key is called on the page: the legacy pair by name, the newer ones by kind. */
@@ -197,7 +216,7 @@ fun SupabaseProjectScreen(state: AppState, ref: String, name: String) {
     LaunchedEffect(ref, round) {
         state.supabase.load()
         val c = state.supabase.client ?: run { error = "Supabase isn't available here."; return@LaunchedEffect }
-        val t = state.supabase.token() ?: run { error = "Connect Supabase first."; return@LaunchedEffect }
+        val t = state.supabase.token(ref) ?: run { error = "Connect Supabase first."; return@LaunchedEffect }
         error = null; keysNote = null
         val done = withTimeoutOrNull(45_000) {
             try {

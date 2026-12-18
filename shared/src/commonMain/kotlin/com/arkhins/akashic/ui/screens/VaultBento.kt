@@ -61,7 +61,7 @@ private val Category.short: String get() = when (this) {
 /** The developer kinds, behind one bar on the Vault tab. */
 internal val DEV_CATEGORIES = listOf(Category.ENV, Category.KEYSTORES, Category.API)
 internal val SERVICE_CATEGORIES = listOf(
-    Category.GITHUB, Category.VERCEL, Category.FIREBASE, Category.SUPABASE, Category.NEON, Category.CLOUDFLARE, Category.NETLIFY, Category.WINDOWS, Category.CLOUD,
+    Category.GITHUB, Category.VERCEL, Category.FIREBASE, Category.SUPABASE, Category.NEON, Category.CLOUDFLARE, Category.NETLIFY, Category.AWS, Category.WINDOWS, Category.CLOUD,
 )
 
 /** One useful line per kind for the big tiles: what needs a look, or whose day is coming. Empty when there's nothing to say. */

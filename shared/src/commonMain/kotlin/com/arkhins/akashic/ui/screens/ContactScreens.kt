@@ -704,7 +704,7 @@ fun ContactEditScreen(state: AppState, id: String?) {
     }
 }
 
-/** A typed day, "20/12/1995" or "20/12", with the calendar beside it. */
+/** A typed day, "20-12-1995" or "20-12", with the calendar beside it. */
 @Composable
 private fun DayField(icon: ImageVector, label: String, text: String, parsed: ContactDate?, onChange: (String) -> Unit) {
     val digits = dayDigits(text)
@@ -715,7 +715,7 @@ private fun DayField(icon: ImageVector, label: String, text: String, parsed: Con
             onChange("${iso.substring(8, 10)}/${iso.substring(5, 7)}/${iso.substring(0, 4)}")
         }
     }) {
-        BareField(digits, { v -> onChange(slashed(v.filter { it.isDigit() }.take(8))) }, "20121995 · year optional", keyboardType = KeyboardType.Number, visualTransformation = DaySlashes)
+        BareField(digits, { v -> onChange(slashed(v.filter { it.isDigit() }.take(8))) }, "DD-MM-YYYY · year optional", keyboardType = KeyboardType.Number, visualTransformation = DayDashes)
         parsed?.let { Text(it.show(), style = MaterialTheme.typography.bodySmall, color = Tint.CONTACT.ink) }
     }
 }

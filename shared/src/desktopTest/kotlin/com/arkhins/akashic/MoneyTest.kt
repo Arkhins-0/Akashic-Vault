@@ -113,7 +113,8 @@ class MoneyTest {
         assertEquals("Expired", card(11, 2026).expiryWarning(endOf2026))
         assertEquals("Expires soon", card(12, 2026).expiryWarning(endOf2026))
         assertEquals("Expires soon", card(1, 2027).expiryWarning(endOf2026))
-        assertNull(card(2, 2027).expiryWarning(endOf2026))
+        assertEquals("Expires soon", card(2, 2027).expiryWarning(endOf2026))
+        assertNull(card(3, 2027).expiryWarning(endOf2026))
         assertNull(CardItem().expiryWarning(endOf2026))
     }
 

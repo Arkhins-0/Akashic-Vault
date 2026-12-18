@@ -1,5 +1,13 @@
 package com.arkhins.akashic.sync
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.Json
@@ -165,11 +173,56 @@ class VercelClient(private val http: Http) {
         val e = parse(api(token, "/v10/projects/${enc(project)}/env?decrypt=true" + team(teamId)))
         val list = when (e) { is JsonArray -> e; is JsonObject -> e["envs"] as? JsonArray; else -> null }.orEmpty()
         val listed = envList(list)
-        return listed.map { v ->
-            if (v.value != null || v.sensitive || v.type == "plain" || v.id.isBlank()) v
-            else runCatching { obj(api(token, "/v1/projects/${enc(project)}/env/${enc(v.id)}" + onlyTeam(teamId))) }.getOrNull()
-                ?.takeIf { it.bool("decrypted") }?.let { o -> v.copy(value = o.str("value")) } ?: v
+        // Each locked value is its own request: a few at a time, each tried again when Vercel is busy,
+        // and one read before and not changed since isn't asked for again.
+        val gate = Semaphore(6)
+        return coroutineScope {
+            listed.map { v ->
+                async {
+                    if (v.value != null || v.sensitive || v.type == "plain" || v.id.isBlank()) return@async v
+                    val mark = "$project/${v.id}/${v.updatedAt}"
+                    guard.withLock { opened[mark] }?.let { return@async v.copy(value = it) }
+                    gate.withPermit { decrypted(token, project, teamId, v.id) }?.let { value ->
+                        guard.withLock { opened[mark] = value }
+                        v.copy(value = value)
+                    } ?: v
+                }
+            }.awaitAll()
         }
+    }
+
+    /** Values read one by one, by project, variable and when it last changed: kept in memory only, cleared by [forget]. */
+    private var opened = HashMap<String, String>()
+    private val guard = Mutex()
+
+    /** Drops the values kept in memory (the vault locked). */
+    fun forget() { opened = HashMap() }
+
+    /** One variable's value, decrypted; null when Vercel won't give it. Tried up to three times when Vercel is busy or slow. */
+    private suspend fun decrypted(token: String, project: String, teamId: String?, id: String): String? {
+        repeat(3) { round ->
+            try {
+                return obj(api(token, "/v1/projects/${enc(project)}/env/${enc(id)}" + onlyTeam(teamId)))
+                    ?.takeIf { it.bool("decrypted") }?.str("value")
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: VercelException) {
+                if (e.status != 429 && e.status != 0 && e.status < 500) return null
+                delay(700L * (round + 1))
+            }
+        }
+        return null
+    }
+
+    /**
+     * Builds the project again from one of its deployments, so changed environment variables take
+     * effect (POST /v13/deployments with the deployment's id). [production] sends it to Production;
+     * otherwise it stays a preview. Returns the new deployment.
+     */
+    suspend fun redeploy(token: String, projectName: String, teamId: String?, deploymentId: String, production: Boolean): VercelDeployment? {
+        val body = buildJsonObject {
+            put("name", projectName); put("deploymentId", deploymentId)
+            if (production) put("target", "production")
+        }
+        return obj(api(token, "/v13/deployments?forceNew=1" + team(teamId), "POST", body.toString()))?.let(::deployment)
     }
 
     private fun envList(list: List<kotlinx.serialization.json.JsonElement>): List<VercelEnv> {

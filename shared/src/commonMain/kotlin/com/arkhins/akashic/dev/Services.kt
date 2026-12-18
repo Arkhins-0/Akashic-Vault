@@ -98,6 +98,14 @@ enum class Service(
         secretTemplate = listOf("NETLIFY_AUTH_TOKEN"),
         named = true,
     ),
+    AWS(
+        "aws", "AWS", "Secret, function or resource", "Its name in AWS",
+        "Kind", listOf("Secret", "Parameter", "Lambda function", "S3 bucket", "SES SMTP"),
+        "Secrets", "Settings",
+        plainTemplate = listOf("AWS_REGION", "AWS_ACCOUNT_ID"),
+        secretTemplate = listOf("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"),
+        named = true,
+    ),
     OTHER(
         "other", "Other service", "Name", "The app or project in that service",
         "Environment", listOf("dev", "staging", "prod"),

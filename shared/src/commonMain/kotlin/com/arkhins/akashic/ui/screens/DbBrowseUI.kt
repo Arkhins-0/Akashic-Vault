@@ -107,7 +107,7 @@ internal fun LiveTables(state: AppState, source: DbSource?, where: String, round
     var tables by remember(source) { mutableStateOf<List<DbTable>?>(null) }
     var note by remember(source) { mutableStateOf<String?>(null) }
     var schema by remember(source) { mutableStateOf<String?>(null) }
-    var filter by remember(source) { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable(source) { mutableStateOf("") }
 
     LaunchedEffect(source, round) {
         tables = null; note = null; onRead(null)

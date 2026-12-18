@@ -91,6 +91,13 @@ object FamilyEdits {
         }
         list = otherParents(list, now)
         list = breakCircles(list)
+        // What's said about a marriage, or who a child lives with, goes when the tie it's about does.
+        val wedTo = Family.Index(list).spouses
+        list = list.map { p ->
+            val said = p.marriages.filter { it.with in wedTo[p.id].orEmpty() }.distinctBy { it.with }
+            val home = p.livesWith.takeIf { it in p.parents }.orEmpty()
+            if (said == p.marriages && home == p.livesWith) p else p.copy(marriages = said, livesWith = home, livesSince = if (home.isEmpty()) 0 else p.livesSince)
+        }
         list = list.map { p -> if (p.birthOrder < 0) p.copy(birthOrder = 0) else p }
         // A place in the line with no parents: an older version took their parent out from over them. Places
         // that fit one line are one family, and get a "?" parent back; otherwise the places mean nothing now.
@@ -327,7 +334,7 @@ object FamilyEdits {
         return when (val r = removal(people, id)) {
             is Removal.Holds -> throw Refused("${r.children} people are brothers and sisters through this \"?\". Take them out first, or fill this person in.")
             Removal.BecomesUnknown -> tidy(people.map {
-                if (it.id == id) FamilyPerson(id = p.id, known = false, parents = p.parents, spouses = p.spouses, birthOrder = p.birthOrder, wedOrder = p.wedOrder, createdAt = p.createdAt, updatedAt = now) else it
+                if (it.id == id) FamilyPerson(id = p.id, known = false, parents = p.parents, spouses = p.spouses, birthOrder = p.birthOrder, wedOrder = p.wedOrder, marriages = p.marriages, livesWith = p.livesWith, livesSince = p.livesSince, createdAt = p.createdAt, updatedAt = now) else it
             }, null, newId, now)
             is Removal.Goes -> {
                 val place = if (p.birthOrder > 0) p.birthOrder else if (freeIn(people)(p)) 0 else seat(people, p)
@@ -342,6 +349,30 @@ object FamilyEdits {
                 tidy(list, null, newId, now)
             }
         }
+    }
+
+    /**
+     * What's said about the marriage of [a] and [b]: married, separated or divorced, and the years. Both of them
+     * keep it, so it holds whichever of the two a later change comes through.
+     */
+    fun setMarriage(people: List<FamilyPerson>, a: String, b: String, state: String, since: Int, until: Int, now: Long): List<FamilyPerson> {
+        if (Family.Index(people).spousesOf(a).none { it.id == b }) throw Refused("They aren't married in the tree any more.")
+        if (state != Marriage.MARRIED && since > 0 && until > 0 && until < since) throw Refused("It ended in $until, before it began in $since. Check the two years.")
+        val end = if (state == Marriage.MARRIED) 0 else until
+        val plain = state == Marriage.MARRIED && since == 0
+        return people.map { p ->
+            val other = when (p.id) { a -> b; b -> a; else -> return@map p }
+            val next = p.marriages.filter { it.with != other } + if (plain) emptyList() else listOf(Marriage(other, state, since, end))
+            if (next == p.marriages) p else p.copy(marriages = next, updatedAt = now)
+        }
+    }
+
+    /** The parent [child] lives with now their parents are apart; "" for both. */
+    fun setHome(people: List<FamilyPerson>, child: String, parent: String, since: Int, now: Long): List<FamilyPerson> {
+        val c = people.firstOrNull { it.id == child } ?: throw Refused("They aren't in the tree any more.")
+        if (parent.isNotEmpty() && parent !in c.parents) throw Refused("That isn't one of their parents any more.")
+        val year = if (parent.isEmpty()) 0 else since
+        return people.map { if (it.id == child && (it.livesWith != parent || it.livesSince != year)) it.copy(livesWith = parent, livesSince = year, updatedAt = now) else it }
     }
 
     /** Makes [id] the [place]th marriage of [partner], the others keeping their order around it. */

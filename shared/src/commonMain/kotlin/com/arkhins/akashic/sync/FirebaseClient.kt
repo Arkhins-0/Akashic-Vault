@@ -68,7 +68,13 @@ class FirebaseClient(private val http: Http) {
         const val SCOPE = "https://www.googleapis.com/auth/firebase.readonly"
         const val CONSOLE = "https://console.firebase.google.com"
         const val RULES_API = "https://firebaserules.googleapis.com/v1"
+        /** Lets Google say which account a token is for. */
+        const val EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
     }
+
+    /** The Google account a token is for, when Google says. */
+    suspend fun email(token: String): String =
+        runCatching { get(token, "", "https://oauth2.googleapis.com/tokeninfo?access_token=$token").str("email") }.getOrNull().orEmpty()
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -178,27 +184,41 @@ class GoogleAppUnknown(val pkg: String, val sha1: String) : Exception("Google do
 
 /**
  * Firebase through Google: the app asks Google for a read-only Firebase token when it needs one,
- * so nothing secret is kept. The vault only remembers that Firebase was connected.
+ * so nothing secret is kept. The vault only remembers which Google accounts were connected, by
+ * email; several can be, and the pages read with one at a time.
  */
-class FirebaseAccount(vault: Vault, http: Http?, private val access: (suspend (scopes: List<String>, ask: Boolean) -> String?)?) :
+class FirebaseAccount(vault: Vault, http: Http?, private val access: (suspend (scopes: List<String>, ask: Boolean, account: String?) -> String?)?) :
     KeyAccount(vault, Vault.FIREBASE_FILE, http != null && access != null) {
     val client: FirebaseClient? = if (http != null && access != null) FirebaseClient(http) else null
 
-    /** A fresh token, quietly if Google already said yes; with Google's screen when [ask]. */
+    /** The Google account in use, by email; null for one connected before accounts were told apart. */
+    private fun who(): String? = token()?.substringAfter(MARK, "")?.takeIf { it.isNotBlank() }
+
+    private fun scopesFor(who: String?) = if (who == null) listOf(FirebaseClient.SCOPE) else listOf(FirebaseClient.SCOPE, FirebaseClient.EMAIL_SCOPE)
+
+    /** A fresh token for the account in use, quietly if Google already said yes; with Google's screen when [ask]. */
     suspend fun accessToken(ask: Boolean = false): String? {
         val a = access ?: return null
-        return a(listOf(FirebaseClient.SCOPE), false) ?: if (ask) a(listOf(FirebaseClient.SCOPE), true) else null
+        val who = who()
+        return a(scopesFor(who), false, who) ?: if (ask) a(scopesFor(who), true, who) else null
     }
 
-    suspend fun connect(): SignInResult {
+    /** Connects a Google account; with [another], the person picks which of the device's accounts first. */
+    suspend fun connect(another: Boolean = false): SignInResult {
         val c = client ?: return SignInResult.Failed("Firebase isn't available here.")
-        val token = try { accessToken(ask = true) } catch (e: GoogleAppUnknown) { throw e } catch (e: Exception) {
+        val a = access ?: return SignInResult.Failed("Firebase isn't available here.")
+        val scopes = listOf(FirebaseClient.SCOPE, FirebaseClient.EMAIL_SCOPE)
+        val token = try { a(scopes, false, if (another) "" else null) ?: a(scopes, true, if (another) "" else null) } catch (e: GoogleAppUnknown) { throw e } catch (e: Exception) {
             return SignInResult.Failed(e.message ?: "Google sign-in didn't finish.")
         } ?: return SignInResult.Failed("Google sign-in was closed.")
         val projects = try { c.projects(token) } catch (e: FirebaseException) { return SignInResult.Failed(e.message ?: "") }
-        val name = if (projects.size == 1) projects[0].name else "${projects.size} projects"
-        // Only a mark is kept: Google gives a new token each time.
-        keep("google", name.ifBlank { "Google" }, "", "")
+        val email = c.email(token)
+        val count = "${projects.size} project${if (projects.size == 1) "" else "s"}"
+        val name = email.ifBlank { if (projects.size == 1) projects[0].name else count }
+        // Only which account it was is kept: Google gives a new token each time.
+        keep(if (email.isNotBlank()) MARK + email else "google", name.ifBlank { "Google" }, "", count)
         return SignInResult.Done(name)
     }
+
+    companion object { private const val MARK = "google:" }
 }

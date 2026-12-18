@@ -474,13 +474,22 @@ fun ImportLoginsScreen(state: AppState) {
         result = when (val r = LoginImport.read(input)) {
             is LoginImport.Result.Problem -> false to r.message
             is LoginImport.Result.Found -> {
-                val (fresh, skipped) = state.vault.addLoginsListed(r.logins)
-                val added = fresh.size
-                addedIds = fresh.map { it.id }
+                val done = state.vault.importLogins(r.logins)
+                val added = done.added.size
+                val changed = done.updated.size
+                addedIds = (done.added + done.updated).map { it.id }
                 text = ""
                 true to buildString {
-                    append(if (added == 1) "Added 1 login" else "Added $added logins"); append(" from ${r.source}")
-                    if (skipped > 0) append(if (skipped == 1) ". 1 was already here" else ". $skipped were already here")
+                    append(
+                        when {
+                            added == 0 && changed == 0 -> "Nothing new"
+                            changed == 0 -> if (added == 1) "Added 1 login" else "Added $added logins"
+                            added == 0 -> if (changed == 1) "Updated 1 password" else "Updated $changed passwords"
+                            else -> "Added $added, updated $changed"
+                        }
+                    )
+                    append(" from ${r.source}")
+                    if (done.same > 0) append(if (done.same == 1) ". 1 was already here" else ". ${done.same} were already here")
                     // The export holds every password in plain text.
                     append(". Delete the export file now")
                 }

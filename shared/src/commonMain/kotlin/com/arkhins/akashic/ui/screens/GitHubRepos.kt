@@ -185,7 +185,7 @@ internal fun repoDate(iso: String): String? {
 fun GitHubReposScreen(state: AppState) {
     val projects by state.vault.projects.collectAsState()
     val load = rememberRepos(state, releases = true)
-    var filter by remember { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     /** True shows only repos with a release. */
     var released by remember { mutableStateOf(false) }
     /** Null shows every repo, true the private ones, false the public ones. */
@@ -287,7 +287,7 @@ fun GitHubRepoScreen(state: AppState, fullName: String) {
     var releases by remember(fullName) { mutableStateOf<List<GitHubRelease>?>(null) }
     var error by remember(fullName) { mutableStateOf<String?>(null) }
     var round by remember(fullName) { mutableStateOf(0) }
-    var filter by remember(fullName) { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable(fullName) { mutableStateOf("") }
     var adding by remember(fullName) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current

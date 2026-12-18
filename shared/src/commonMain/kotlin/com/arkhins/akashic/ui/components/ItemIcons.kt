@@ -50,6 +50,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -395,20 +396,24 @@ fun IconSheet(state: AppState, current: String, name: String, fallback: ImageVec
     ModalBottomSheet(onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("Icon", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(start = 32.dp, bottom = 12.dp))
-            SettingsRow(Icons.Rounded.Image, if (busy) "Preparing…" else "Upload a picture", "PNG, JPEG, WebP or SVG. Kept small, encrypted with the rest", onClick = {
-                if (busy) return@SettingsRow
-                state.platform.pickPicture { f ->
-                    if (f == null) return@pickPicture
-                    busy = true
-                    error = null
-                    scope.launch {
-                        val png = withContext(Dispatchers.Default) { Images.toIcon(f.bytes)?.takeUnless { blankPicture(it) } }
-                        busy = false
-                        if (png == null) error = "That file isn't a picture this app can read. Try a PNG, JPEG or SVG."
-                        else choose(state.vault.saveIcon(png, f.name).id)
-                    }
+            fun took(f: com.arkhins.akashic.platform.PickedFile?) {
+                if (f == null) return
+                busy = true
+                error = null
+                scope.launch {
+                    val png = withContext(Dispatchers.Default) { Images.toIcon(f.bytes)?.takeUnless { blankPicture(it) } }
+                    busy = false
+                    if (png == null) error = "That file isn't a picture this app can read. Try a PNG, JPEG or SVG."
+                    else choose(state.vault.saveIcon(png, f.name).id)
                 }
-            })
+            }
+            val gallery = state.platform.hasGallery
+            SettingsRow(
+                Icons.Rounded.Image, if (busy) "Preparing…" else if (gallery) "From the gallery" else "Upload a picture",
+                if (gallery) "Kept small, encrypted with the rest" else "PNG, JPEG, WebP or SVG. Kept small, encrypted with the rest",
+                onClick = { if (!busy) state.platform.pickPicture { took(it) } },
+            )
+            if (gallery) SettingsRow(Icons.Rounded.FolderOpen, "From a file", "PNG, JPEG, WebP or SVG", onClick = { if (!busy) state.platform.pickPictureFile { took(it) } })
             error?.let { NoteCard(it, Icons.Rounded.Image, warning = true, modifier = Modifier.padding(horizontal = 24.dp)) }
             SectionLabel("Find a logo")
             var query by remember { mutableStateOf("") }

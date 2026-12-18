@@ -453,7 +453,7 @@ class DatabasesTest {
         assertEquals(KeyState.SignedIn("zz@example.com", "", ""), s.state.value)
         // A scoped token can't say whose it is: the organization names it.
         assertIs<SignInResult.Done>(s.signIn(SUPA_SCOPED))
-        assertEquals(KeyState.SignedIn("ZZ Org", "", ""), s.state.value)
+        assertEquals(KeyState.SignedIn("ZZ Org", "", "", 1), s.state.value)   // a second key is a second account
     }
 
     @Test fun aSupabaseProjectBecomesItsUsualNames() {

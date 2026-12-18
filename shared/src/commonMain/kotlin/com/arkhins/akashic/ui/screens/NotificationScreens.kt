@@ -282,43 +282,45 @@ fun NotificationsScreen(state: AppState) {
             )
         }
 
-        Section("Tell me when")
-        Group {
+        LayerHeader(Icons.Rounded.Notifications, NT, "Tell me when")
+        CfgGrid {
             AlertKind.entries.forEach { k ->
-                row {
-                    FormToggle(k.icon(), k.tint(), k.label, k.name !in s.notifyOff, detail = k.detail) { on ->
+                tile { m ->
+                    CfgTile(k.icon(), k.tint(), k.label, m, line = k.detail, checked = k.name !in s.notifyOff, onToggle = { on ->
                         state.settings.update { it.copy(notifyOff = if (on) it.notifyOff - k.name else (it.notifyOff + k.name).distinct()) }
-                    }
+                    })
                 }
             }
         }
 
         if (state.platform.notify != null) {
             val hourly = state.platform.hourly != null && state.platform.deviceBox != null
-            Section("Outside the app")
-            Group {
-                row {
-                    FormToggle(
-                        Icons.Rounded.NotificationsActive, NT, "Device notifications", s.deviceNotifications,
-                        detail = if (s.deviceNotifications) "Also in the notification shade, hidden on the lock screen" else "Banners inside the app only",
-                    ) { on ->
+            LayerHeader(Icons.Rounded.NotificationsActive, NT, "Outside the app")
+            CfgGrid {
+                tile { m ->
+                    CfgTile(
+                        Icons.Rounded.NotificationsActive, NT, "Device notifications", m, checked = s.deviceNotifications,
+                        line = if (s.deviceNotifications) "Also in the notification shade, hidden on the lock screen" else "Banners inside the app only",
+                        onToggle = { on ->
                         // The hourly check has nothing to show without them: it goes off too.
                         if (!on) scope.launch { if (s.backgroundChecks) state.setHourly(false); state.settings.update { it.copy(deviceNotifications = false) } }
                         else scope.launch {
                             if (state.platform.askToNotify()) state.settings.update { it.copy(deviceNotifications = true) }
                             else state.say(scope, "Allow notifications for Akashic in the device settings")
                         }
-                    }
+                        },
+                    )
                 }
-                if (hourly) row {
-                    FormToggle(
-                        Icons.Rounded.Schedule, NT, "Check every hour", s.backgroundChecks,
-                        detail = when {
+                if (hourly) tile { m ->
+                    CfgTile(
+                        Icons.Rounded.Schedule, NT, "Check every hour", m, checked = s.backgroundChecks,
+                        line = when {
                             !s.backgroundChecks -> "Only while Akashic is open"
                             s.hourlyAt == 0L -> "On · the first check comes within the hour"
                             else -> "On · last checked ${ago(s.hourlyAt)}"
                         },
-                    ) { on -> if (on) askHourly = true else scope.launch { state.setHourly(false) } }
+                        onToggle = { on -> if (on) askHourly = true else scope.launch { state.setHourly(false) } },
+                    )
                 }
             }
             // The device's own switches for working while closed. Read again every second, so back

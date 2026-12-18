@@ -1,6 +1,22 @@
 package com.arkhins.akashic.ui.screens
 
 import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Webhook
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.DirectionsRun
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Apartment
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Cable
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Lock
@@ -80,7 +96,7 @@ import com.arkhins.akashic.dev.knownApi
 import com.arkhins.akashic.dev.family
 import com.arkhins.akashic.dev.siblings
 import com.arkhins.akashic.dev.maskKey
-import com.arkhins.akashic.dev.parseIsoDate
+import com.arkhins.akashic.dev.known
 import com.arkhins.akashic.keystore.Expiry
 import com.arkhins.akashic.keystore.expiryOf
 import com.arkhins.akashic.keystore.formatDate
@@ -143,7 +159,7 @@ fun ApiKeyViewScreen(state: AppState, id: String) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val now = remember { nowMillis() }
-    val known = knownApi(a.service, a.isToken)
+    val known = a.known()
 
     fun copy(label: String, value: String) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -175,6 +191,45 @@ fun ApiKeyViewScreen(state: AppState, id: String) {
                 botError = e.message
                 state.say(state.appScope, e.message ?: "Telegram didn't answer")
             }
+        }
+    }
+
+    // Cloudflare's API tokens: ask Cloudflare about the token, only when tapped.
+    val isCf = known?.service == "Cloudflare" && known?.sort?.asks != false && state.cloudflare.client != null
+    val said = remember(details) { details?.let(com.arkhins.akashic.sync.CloudflareTokens::read) }
+    var cfError by remember(a.key) { mutableStateOf<String?>(null) }
+    val cfBusy = state.isRunning("cf-check:${a.id}")
+    fun checkCf() {
+        val c = state.cloudflare.client ?: return
+        cfError = null
+        state.run("cf-check:${a.id}") {
+            try {
+                state.cloudflare.load()
+                val t = c.look(a.key, com.arkhins.akashic.sync.CloudflareTokens.accountOf(if (known?.sort?.pair == true) "" else a.keyId, a.endpoint), state.cloudflare.token())
+                val raw = com.arkhins.akashic.sync.CloudflareTokens.note(t, c.reach(a.key.trim()), com.arkhins.akashic.dev.isoDate(nowMillis()))
+                // Kept with the token, so it's there offline too; the end Cloudflare gives becomes the token's own.
+                val all = kotlinx.serialization.json.JsonObject(details.orEmpty() + raw)
+                state.vault.saveApiKey(a.copy(details = all.toString(), expiresAt = com.arkhins.akashic.sync.CloudflareTokens.endOf(t.expires)))
+                state.say(state.appScope, "Saved what Cloudflare said about ${t.name.ifBlank { a.title }}")
+            } catch (e: com.arkhins.akashic.sync.CloudflareException) {
+                cfError = e.message
+                state.say(state.appScope, e.message ?: "Cloudflare didn't answer")
+            }
+        }
+    }
+    // The Cloudflare page reads with one token at a time; this makes it this one.
+    val cfSession by state.cloudflare.state.collectAsState()
+    fun browseCf() {
+        cfError = null
+        state.run("cf-use:${a.id}") {
+            state.cloudflare.load()
+            if (state.cloudflare.token() != a.key.trim()) {
+                when (val r = state.cloudflare.signIn(a.key)) {
+                    is com.arkhins.akashic.sync.SignInResult.Failed -> { cfError = r.message; state.say(state.appScope, r.message); return@run }
+                    else -> state.signedOutOf("cloudflare")
+                }
+            }
+            state.push(Screen.Cloudflare)
         }
     }
 
@@ -216,6 +271,7 @@ fun ApiKeyViewScreen(state: AppState, id: String) {
             if (a.secret.isNotBlank()) row {
                 FieldRow(known?.secretLabel ?: "Secret", a.secret, secret = true, shown = "secret" in shown, masked = maskKey(a.secret), onToggle = { toggle("secret") }, icon = Icons.Rounded.Lock, tint = Tint.API) { copy(known?.secretLabel ?: "Secret", a.secret) }
             }
+            if (a.endpoint.isNotBlank()) row { FieldRow(known?.endpointLabel ?: "Endpoint", a.endpoint, mono = true, icon = Icons.Rounded.Language, tint = Tint.API) { copy(known?.endpointLabel ?: "Endpoint", a.endpoint) } }
             insides.forEach { (which, inside) ->
                 row {
                     Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
@@ -231,7 +287,36 @@ fun ApiKeyViewScreen(state: AppState, id: String) {
                 Icons.Rounded.CloudSync, if (botBusy) "Asking…" else if (bot == null) "Check bot" else "Check again",
                 "Asks api.telegram.org about the bot",
             ) { if (!botBusy) checkBot() } else null,
+            if (isCf) QuickAction(
+                Icons.Rounded.CloudSync, if (cfBusy) "Asking…" else if (said == null) "Check token" else "Check again",
+                "Asks api.cloudflare.com if it works, when it ends and what it reaches",
+            ) { if (!cfBusy) checkCf() } else null,
         ), Modifier.padding(top = 4.dp))
+
+        if (isCf) {
+            cfError?.let { SoftNote(it, Tint.DANGER, Icons.Rounded.WarningAmber) }
+            if (said != null && !said.active) SoftNote("Cloudflare says this token is ${said.status}. Nothing can use it as it is.", Tint.DANGER, Icons.Rounded.WarningAmber)
+            Section("On Cloudflare" + (said?.checkedAt?.takeIf { it.isNotBlank() }?.let { " · checked ${repoDate(it) ?: it}" } ?: ""))
+            Group {
+                if (said != null) {
+                    row { FieldRow("Status", said.status.ifBlank { "active" }.replaceFirstChar { it.uppercase() }, icon = Icons.Rounded.CloudSync, tint = if (said.active) Tint.ENV else Tint.DANGER) }
+                    if (said.name.isNotBlank()) row { FieldRow("Name there", said.name, icon = Icons.AutoMirrored.Rounded.Label, tint = Tint.API) { copy("Name", said.name) } }
+                    row { FieldRow("Ends", said.expires.takeIf { it.isNotBlank() }?.let { repoDate(it) ?: it.take(10) } ?: "Never", icon = Icons.Rounded.Event, tint = Tint.API) }
+                    if (said.used.isNotBlank()) row { FieldRow("Last used", repoDate(said.used) ?: said.used.take(10)) }
+                    if (said.issued.isNotBlank()) row { FieldRow("Made", repoDate(said.issued) ?: said.issued.take(10)) }
+                    if (said.scopes.isNotEmpty()) row { FieldRow("May", said.scopes.joinToString(", "), icon = Icons.Rounded.Tune, tint = Tint.API) { copy("Permissions", said.scopes.joinToString(", ")) } }
+                    if (said.reachLine.isNotBlank()) row { FieldRow("Reaches", said.reachLine) }
+                    row { FieldRow("Token ID", said.id, mono = true) { copy("Token ID", said.id) } }
+                }
+                // Its domains, Pages, Workers, buckets and databases, on the Cloudflare page.
+                row {
+                    val mine = (cfSession as? com.arkhins.akashic.sync.KeyState.SignedIn) != null && state.cloudflare.token() == a.key.trim()
+                    LinkRow(Brands.Cloudflare, Tint.CLOUD, "Browse what it reaches", if (mine) "The Cloudflare page reads with this token" else "Domains, Pages, Workers, R2, D1 and KV, read with this token") {
+                        browseCf()
+                    }
+                }
+            }
+        }
 
         if (isBot) {
             val id = com.arkhins.akashic.dev.Telegram.botId(a.key)
@@ -302,30 +387,36 @@ fun ApiKeyEditScreen(state: AppState, id: String?, projectIdArg: String = "", ki
     var secret by remember { mutableStateOf(existing?.secret ?: "") }
     var url by remember { mutableStateOf(existing?.url ?: "") }
     var scopeText by remember { mutableStateOf(existing?.scope ?: "") }
-    var expires by remember { mutableStateOf(existing?.expiresAt?.takeIf { it > 0 }?.let(::isoDate) ?: "") }
+    var sort by remember { mutableStateOf(existing?.sort ?: "") }
+    var endpoint by remember { mutableStateOf(existing?.endpoint ?: "") }
+    var picking by remember { mutableStateOf(false) }
+    var expires by remember { mutableStateOf(com.arkhins.akashic.vault.Dates.field(existing?.expiresAt ?: 0L)) }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var iconId by remember { mutableStateOf(existing?.iconId ?: "") }
     val projectId = existing?.projectId ?: projectIdArg
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
 
-    val known = knownApi(service, token)
-    val expiresAt = if (expires.isBlank()) 0L else parseIsoDate(expires)
+    // The provider as this sort of its credentials has it: an R2 pair's field names aren't an account token's.
+    fun usual() = knownApi(service, token)?.let { it.of(it.sortOf(sort, key)) }
+    val known = usual()
+    val expiresAt = if (expires.isBlank()) 0L else com.arkhins.akashic.vault.Dates.parse(expires)
     val envOk = envName.isBlank() || Regex("[A-Za-z_][A-Za-z0-9_]*").matches(envName.trim())
     val issuer = remember(key) { guessIssuer(key) }
     val inside = remember(key) { Inspect.value(key) }
 
     /** Typing the service fills in what the app knows about it, unless the user changed those fields. */
-    fun onService(v: String) {
-        val old = knownApi(service, token)
-        service = v
-        val k = knownApi(v, token)
+    fun shift(change: () -> Unit) {
+        val old = usual()
+        change()
+        val k = usual()
         if (envName.isBlank() || envName == old?.envName) envName = k?.envName ?: ""
         if (url.isBlank() || url == old?.url) url = k?.url ?: ""
     }
+    fun onService(v: String) = shift { service = v }
 
     // What the .env line is called when nothing was typed: OPENAI_API_KEY, GOOGLE_MAPS_API_KEY.
-    val defaultEnv = knownApi(service, token)?.envName
+    val defaultEnv = known?.envName
         ?: service.trim().uppercase().replace(Regex("[^A-Z0-9]+"), "_").trim('_').takeIf { it.isNotEmpty() }
             ?.let { if (it.first().isDigit()) "_$it" else it }?.plus(if (token) "_TOKEN" else "_API_KEY")
         ?: ""
@@ -350,18 +441,34 @@ fun ApiKeyEditScreen(state: AppState, id: String?, projectIdArg: String = "", ki
             (existing ?: ApiKeyItem(name = "", key = "")).copy(
                 name = name.trim().ifBlank { service.trim() }, service = service.trim(), key = key, envName = envName.trim().ifBlank { defaultEnv }, keyId = keyId, secret = secret,
                 url = url, scope = scopeText.trim(), expiresAt = expiresAt ?: 0, notes = notes.trim(), projectId = projectId, repo = existing?.repo ?: repoArg, iconId = iconId,
+                sort = known?.sort?.id.orEmpty(), endpoint = endpoint.trim(),
                 app = existing?.app?.takeIf { existing.projectId == projectId } ?: state.appFor(projectId, repoArg),
                 kind = if (token) "token" else "key",
             )
         )
+        // A rolled token: where the Cloudflare page was reading with the old value, it reads with the new one.
+        val before = existing?.key?.trim().orEmpty()
+        if (before.isNotEmpty() && before != saved.key.trim() && known?.service == "Cloudflare") state.run("cf-follow:${saved.id}") {
+            state.cloudflare.load()
+            if (state.cloudflare.holds(before)) {
+                val reading = state.cloudflare.token()
+                if (state.cloudflare.signIn(saved.key) is com.arkhins.akashic.sync.SignInResult.Done) {
+                    state.cloudflare.drop(before)
+                    // Another account was the one in use: it still is.
+                    if (reading != null && reading != before) state.cloudflare.useKey(reading)
+                    state.signedOutOf("cloudflare")
+                }
+            }
+        }
         state.pop()
         if (existing == null) state.push(Screen.ApiKeyView(saved.id))
         state.say(scope, "Saved ${saved.title}")
     }
 
+    val pair = known?.sort?.pair == true
     // The rarely needed fields stay folded away unless this key already uses one.
     var more by remember {
-        mutableStateOf(existing != null && listOf(existing.keyId, existing.secret, existing.scope, existing.notes).any { it.isNotBlank() } ||
+        mutableStateOf(existing != null && listOf(existing.keyId, existing.secret, existing.scope, existing.notes, existing.endpoint).any { it.isNotBlank() } ||
             existing?.name?.let { it.isNotBlank() && !it.equals(existing.service, true) } == true || envTip != null || urlTip != null)
     }
     Page(bottomBar = { MainButton("Save", Modifier.fillMaxWidth(), enabled = canSave) { save() } }) {
@@ -373,14 +480,19 @@ fun ApiKeyEditScreen(state: AppState, id: String?, projectIdArg: String = "", ki
                 // Says whose key it is by how it starts, and says so plainly when that isn't the service typed.
                 val typed = known?.service ?: service.trim()
                 // "GitHub fine-grained token", "GitHub classic token", "Stripe live key".
-                val sort = tokenKind(key)?.lowercase()?.plus(" ").orEmpty()
-                if (typed.isBlank() || typed.equals(who, true)) "$who $sort${if (isTok) "token" else "key"}, by how it starts"
+                val tail = if (isTok) "token" else "key"
+                val told = tokenKind(key)?.lowercase()?.let { if (it.endsWith(tail)) it else "$it $tail" } ?: tail
+                if (typed.isBlank() || typed.equals(who, true)) "$who $told, by how it starts"
                 else "Starts like $who's ${if (isTok) "tokens" else "keys"}, not $typed"
             },
             Tint.API,
         ) { HeaderTile(state, iconId, service.ifBlank { name }, Tint.API, Brands.of(service) ?: if (token) Icons.Rounded.Token else Icons.Rounded.VpnKey) { iconId = it } }
         Group {
             row { FormField(Icons.Rounded.Business, Tint.API, "Service", service, ::onService, if (token) "GitHub, npm…" else "OpenAI, Stripe…", capitalize = true) }
+            // A provider with several credentials under one name: which one this is decides the fields below.
+            if (known?.sorts?.isNotEmpty() == true) row {
+                LinkRow(Icons.Rounded.Category, Tint.API, "Kind", known?.sort?.what, known?.sort?.label ?: "Choose") { picking = true }
+            }
             if (siblings.isNotEmpty()) row {
                 FormField(
                     Icons.AutoMirrored.Rounded.Label, Tint.API, "Label", name, { name = it }, "Work, personal, CI…",
@@ -389,21 +501,25 @@ fun ApiKeyEditScreen(state: AppState, id: String?, projectIdArg: String = "", ki
             }
             row {
                 FormSecret(Icons.Rounded.Key, Tint.API, known?.keyLabel ?: if (token) "Token" else "API key", key, { v ->
-                    key = v.trim()
+                    // How it starts can say which sort it is, and with that its variable and page.
+                    shift { key = v.trim() }
                     // Fill in who issued it from how it starts, when the service is still empty.
                     if (service.isBlank()) guessIssuer(key)?.let { onService(knownApi(it.first, token)?.service ?: it.first) }
                     // A classic GitHub token is managed on another page than a fine-grained one.
-                    val usual = knownApi(service, token)?.url.orEmpty()
-                    if (url.isBlank() || url == usual || url == GITHUB_CLASSIC_TOKENS) url = tokenPage(key) ?: usual
+                    val page = usual()?.url.orEmpty()
+                    if (url.isBlank() || url == page || url == GITHUB_CLASSIC_TOKENS) url = tokenPage(key) ?: page
                 })
             }
+            // What comes as several values at once (an R2 token's S3 pair and endpoint) is asked for here, not under More.
+            if (pair) {
+                known?.keyIdLabel?.let { l -> row { FormField(Icons.Rounded.Badge, Tint.API, l, keyId, { keyId = it.trim() }, mono = true) } }
+                known?.secretLabel?.let { l -> row { FormSecret(Icons.Rounded.Lock, Tint.API, l, secret, { secret = it.trim() }) } }
+                known?.endpointLabel?.let { l -> row { FormField(Icons.Rounded.Language, Tint.API, l, endpoint, { endpoint = it.trim() }, known?.endpointHint.orEmpty(), keyboardType = KeyboardType.Uri, mono = true) } }
+            }
             if (inside != null) row { Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)) { InspectionBlock(inside, Tint.API, shown = false) { _, _ -> } } }
-            row {
-                FormField(
-                    Icons.Rounded.Event, Tint.API, expiresAt?.takeIf { it > 0 }?.let { "Expires · ${formatDate(it)}" } ?: "Expires", expires, { expires = it.trim() }, "2027-03-31, or empty",
-                    error = if (expiresAt == null) "Use year-month-day, like 2027-03-31" else null, keyboardType = KeyboardType.Number,
-                    trailing = { com.arkhins.akashic.ui.components.DatePickButton(expiresAt ?: 0L, Tint.API, "expiry date") { expires = isoDate(it) } },
-                )
+            // What never runs out (a global key, a Turnstile secret) has no date to ask for.
+            if (known?.sort?.expires != false || expires.isNotBlank()) row {
+                FormDate(Icons.Rounded.Event, Tint.API, "Expires", expires) { expires = it }
             }
         }
         if (sameKey != null) SoftNote("This ${if (token) "token" else "key"} is already saved as ${sameKey.title}", Tint.API, Icons.Rounded.WarningAmber)
@@ -431,13 +547,50 @@ fun ApiKeyEditScreen(state: AppState, id: String?, projectIdArg: String = "", ki
                 )
             }
             // A provider with one key per item (Anthropic, OpenAI) has no ID or second secret to fill in.
-            if (known?.hasExtras != false || keyId.isNotBlank()) row { FormField(Icons.Rounded.Badge, Tint.API, known?.keyIdLabel ?: "Key or client ID", keyId, { keyId = it.trim() }, mono = true) }
-            if (known?.hasExtras != false || secret.isNotBlank()) row { FormSecret(Icons.Rounded.Lock, Tint.API, known?.secretLabel ?: "Second secret", secret, { secret = it.trim() }) }
+            if ((!pair || known?.keyIdLabel == null) && (known?.hasExtras != false && (known?.sort == null || known?.keyIdLabel != null) || keyId.isNotBlank()))
+                row { FormField(Icons.Rounded.Badge, Tint.API, known?.keyIdLabel ?: "Key or client ID", keyId, { keyId = it.trim() }, mono = true) }
+            if ((!pair || known?.secretLabel == null) && (known?.hasExtras != false && (known?.sort == null || known?.secretLabel != null) || secret.isNotBlank()))
+                row { FormSecret(Icons.Rounded.Lock, Tint.API, known?.secretLabel ?: "Second secret", secret, { secret = it.trim() }) }
+            if ((!pair || known?.endpointLabel == null) && (known?.endpointLabel != null || endpoint.isNotBlank()))
+                row { FormField(Icons.Rounded.Language, Tint.API, known?.endpointLabel ?: "Endpoint", endpoint, { endpoint = it.trim() }, known?.endpointHint.orEmpty(), keyboardType = KeyboardType.Uri, mono = true) }
             row { FormField(Icons.Rounded.Language, Tint.API, "Dashboard link", url, { url = it.trim() }, known?.url ?: "", keyboardType = KeyboardType.Uri) }
             if (urlTip != null) row { TipChip("Use $family's keys page") { url = urlTip } }
             row { FormField(Icons.AutoMirrored.Rounded.Notes, Tint.NEUTRAL, "Notes", notes, { notes = it }, singleLine = false) }
         }
     }
+    if (picking) {
+        val sorts = known?.sorts.orEmpty()
+        com.arkhins.akashic.ui.components.KitSheet("Which $family ${if (token) "token" else "key"}", Tint.API, Icons.Rounded.Category, { picking = false }) { close ->
+            com.arkhins.akashic.ui.components.TileGrid(sorts.map { s ->
+                com.arkhins.akashic.ui.components.GridTile(sortIcon(s.id), if (s.id == known?.sort?.id) Tint.API else Tint.NEUTRAL, s.label, s.what) { close { shift { sort = s.id } } }
+            }, Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp))
+        }
+    }
+}
+
+/** A picture for each sort of credential a provider hands out. */
+private fun sortIcon(id: String): androidx.compose.ui.graphics.vector.ImageVector = when (id) {
+    "user", "personal", "oauth" -> Icons.Rounded.Person
+    "account", "org" -> Icons.Rounded.Apartment
+    "r2" -> Icons.Rounded.Storage
+    "global", "publishable", "anon" -> Icons.Rounded.Public
+    "origin", "jwt" -> Icons.Rounded.VerifiedUser
+    "tunnel" -> Icons.Rounded.Cable
+    "access" -> Icons.Rounded.Badge
+    "turnstile", "admin" -> Icons.Rounded.Security
+    "stream" -> Icons.Rounded.PlayCircle
+    "images" -> Icons.Rounded.Image
+    "secret", "service_role", "restricted" -> Icons.Rounded.Lock
+    "project" -> Icons.Rounded.Folder
+    "service" -> Icons.Rounded.SmartToy
+    "webhook" -> Icons.Rounded.Webhook
+    "deploy" -> Icons.Rounded.RocketLaunch
+    "runner" -> Icons.Rounded.DirectionsRun
+    "trigger" -> Icons.Rounded.Bolt
+    "fine" -> Icons.Rounded.Tune
+    "read" -> Icons.Rounded.Visibility
+    "write" -> Icons.Rounded.Edit
+    else -> Icons.Rounded.Key
 }
 
 /** A one-tap fix under a form field: "Use ANTHROPIC_API_KEY". */

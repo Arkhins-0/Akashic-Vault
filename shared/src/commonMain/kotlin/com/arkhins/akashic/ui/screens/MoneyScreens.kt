@@ -1,5 +1,8 @@
 package com.arkhins.akashic.ui.screens
 
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -11,6 +14,8 @@ import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Flip
+import com.arkhins.akashic.ui.components.growIn
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Schedule
@@ -447,23 +452,60 @@ private fun SortChip(sort: CardSort, onPick: (CardSort) -> Unit) {
 }
 
 /**
- * The cards stacked as in a wallet, each showing its top edge: bank, kinds. The one at the front
- * shows whole; a tap on another brings it out, a tap on the front one opens its page.
+ * The cards stacked as in a wallet. Scrolling inside the stack opens one card at a time; the others stay as
+ * strips above and below it, and the page above stays where it is. A tap on a strip opens that card, a tap
+ * on the open card opens its page.
  */
 @Composable
 private fun CardWallet(state: AppState, cards: List<CardItem>, now: Long) {
-    var frontId by remember { mutableStateOf<String?>(null) }
-    val front = cards.firstOrNull { it.id == frontId } ?: cards.first()
-    val order = cards.filter { it.id != front.id } + front
+    val n = cards.size
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    // Which card is open, as a number: 1.5 is half way from the second card to the third.
+    var pos by remember(cards.map { it.id }) { mutableStateOf(0f) }
+    val last = (n - 1).toFloat()
+    val stepPx = with(density) { 150.dp.toPx() }
+    val scroll = androidx.compose.foundation.gestures.rememberScrollableState { d ->
+        val old = pos
+        pos = (pos - d / stepPx).coerceIn(0f, last)
+        (old - pos) * stepPx
+    }
+    var settledAt by remember { mutableStateOf(0) }
+    // When the finger lets go, the nearest card opens fully.
+    LaunchedEffect(scroll.isScrollInProgress) {
+        if (!scroll.isScrollInProgress) {
+            val target = kotlin.math.round(pos)
+            androidx.compose.animation.core.animate(pos, target) { v, _ -> pos = v }
+            if (target.toInt() != settledAt) { settledAt = target.toInt(); haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+        }
+    }
+    val front = cards[kotlin.math.round(pos).toInt().coerceIn(0, n - 1)]
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), contentAlignment = Alignment.TopCenter) {
         val w = if (maxWidth < 420.dp) maxWidth else 420.dp
         val band = 56.dp
-        Box(Modifier.width(w).height(band * (order.size - 1) + w / 1.586f)) {
-            order.forEachIndexed { i, c ->
-                CardFace(state, c, Modifier.offset(y = band * i), now = now) {
-                    if (c.id == front.id) state.push(Screen.CardView(c.id)) else frontId = c.id
+        val h = w / 1.586f
+        val total = band * (n - 1) + h
+        // The stack takes what's left of the screen under the page's top, so only the cards move.
+        val screen = with(density) { window.containerSize.height.toDp() }
+        val view = minOf(total, maxOf(screen - 470.dp, h + band * 2))
+        val bandPx = with(density) { band.toPx() }
+        val hPx = with(density) { h.toPx() }
+        val shift = with(density) { (total - view).toPx() } * (if (n > 1) pos / last else 0f)
+        Box(
+            Modifier.width(w).height(view).clipToBounds()
+                .scrollable(scroll, androidx.compose.foundation.gestures.Orientation.Vertical),
+        ) {
+            var y = 0f
+            cards.forEachIndexed { i, c ->
+                val open = (1f - kotlin.math.abs(pos - i)).coerceIn(0f, 1f)
+                val top = y - shift
+                CardFace(state, c, Modifier.offset { androidx.compose.ui.unit.IntOffset(0, top.toInt()) }, now = now) {
+                    if (kotlin.math.abs(pos - i) < 0.5f) state.push(Screen.CardView(c.id))
+                    else scope.launch { androidx.compose.animation.core.animate(pos, i.toFloat()) { v, _ -> pos = v } }
                 }
+                y += bandPx + (hPx - bandPx) * open
             }
         }
     }
@@ -539,6 +581,44 @@ internal fun LazyListScope.bankList(state: AppState, query: String, rows: Boolea
 
 // ---- a card's page ----
 
+/** A small round button laid over a card: turn it over, show its grid. */
+@Composable
+private fun CardRound(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Box(
+        modifier.size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f))
+            .clickable(onClickLabel = label) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, Modifier.size(20.dp), tint = Color.White) }
+}
+
+/** One fact of a card as a square: its symbol, an eye when it is secret (dots until shown), the value and its name. A tap copies it. */
+@Composable
+private fun CardTile(icon: ImageVector, title: String, value: String, mask: String?, shown: Boolean, onToggle: (() -> Unit)?, modifier: Modifier, onCopy: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Column(
+        modifier.growIn().clip(RoundedCornerShape(20.dp)).background(cardColor())
+            .clickable(onClickLabel = "Copy $title") { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onCopy() }
+            .padding(12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TintTile(icon, Tint.CARD, 38.dp)
+            Spacer(Modifier.weight(1f))
+            if (onToggle != null) Box(
+                Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = if (shown) "Hide $title" else "Show $title") { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggle() },
+                contentAlignment = Alignment.Center,
+            ) { Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (mask != null && !shown) mask else value,
+            style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold), color = Tint.CARD.ink, maxLines = 1,
+        )
+        Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+
 @Composable
 fun CardViewScreen(state: AppState, id: String) {
     val cards by state.vault.cards.collectAsState()
@@ -548,6 +628,7 @@ fun CardViewScreen(state: AppState, id: String) {
     var showCvv by remember { mutableStateOf(false) }
     var showPin by remember { mutableStateOf(false) }
     var showGrid by remember { mutableStateOf(false) }
+    var flipped by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -564,9 +645,21 @@ fun CardViewScreen(state: AppState, id: String) {
             ToolbarAction(Icons.Rounded.Edit, "Edit card") { state.push(Screen.CardEdit(id)) }
             ToolbarAction(Icons.Rounded.DeleteOutline, "Delete card", danger = true) { confirmDelete = true }
         }
-        // The card itself is the header. A tap shows or hides its number.
-        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
-            CardFace(state, card, shown = showNumber, now = now, onClick = if (card.number.isNotEmpty()) ({ showNumber = !showNumber }) else null)
+        // The card itself is the header. A tap shows or hides its number. A card with a grid can be turned over to its back.
+        if (card.hasGrid) LaunchedEffect(showGrid) { if (showGrid) { kotlinx.coroutines.delay(30_000); showGrid = false } }
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
+                if (flipped && card.hasGrid) {
+                    CardBack(state, card, showGrid)
+                    Row(Modifier.align(Alignment.TopEnd).padding(top = 22.dp, end = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CardRound(if (showGrid) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showGrid) "Hide the grid" else "Show the grid") { showGrid = !showGrid }
+                        CardRound(Icons.Rounded.Flip, "Turn the card over") { flipped = false; showGrid = false }
+                    }
+                } else {
+                    CardFace(state, card, shown = showNumber, now = now, onClick = if (card.number.isNotEmpty()) ({ showNumber = !showNumber }) else null)
+                    if (card.hasGrid) CardRound(Icons.Rounded.Flip, "Turn the card over", Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)) { flipped = true }
+                }
+            }
         }
         // Each kind it is, and its scheme, as tags.
         ChipRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
@@ -580,7 +673,7 @@ fun CardViewScreen(state: AppState, id: String) {
                 left == 1 -> SoftNote("This card expires next month.", Tint.API, Icons.Rounded.WarningAmber)
             }
         }
-        Section("On the card")
+        Spacer(Modifier.height(4.dp))
         Group {
             if (card.number.isNotEmpty()) row {
                 FieldRow(
@@ -589,29 +682,23 @@ fun CardViewScreen(state: AppState, id: String) {
                 ) { copy("Card number", card.number) }
             }
             if (card.holder.isNotEmpty()) row { FieldRow("Name on card", card.holder, icon = Icons.Rounded.Person, tint = Tint.CARD) { copy("Name", card.holder) } }
-            if (card.validFrom.isNotEmpty()) row { FieldRow("Valid from", card.validFrom, mono = true, icon = Icons.Rounded.EventAvailable, tint = Tint.CARD) { copy("Valid from", card.validFrom) } }
-            if (card.expiry.isNotEmpty()) row { FieldRow("Valid thru", card.expiry, mono = true, icon = Icons.Rounded.Event, tint = Tint.CARD) { copy("Expiry", card.expiry) } }
-            if (card.cvv.isNotEmpty()) row {
-                FieldRow("CVV", card.cvv, secret = true, shown = showCvv, masked = "•••", onToggle = { showCvv = !showCvv }, icon = Icons.Rounded.Lock, tint = Tint.CARD) { copy("CVV", card.cvv) }
-            }
-            if (card.pin.isNotEmpty()) row {
-                FieldRow("PIN", card.pin, secret = true, shown = showPin, masked = "••••", onToggle = { showPin = !showPin }, icon = Icons.Rounded.Pin, tint = Tint.CARD) { copy("PIN", card.pin) }
+        }
+        // CVV and PIN stay dots until the eye; the dates are plain.
+        val tiles = listOfNotNull<@Composable (Modifier) -> Unit>(
+            if (card.cvv.isNotEmpty()) ({ m -> CardTile(Icons.Rounded.Lock, "CVV", card.cvv, "•••", showCvv, { showCvv = !showCvv }, m) { copy("CVV", card.cvv) } }) else null,
+            if (card.pin.isNotEmpty()) ({ m -> CardTile(Icons.Rounded.Pin, "PIN", card.pin, "••••", showPin, { showPin = !showPin }, m) { copy("PIN", card.pin) } }) else null,
+            if (card.validFrom.isNotEmpty()) ({ m -> CardTile(Icons.Rounded.EventAvailable, "Valid from", card.validFrom, null, true, null, m) { copy("Valid from", card.validFrom) } }) else null,
+            if (card.expiry.isNotEmpty()) ({ m -> CardTile(Icons.Rounded.Event, "Valid thru", card.expiry, null, true, null, m) { copy("Expiry", card.expiry) } }) else null,
+        )
+        if (tiles.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            tiles.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { t -> t(Modifier.weight(1f)) }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
             }
         }
-        Section("About")
-        Group {
-            if (card.bank.isNotEmpty()) row { FieldRow("Bank or issuer", card.bank, icon = Icons.Rounded.AccountBalance, tint = Tint.BANK) }
-            row { FieldRow("Type", listOfNotNull(card.kindLabel, card.scheme?.label).joinToString(" · "), icon = Icons.Rounded.KindIcon, tint = Tint.NEUTRAL) }
-            if (card.contact.isNotEmpty()) row { FieldRow("If lost, call", card.contact, icon = Icons.Rounded.Call, tint = Tint.DANGER) { copy("Number", card.contact) } }
-        }
-        if (card.hasGrid) {
-            // The grid is a secret: dots until the eye, and hidden again on its own.
-            LaunchedEffect(showGrid) { if (showGrid) { kotlinx.coroutines.delay(30_000); showGrid = false } }
-            Section("Grid · A to P, on the back") {
-                SectionAction(if (showGrid) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showGrid) "Hide the grid" else "Show the grid", Tint.CARD) { showGrid = !showGrid }
-            }
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { CardBack(state, card, showGrid) }
-        }
+        if (card.contact.isNotEmpty()) Group { row { FieldRow("If lost, call", card.contact, icon = Icons.Rounded.Call, tint = Tint.DANGER) { copy("Number", card.contact) } } }
         if (card.notes.isNotEmpty()) { Section("Notes"); NotesCard(card.notes) }
     }
 

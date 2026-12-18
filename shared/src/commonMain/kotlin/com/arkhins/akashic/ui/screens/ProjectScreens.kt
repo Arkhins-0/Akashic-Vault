@@ -1,5 +1,9 @@
 package com.arkhins.akashic.ui.screens
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import com.arkhins.akashic.ui.components.BentoWide
+import com.arkhins.akashic.ui.components.BentoGroup
+import com.arkhins.akashic.ui.components.Bento
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Apps
@@ -21,6 +25,7 @@ import com.arkhins.akashic.dev.Service
 import androidx.compose.runtime.mutableStateListOf
 import com.arkhins.akashic.vault.allRepos
 import com.arkhins.akashic.vault.withRepos
+import com.arkhins.akashic.vault.sourceFiles
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.Close
 import com.arkhins.akashic.ui.components.Brands
@@ -147,6 +152,7 @@ fun ProjectViewScreen(state: AppState, id: String) {
     }
     val sharedCloud = remember(tree, linked) { ProjectTrees.withVercel(tree.shared.cloud, tree.sharedVercel(linked)) }
     var newApp by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf("") }
     // Adding from the project page files into the project as a whole, not an app.
     LaunchedEffect(id) { state.addingTo = null }
     val total = tree.sets.size + tree.keystores.size + tree.apiKeys.size
@@ -162,16 +168,52 @@ fun ProjectViewScreen(state: AppState, id: String) {
         DetailHeader("Project", p.name, when (tree.apps.size) { 0 -> "No apps yet"; 1 -> tree.apps[0].name; else -> "${tree.apps.size} apps" }, Tint.PROJECT) {
             HeaderTile(state, p.iconId, p.name, Tint.PROJECT, Icons.Rounded.Folder)
         }
-        StatTiles(listOf(
-            Stat(Icons.Rounded.Apps, Tint.PROJECT, tree.apps.size.toString(), if (tree.apps.size == 1) "App" else "Apps"),
-            Stat(Icons.Rounded.Cloud, Tint.CLOUD, tree.sets.size.toString(), if (tree.sets.size == 1) "Config" else "Configs"),
-            Stat(Icons.Rounded.VerifiedUser, Tint.KEYSTORE, tree.keystores.size.toString(), if (tree.keystores.size == 1) "Keystore" else "Keystores"),
-            Stat(Icons.Rounded.Key, Tint.API, tree.apiKeys.size.toString(), if (tree.apiKeys.size == 1) "Key" else "Keys"),
+        // The project at a glance: its apps big, what they hold beside them.
+        val look = remember(p, tree.sets) { keyGrids(KeyMap.forProject(p, tree.sets), tree.sets).sumOf { (_, g) -> g.rows.count(g::needsLook) } }
+        val values = tree.sets.sumOf { it.entries.size }
+        BentoGroup(listOf(
+            Bento(
+                Icons.Rounded.Apps, Tint.PROJECT, if (tree.apps.size == 1) "App" else "Apps", "${tree.apps.size}",
+                line = if (tree.apps.isEmpty()) "Add one for each site, API or mobile app" else null,
+                dots = tree.apps.take(3).map { a -> Tint.PROJECT to listOfNotNull(a.name, a.repo.substringAfter('/').takeIf { it.isNotBlank() && !it.equals(a.name, true) }).joinToString(" · ") } +
+                    if (tree.apps.size > 3) listOf(Tint.NEUTRAL to "${tree.apps.size - 3} more") else emptyList(),
+            ) { when (tree.apps.size) { 0 -> newApp = true; 1 -> state.push(Screen.RepoView(id, tree.apps[0].id)); else -> sheet = "apps" } },
+            Bento(
+                Service.ENV.icon(), if (look > 0) Tint.DANGER else Tint.ENV, if (tree.sets.size == 1) "Value set" else "Value sets", "${tree.sets.size}",
+                line = when { tree.sets.isEmpty() -> "None yet"; look == 0 -> "$values values · all in line"; look == 1 -> "1 needs a look"; else -> "$look need a look" },
+            ) { if (tree.sets.isEmpty()) showAdd = true else state.push(Screen.KeyMapView(tree.sets.map { it.id }, p.name, p.id)) },
+            Bento(Icons.Rounded.Key, Tint.API, if (tree.apiKeys.size == 1) "API key" else "API keys", "${tree.apiKeys.size}") {
+                when (tree.apiKeys.size) { 0 -> showAdd = true; 1 -> state.push(Screen.ApiKeyView(tree.apiKeys[0].id)); else -> sheet = "keys" }
+            },
+            Bento(Icons.Rounded.VerifiedUser, Tint.KEYSTORE, if (tree.keystores.size == 1) "Keystore" else "Keystores", "${tree.keystores.size}") {
+                when (tree.keystores.size) { 0 -> showAdd = true; 1 -> state.push(Screen.KeystoreView(tree.keystores[0].id)); else -> sheet = "keystores" }
+            },
         ))
 
-        LayerHeader(Icons.Rounded.Apps, Tint.PROJECT, "Apps", "each site, API or mobile app") { SectionAction(Icons.Rounded.Add, "Add an app", Tint.PROJECT) { newApp = true } }
-        tree.apps.forEach { node -> AppCard(state, id, node, tree.vercelFor(node, linked)) }
-        if (tree.apps.isEmpty()) SoftNote("No apps yet. Add one for each site, API or mobile app.", Tint.PROJECT, Icons.Rounded.Apps)
+        // Where each app lives: one tile per service, two to a row; a tap opens the app with all of it.
+        val places = remember(tree, linked) {
+            tree.apps.flatMap { a ->
+                (if (a.actions.isNotEmpty()) listOf(Place(a.id, Service.GITHUB, "GitHub", a.repo, a.actions.sumOf { it.entries.size })) else emptyList()) +
+                    ProjectTrees.withVercel(a.hosting, tree.vercelFor(a, linked)).map { h -> Place(a.id, h.service, h.label.ifBlank { h.service.label }, h.name, h.sets.sumOf { it.entries.size }) }
+            }
+        }
+        LayerHeader(Icons.Rounded.Cloud, Tint.CLOUD, "Where it lives") { SectionAction(Icons.Rounded.Add, "Add an app", Tint.PROJECT) { newApp = true } }
+        if (places.isEmpty()) SoftNote(if (tree.apps.isEmpty()) "No apps yet." else "Nothing connected yet. Open an app to add its hosting.", Tint.NEUTRAL, Icons.Rounded.Apps)
+        places.chunked(2).forEach { pair ->
+            androidx.compose.foundation.layout.Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            ) {
+                pair.forEach { pl ->
+                    BentoWide(Bento(
+                        pl.service.icon(), pl.service.tint, pl.title, line = pl.name.ifBlank { "No name" },
+                        chip = Tint.NEUTRAL to "${pl.values} ${if (pl.values == 1) "value" else "values"}",
+                        picture = if (pl.service == Service.VERCEL) ({ d -> TintTile(Brands.Vercel, Tint.CLOUD, d) }) else if (pl.service == Service.GITHUB) ({ d -> TintTile(Brands.GitHub, Tint.CLOUD, d) }) else null,
+                    ) { state.push(Screen.RepoView(id, pl.app)) }, Modifier.weight(1f).fillMaxHeight())
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
         VercelSuggestions(state, p, live.filter { v ->
             !p.hasVercel(v.name) && p.allRepos.any { it.equals(v.repo, true) } &&
                 tree.sets.none { it.serviceKind == Service.VERCEL && it.project.equals(v.name, true) }
@@ -185,13 +227,23 @@ fun ProjectViewScreen(state: AppState, id: String) {
         shared.apiKeys.forEach { a -> ApiKeyCard(state, a, now) }
         shared.keystores.forEach { ks -> KeystoreCard(state, ks, now) }
 
-        if (tree.sets.isNotEmpty()) KeyMapLink(state, remember(p, tree.sets) { KeyMap.forProject(p, tree.sets) }, tree.sets, p.name, p.id)
 
         if (p.notes.isNotEmpty()) { Section("Notes"); NotesCard(p.notes) }
         Spacer(Modifier.height(24.dp))
     }
 
     if (showAdd) AddDevSheet(state, projectId = id) { showAdd = false }
+    when (sheet) {
+        "apps" -> KitSheet("Apps", Tint.PROJECT, Icons.Rounded.Apps, { sheet = "" }) { close ->
+            tree.apps.forEach { node -> AppCard(state, id, node, tree.vercelFor(node, linked)) }
+        }
+        "keys" -> KitSheet("API keys", Tint.API, Icons.Rounded.Key, { sheet = "" }) { _ ->
+            tree.apiKeys.forEach { a -> ApiKeyCard(state, a, now) }
+        }
+        "keystores" -> KitSheet("Keystores", Tint.KEYSTORE, Icons.Rounded.VerifiedUser, { sheet = "" }) { _ ->
+            tree.keystores.forEach { ks -> KeystoreCard(state, ks, now) }
+        }
+    }
     if (newApp) AppEditSheet(state, p, null, tree, live.filter { v -> p.allRepos.any { it.equals(v.repo, true) } || p.hasVercel(v.name) }.map { it.name }) { newApp = false }
     if (showLink) LinkExistingSheet(state, p) { showLink = false }
     if (confirmDelete) {
@@ -201,6 +253,7 @@ fun ProjectViewScreen(state: AppState, id: String) {
             onCancel = { confirmDelete = false },
         ) {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            state.dropCloudFiles(p.sourceFiles())
             state.vault.deleteProject(id)
             confirmDelete = false
             state.pop()
@@ -312,3 +365,6 @@ fun ProjectEditScreen(state: AppState, id: String?) {
         }
     }
 }
+
+/** One service an app lives on, as a tile on the project page. */
+private class Place(val app: String, val service: Service, val title: String, val name: String, val values: Int)

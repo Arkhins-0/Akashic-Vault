@@ -21,6 +21,8 @@ object DesktopHttp : Http {
 
     override suspend fun bytes(url: String, max: Int): ByteArray? = JvmHttp.bytes(url, max)
 
+    override suspend fun exchange(url: String, body: ByteArray?, headers: Map<String, String>): BytesReply = JvmHttp.exchange(url, body, headers)
+
     override suspend fun request(method: String, url: String, body: String?, headers: Map<String, String>, contentType: String): HttpResponse {
         require(url.startsWith("https://")) { "HTTPS only" }
         val b = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20))

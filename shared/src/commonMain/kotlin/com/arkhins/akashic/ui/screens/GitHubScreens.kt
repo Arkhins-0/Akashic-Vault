@@ -1,6 +1,8 @@
 package com.arkhins.akashic.ui.screens
 
 import com.arkhins.akashic.ui.components.growIn
+import com.arkhins.akashic.ui.components.Bento
+import com.arkhins.akashic.ui.components.BentoGroup
 import com.arkhins.akashic.ui.components.sinkAway
 import com.arkhins.akashic.ui.components.SkeletonRows
 import com.arkhins.akashic.ui.components.RefreshAction
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.SwitchAccount
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -144,6 +147,7 @@ fun ConnectedServices(state: AppState) {
         row { SupabaseLinkRow(state) }
         row { CloudflareLinkRow(state) }
         row { NetlifyLinkRow(state) }
+        row { AwsLinkRow(state) }
         row { FirebaseLinkRow(state) }
     }
 }
@@ -328,6 +332,7 @@ private fun GitHubTokenSheet(state: AppState, onDismiss: () -> Unit) {
 @Composable
 private fun GitHubSignedIn(state: AppState, g: GitHubState.SignedIn) {
     var confirmSignOut by remember { mutableStateOf(false) }
+    var accountsOpen by remember { mutableStateOf(false) }
     var tokenSheet by remember { mutableStateOf(false) }
     val how = state.github.signedInWith()
     val uri = LocalUriHandler.current
@@ -339,7 +344,7 @@ private fun GitHubSignedIn(state: AppState, g: GitHubState.SignedIn) {
         // The same shape as the Vercel page: who is signed in, then what the account holds.
         TopBar({ state.pop() }) {
             RefreshAction { load.reload() }
-            ToolbarAction(Icons.AutoMirrored.Rounded.Logout, "Sign out") { confirmSignOut = true }
+            ToolbarAction(Icons.Rounded.SwitchAccount, "Accounts") { accountsOpen = true }
         }
         DetailHeader("GitHub", g.name.ifBlank { g.login }, if (g.name.isNotBlank()) "@${g.login}" else null, GH) { TintTile(Brands.GitHub, GH, 84.dp) }
         ChipRow(FormPadding.padding(bottom = 8.dp)) {
@@ -365,35 +370,37 @@ private fun GitHubSignedIn(state: AppState, g: GitHubState.SignedIn) {
         }
         val repos = load.repos
         val holders = remember(projects) { repoHolders(projects) }
+        val mine = repos?.filter { holders[it.fullName.lowercase()].orEmpty().isNotEmpty() }.orEmpty()
         when {
             load.error != null -> SoftNote(load.error!!, Tint.DANGER, Icons.Rounded.WarningAmber)
             repos == null -> SkeletonRows()
-            else -> {
-                val mine = repos.filter { holders[it.fullName.lowercase()].orEmpty().isNotEmpty() }
-                StatTiles(listOf(
-                    Stat(Brands.GitHub, GH, "${repos.size}", if (repos.size == 1) "Repo" else "Repos"),
-                    Stat(Icons.Rounded.Folder, Tint.PROJECT, "${mine.size}", "In projects"),
-                    Stat(Icons.Rounded.Lock, Tint.API, "${repos.count { it.private }}", "Private"),
-                ))
-                LayerHeader(Brands.GitHub, GH, "Repos", "in your projects") {
-                    SectionAction(Icons.Rounded.CreateNewFolder, "Import repos into a project", GH) { state.push(Screen.GitHubImport) }
-                }
-                if (mine.isEmpty()) SoftNote("None of these repos is in a project yet. The folder button imports them.", Tint.NEUTRAL, Icons.Rounded.Info)
-                Group {
-                    mine.forEach { r -> row { RepoRow(r, holders[r.fullName.lowercase()].orEmpty()) { state.push(Screen.GitHubRepoView(r.fullName)) } } }
-                    row { LinkRow(Brands.GitHub, GH, "All repos", "Every repo this sign-in can see", value = "${repos.size}") { state.push(Screen.GitHubRepos) } }
-                }
-            }
+            else -> BentoGroup(listOf(
+                Bento(
+                    Icons.Rounded.Folder, Tint.PROJECT, if (repos.size == 1) "Repo" else "Repos", "${repos.size}",
+                    dots = (mine.ifEmpty { repos }).take(3).map { Tint.PROJECT to it.fullName },
+                ) { state.push(Screen.GitHubRepos) },
+                Bento(Icons.Rounded.CreateNewFolder, Tint.ENV, "In projects", "${mine.size}", line = "Import repos") { state.push(Screen.GitHubImport) },
+                Bento(Icons.Rounded.Lock, Tint.API, "Private", "${repos.count { it.private }}") { state.push(Screen.GitHubRepos) },
+            ))
         }
-        LayerHeader(Icons.Rounded.Key, GH, "Account")
-        Group {
-            row { LinkRow(Icons.Rounded.Key, GH, "SSH and signing keys", "Checked against the keys in the vault") { state.push(Screen.GitHubKeys) } }
+        LayerHeader(Icons.Rounded.Key, Tint.API, "Access")
+        BentoGroup(listOf(Bento(Icons.Rounded.Key, Tint.KEYSTORE, "SSH and signing keys", line = "Checked against the vault") { state.push(Screen.GitHubKeys) }))
+        if (repos != null && load.error == null) {
+            LayerHeader(Brands.GitHub, GH, "Repos", "in your projects") {
+                SectionAction(Icons.Rounded.CreateNewFolder, "Import repos into a project", GH) { state.push(Screen.GitHubImport) }
+            }
+            if (mine.isEmpty()) SoftNote("None of these repos is in a project yet. The folder button imports them.", Tint.NEUTRAL, Icons.Rounded.Info)
+            Group {
+                mine.forEach { r -> row { RepoRow(r, holders[r.fullName.lowercase()].orEmpty()) { state.push(Screen.GitHubRepoView(r.fullName)) } } }
+                row { LinkRow(Brands.GitHub, GH, "All repos", "Every repo this sign-in can see", value = "${repos.size}") { state.push(Screen.GitHubRepos) } }
+            }
         }
     }
     if (tokenSheet) GitHubTokenSheet(state) { tokenSheet = false }
+    if (accountsOpen) KeyAccountsSheet(state, state.github, "GitHub", Brands.GitHub, GH, "Token", "github", { accountsOpen = false }, { state.github.signInWithToken(it) }, { confirmSignOut = true }) { load.reload() }
     if (confirmSignOut) {
         ConfirmSheet(
-            "Sign out of GitHub?",
+            "Sign out of ${g.login}?",
             when (how) {
                 "cli" -> "The sign-in is removed from this device. The GitHub CLI stays signed in."
                 "token" -> "The token is removed from this device. It still works until you delete it on github.com."
@@ -423,7 +430,7 @@ fun GitHubImportScreen(state: AppState) {
     val load = rememberRepos(state)
     val repos = load.repos
     val error = load.error
-    var filter by remember { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     /** Null shows every repo, true the private ones, false the public ones. */
     var onlyPrivate by remember { mutableStateOf<Boolean?>(null) }
     var byName by remember { mutableStateOf(false) }
@@ -555,7 +562,7 @@ internal fun ImportTargetSheet(
 ) {
     var target by remember { mutableStateOf(if (picked.size == 1 || projects.isEmpty()) Target.NEW else Target.EACH) }
     var name by remember { mutableStateOf(if (picked.size == 1) list.firstOrNull { it.fullName == picked[0] }?.name ?: picked[0].substringAfter('/') else "") }
-    var search by remember { mutableStateOf("") }
+    var search by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var projectId by remember { mutableStateOf<String?>(null) }
     val count = "${picked.size} ${if (picked.size == 1) "repo" else "repos"}"
 

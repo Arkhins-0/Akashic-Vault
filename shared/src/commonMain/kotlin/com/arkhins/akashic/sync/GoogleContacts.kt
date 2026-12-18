@@ -373,7 +373,7 @@ class LinkPreview(val email: String, val inGoogle: Int, val matched: Int, val fr
 class GoogleContactsAccount(
     private val vault: Vault,
     http: Http?,
-    private val access: (suspend (scopes: List<String>, ask: Boolean) -> String?)?,
+    private val access: (suspend (scopes: List<String>, ask: Boolean, account: String?) -> String?)?,
     private val country: () -> String,
 ) {
     private val client = if (http != null && access != null) GoogleContactsClient(http) else null
@@ -407,7 +407,8 @@ class GoogleContactsAccount(
 
     private suspend fun token(ask: Boolean): String? {
         val a = access ?: return null
-        return a(scopes, false) ?: if (ask) a(scopes, true) else null
+        val who = link?.email?.takeIf { it.isNotBlank() }
+        return a(scopes, false, who) ?: if (ask) a(scopes, true, who) else null
     }
 
     /** Someone linked was deleted here: they go from Google on the next sync. */

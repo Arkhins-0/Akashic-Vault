@@ -146,6 +146,40 @@ class DesktopPlatform(
         onResult(file?.let { f -> runCatching { PickedFile(f.name, f.readBytes()) }.getOrNull() })
     }
 
+    override fun pickBigFile(onResult: (BigFileIn?) -> Unit) {
+        val file = chooseFile("Choose a zip of the source code", "*.zip")
+        onResult(file?.let { f ->
+            runCatching {
+                val input = f.inputStream().buffered(1 shl 20)
+                object : BigFileIn {
+                    override val name = f.name
+                    override val size = f.length()
+                    override fun read(buf: ByteArray) = fillFrom(buf) { b, off, len -> input.read(b, off, len) }
+                    override fun close() = input.close()
+                }
+            }.getOrNull()
+        })
+    }
+
+    override fun saveBigFile(suggestedName: String, onResult: (BigFileOut?) -> Unit) {
+        val dialog = FileDialog(window(), "Save as", FileDialog.SAVE)
+        dialog.file = suggestedName
+        dialog.isVisible = true
+        val name = dialog.file ?: return onResult(null)
+        val file = File(dialog.directory, name)
+        onResult(runCatching {
+            val out = file.outputStream().buffered(1 shl 20)
+            object : BigFileOut {
+                override fun write(bytes: ByteArray) = out.write(bytes)
+                override fun close() = out.close()
+                override fun discard() {
+                    runCatching { out.close() }
+                    file.delete()
+                }
+            }
+        }.getOrNull())
+    }
+
     override fun saveFile(suggestedName: String, bytes: ByteArray, onResult: (Boolean) -> Unit) {
         val dialog = FileDialog(window(), "Save as", FileDialog.SAVE)
         dialog.file = suggestedName

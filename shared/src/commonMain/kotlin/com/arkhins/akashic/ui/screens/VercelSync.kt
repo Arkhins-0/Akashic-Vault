@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sync
@@ -203,6 +205,7 @@ private fun RemoteSyncPart(state: AppState, set: EnvFile, remote: SyncRemote, pl
     var askTitle by remember(set.id) { mutableStateOf("") }
     val syncing = state.isRunning("env-sync:${set.id}")
     var filling by remember(set.id) { mutableStateOf(false) }
+    var redeploying by remember(set.id) { mutableStateOf(false) }
 
     fun check() {
         if (checking) return
@@ -251,6 +254,8 @@ private fun RemoteSyncPart(state: AppState, set: EnvFile, remote: SyncRemote, pl
         // The busy mark sits beside refresh, so nothing below jumps while a sync runs.
         if (syncing) CircularProgressIndicator(Modifier.padding(horizontal = 8.dp).size(18.dp), strokeWidth = 2.dp, color = tint.color)
         if (onChangePlace != null) SectionAction(Icons.Rounded.SwapHoriz, "Change the $where project", tint) { onChangePlace() }
+        // Changed values only reach the site with a new build.
+        if (set.serviceKind == Service.VERCEL) SectionAction(Icons.Rounded.RocketLaunch, "Redeploy", tint) { redeploying = true }
         SectionAction(Icons.Rounded.Refresh, "Check again", tint) { check() }
         // Pulling the page down checks again too.
         com.arkhins.akashic.ui.components.OnPull { check() }
@@ -308,6 +313,7 @@ private fun RemoteSyncPart(state: AppState, set: EnvFile, remote: SyncRemote, pl
     }
 
     if (filling) FillValuesSheet(state, set, empty, where, tint, onKeystoreChanged = onKeystoreChanged) { filling = false }
+    if (redeploying) VercelRedeploySheet(state, set) { redeploying = false }
 
     val preset = asking
     if (preset != null && rows != null) {
@@ -408,6 +414,8 @@ private fun RemoteSyncPart(state: AppState, set: EnvFile, remote: SyncRemote, pl
                             }
                             state.vault.saveEnv(now.copy(entries = entries, synced = base, seen = after?.let { RemoteCopy(at, it) } ?: now.seen))
                             if (after != null) { live = after; checkedAt = at }
+                            // A value shared with other environments changed there too: those sets look again.
+                            if (after != null && sent.isNotEmpty() && set.serviceKind == Service.VERCEL) settleVercelSiblings(state, set)
                             val names = RemoteSync.emptyNames(entries, remote.include).size
                             state.say(state.appScope, when {
                                 failed.isNotEmpty() -> "Done, but $where refused ${failed.joinToString(", ")}"
@@ -465,7 +473,7 @@ fun CompareSheet(state: AppState, setId: String, onDismiss: () -> Unit) {
     ).joinToString(" · ")
     val onItsPage = state.top == Screen.EnvView(setId)
     KitSheet(set.childLabel(), if (set.serviceKind == Service.GITHUB) GH else VC, Icons.AutoMirrored.Rounded.CompareArrows, onDismiss, subtitle = set.project) { close ->
-        CompareBody(set, where, rows, line)
+        CompareBody(set, where, rows, line, checking)
         Spacer(Modifier.height(20.dp))
         // On the set's own page the ways to settle it are right under the sheet.
         if (!onItsPage) {
@@ -484,7 +492,7 @@ private fun since(millis: Long?): String? = millis?.takeIf { it > 0 }?.let { ago
  * two sides with a safe look at the value and when it last changed. The rest are listed by name.
  */
 @Composable
-fun CompareBody(set: EnvFile, where: String, rows: List<SyncRow>?, line: String) {
+fun CompareBody(set: EnvFile, where: String, rows: List<SyncRow>?, line: String, checking: Boolean = false) {
     val c = MaterialTheme.colorScheme
     val mono = FontFamily.Monospace
     val view = LocalValueView.current
@@ -521,8 +529,14 @@ fun CompareBody(set: EnvFile, where: String, rows: List<SyncRow>?, line: String)
     // Same splits in two: values compared one by one, and values the service never hands back
     // (Vercel's Sensitive, every GitHub secret), which can only be checked by their date.
     val matched = same.filter { it.state == SyncState.SAME }
-    val unread = same.filter { it.state == SyncState.HIDDEN }
-    val others = same - matched.toSet() - unread.toSet()
+    val hiddenRows = same.filter { it.state == SyncState.HIDDEN }
+    val others = same - matched.toSet() - hiddenRows.toSet()
+    // Hidden splits again: what the service never hands back (Vercel's Sensitive, GitHub secrets),
+    // and what it does but hasn't yet: still on its way while checking, or not sent this time.
+    val locked = hiddenRows.filter { it.there?.sensitive == true }
+    val reading = if (checking) hiddenRows - locked.toSet() else emptyList()
+    val missed = if (checking) emptyList() else hiddenRows - locked.toSet()
+    val unread = locked + missed
     // A name with no value here isn't a difference: there is nothing here to compare yet.
     val noValue = differs.filter { it.state == SyncState.EMPTY_HERE }
     val real = differs - noValue.toSet()
@@ -531,7 +545,8 @@ fun CompareBody(set: EnvFile, where: String, rows: List<SyncRow>?, line: String)
         CompareCount(Tint.API, Icons.Rounded.SyncProblem, real.size, "differ", Modifier.weight(1f))
         if (noValue.isNotEmpty()) CompareCount(Tint.API, Icons.Rounded.ContentPaste, noValue.size, "no value", Modifier.weight(1f))
         CompareCount(Tint.ENV, Icons.Rounded.CheckCircle, matched.size, "match", Modifier.weight(1f))
-        if (noValue.isEmpty() || unread.isNotEmpty()) CompareCount(Tint.NEUTRAL, Icons.Rounded.Lock, unread.size, "can't read", Modifier.weight(1f))
+        if (reading.isNotEmpty()) CompareCount(Tint.NEUTRAL, Icons.Rounded.CloudSync, reading.size, "reading", Modifier.weight(1f))
+        else if (noValue.isEmpty() || unread.isNotEmpty()) CompareCount(Tint.NEUTRAL, Icons.Rounded.Lock, unread.size, "can't read", Modifier.weight(1f))
     }
     Spacer(Modifier.height(12.dp))
     if (real.isEmpty() && noValue.isNotEmpty()) {
@@ -551,12 +566,14 @@ fun CompareBody(set: EnvFile, where: String, rows: List<SyncRow>?, line: String)
             Icon(Icons.Rounded.CheckCircle, null, Modifier.size(22.dp), tint = Tint.ENV.ink)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (rows.isEmpty()) "Nothing here or on $where yet" else "Same as $where", style = MaterialTheme.typography.titleMedium, color = c.onSurface)
+                Text(if (rows.isEmpty()) "Nothing here or on $where yet" else if (reading.isNotEmpty()) "Same so far" else "Same as $where", style = MaterialTheme.typography.titleMedium, color = c.onSurface)
                 if (rows.isNotEmpty()) Text(
                     when {
+                        reading.isNotEmpty() -> "${matched.size} checked · ${reading.size} still coming from $where"
                         unread.isEmpty() -> "Every value checked, one by one"
+                        missed.isNotEmpty() -> "${matched.size} checked one by one · ${missed.size} not sent by $where this time"
                         matched.isEmpty() -> "$where hides these values: none changed there since the last sync"
-                        else -> "${matched.size} checked one by one · ${unread.size} hidden by $where, unchanged since the last sync"
+                        else -> "${matched.size} checked one by one · ${locked.size} hidden by $where, unchanged since the last sync"
                     },
                     style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant,
                 )
@@ -597,11 +614,19 @@ fun CompareBody(set: EnvFile, where: String, rows: List<SyncRow>?, line: String)
             Text(r.here?.value?.let { peek(it, where) } ?: "", style = MaterialTheme.typography.bodySmall.copy(fontFamily = mono), color = c.onSurfaceVariant, maxLines = 1)
         }
     }
-    if (unread.isNotEmpty()) {
+    @Composable
+    fun changed(r: SyncRow) = Text(since(RemoteSync.stampMillis(r.there?.stamp.orEmpty()))?.let { "changed $it" } ?: "", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1)
+    if (reading.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
-        CompareFold(Tint.NEUTRAL, Icons.Rounded.Lock, "Hidden on $where", "$where never shows these values: same name, not changed there since the last sync", unread) { r ->
-            Text(since(RemoteSync.stampMillis(r.there?.stamp.orEmpty()))?.let { "changed $it" } ?: "", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1)
-        }
+        CompareFold(Tint.NEUTRAL, Icons.Rounded.CloudSync, "Reading from $where", "Same name; the value is on its way", reading) { changed(it) }
+    }
+    if (missed.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        CompareFold(Tint.NEUTRAL, Icons.Rounded.CloudOff, "Not read this time", "$where didn't send these values. Pull down to check again", missed) { changed(it) }
+    }
+    if (locked.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        CompareFold(Tint.NEUTRAL, Icons.Rounded.Lock, "Hidden on $where", "$where never shows these values: same name, not changed there since the last sync", locked) { changed(it) }
     }
 }
 
@@ -855,5 +880,56 @@ fun VercelSetSync(state: AppState, set: EnvFile, onKeystoreChanged: (String) -> 
                 }
             }
         }
+    }
+}
+
+/**
+ * Builds a Vercel set's environment again from its newest deployment there, so values just
+ * changed take effect: Production from the newest production deployment, a preview from the
+ * newest preview (of its branch, when the set is for one).
+ */
+@Composable
+private fun VercelRedeploySheet(state: AppState, set: EnvFile, onDismiss: () -> Unit) {
+    val production = com.arkhins.akashic.dev.vercelTarget(set.environment) == "production"
+    val branch = com.arkhins.akashic.dev.vercelBranch(set.environment)
+    var project by remember { mutableStateOf<com.arkhins.akashic.sync.VercelProject?>(null) }
+    var last by remember { mutableStateOf<com.arkhins.akashic.sync.VercelDeployment?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(set.id) {
+        try {
+            val c = state.vercel.client ?: throw com.arkhins.akashic.sync.VercelException(0, "Vercel isn't available here.")
+            val t = state.vercel.token() ?: throw com.arkhins.akashic.sync.VercelException(401, "Sign in to Vercel first.")
+            val p = vercelProjectFor(state, set) ?: throw com.arkhins.akashic.sync.VercelException(404, "No Vercel project called ${set.project}. Choose which one this config is for.")
+            project = p
+            last = c.deployments(t, p.id, state.vercel.teamId()).firstOrNull { d ->
+                if (production) d.production else !d.production && d.target.isBlank() && (branch.isBlank() || d.branch == branch)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = messageOf(e) }
+        loading = false
+    }
+    val place = if (production) "Production" else if (branch.isNotBlank()) "Preview · $branch" else "Preview"
+    KitSheet("Redeploy $place", VC, Icons.Rounded.RocketLaunch, onDismiss, subtitle = project?.name ?: set.project) { close ->
+        val d = last
+        when {
+            loading -> Row(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = VC.color) }
+            error != null -> SoftNote(error!!, Tint.DANGER, Icons.Rounded.WarningAmber)
+            d == null -> SoftNote("No ${place.lowercase()} deployment on Vercel yet to build again.", Tint.NEUTRAL, Icons.Rounded.Info)
+            else -> Group { row { DeploymentRow(d) {} } }
+        }
+        Spacer(Modifier.height(20.dp))
+        MainButton("Redeploy", Modifier.fillMaxWidth(), enabled = d != null && project != null) {
+            val p = project!!; val from = d!!
+            close {
+                state.run("vercel-redeploy:${set.id}", failed = "Vercel didn't redeploy ${p.name}") {
+                    val c = state.vercel.client ?: return@run
+                    val t = state.vercel.token() ?: return@run
+                    c.redeploy(t, p.name, state.vercel.teamId(), from.id, production)
+                    state.say(state.appScope, "Redeploying ${p.name} to $place on Vercel")
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        TextButton({ close {} }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = CircleShape) { Text("Cancel", style = MaterialTheme.typography.titleMedium) }
     }
 }

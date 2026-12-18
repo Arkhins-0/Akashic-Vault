@@ -89,6 +89,7 @@ class ServicesTest {
         assertEquals(Service.NEON, set("other", "neon").serviceKind)
         assertEquals(Service.CLOUDFLARE, set("other", " Cloudflare ").serviceKind)
         assertEquals(Service.NETLIFY, set("other", "NETLIFY").serviceKind)
+        assertEquals(Service.AWS, set("other", "AWS").serviceKind)
         assertEquals(Service.OTHER, set("other", "ZZ Render").serviceKind)
         assertEquals(Service.VERCEL, set("vercel", "").serviceKind)
         assertEquals(Service.ENV, set("zz-unknown", "").serviceKind)
@@ -100,7 +101,7 @@ class ServicesTest {
             // The editor is opened with the service's own word.
             assertEquals(s, Service.of(s.id))
         }
-        assertEquals(setOf(Service.SUPABASE, Service.NEON, Service.CLOUDFLARE, Service.NETLIFY), Service.entries.filter { it.named }.toSet())
+        assertEquals(setOf(Service.SUPABASE, Service.NEON, Service.CLOUDFLARE, Service.NETLIFY, Service.AWS), Service.entries.filter { it.named }.toSet())
         assertEquals("ZZ Render", Service.OTHER.storedService(" ZZ Render "))
         assertEquals("", Service.VERCEL.storedService("zz"))
         assertEquals("vercel", Service.VERCEL.storedKind)

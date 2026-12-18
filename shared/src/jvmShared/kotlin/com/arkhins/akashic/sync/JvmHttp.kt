@@ -47,6 +47,33 @@ object JvmHttp : Http {
         }.getOrNull()
     }
 
+    override suspend fun exchange(url: String, body: ByteArray?, headers: Map<String, String>): BytesReply = withContext(Dispatchers.IO) {
+        require(url.startsWith("https://")) { "HTTPS only" }
+        try {
+            val c = URL(url).openConnection() as HttpURLConnection
+            try {
+                c.requestMethod = "POST"
+                c.connectTimeout = CONNECT_SECONDS * 1000
+                // A part is megabytes: a slow line needs longer than a JSON call.
+                c.readTimeout = 120_000
+                c.useCaches = false
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/octet-stream")
+                headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+                val b = body ?: ByteArray(0)
+                c.setFixedLengthStreamingMode(b.size)
+                c.outputStream.use { it.write(b) }
+                val status = c.responseCode
+                val stream = if (status in 200..299) c.inputStream else c.errorStream
+                BytesReply(status, stream?.use { it.readBytes() } ?: ByteArray(0))
+            } finally {
+                c.disconnect()
+            }
+        } catch (e: java.io.IOException) {
+            throw NetworkException(describeFailure(e, url, CONNECT_SECONDS, 120), e)
+        }
+    }
+
     private suspend fun send(method: String, url: String, body: String?, contentType: String, headers: Map<String, String>): HttpResponse =
         try {
             open(method, url, body, contentType, headers)

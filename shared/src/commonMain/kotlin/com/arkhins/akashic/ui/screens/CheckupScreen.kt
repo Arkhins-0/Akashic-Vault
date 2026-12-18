@@ -46,8 +46,8 @@ import com.arkhins.akashic.ui.components.Group
 import com.arkhins.akashic.ui.components.LinkRow
 import com.arkhins.akashic.ui.components.Section
 import com.arkhins.akashic.ui.components.SoftNote
-import com.arkhins.akashic.ui.components.Stat
-import com.arkhins.akashic.ui.components.StatTiles
+import com.arkhins.akashic.ui.components.Bento
+import com.arkhins.akashic.ui.components.BentoGroup
 import com.arkhins.akashic.ui.components.Tint
 import com.arkhins.akashic.ui.components.TintTile
 import com.arkhins.akashic.ui.components.ToolbarAction
@@ -131,10 +131,15 @@ fun CheckupScreen(state: AppState) {
         DetailHeader("Vault", "Checkup", if (clear) "Nothing to do" else "What needs a look", if (errors > 0) Tint.DANGER else Tint.ENV) {
             TintTile(Icons.Rounded.FactCheck, if (errors > 0) Tint.DANGER else Tint.ENV, 84.dp)
         }
-        StatTiles(listOf(
-            Stat(Icons.Rounded.ErrorOutline, Tint.DANGER, "$errors", if (errors == 1) "Error" else "Errors"),
-            Stat(Icons.Rounded.WarningAmber, Tint.API, "$checks", "To check"),
-            Stat(Icons.Rounded.Link, Tint.ENV, "${links.size}", "Linked") { state.push(Screen.Links) },
+        val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+        BentoGroup(listOfNotNull(
+            Bento(Icons.Rounded.VerifiedUser, if (errors > 0) Tint.DANGER else Tint.ENV, "To fix", "${errors + checks}",
+                line = if (clear) "Nothing to do" else "What needs a look") { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) },
+            Bento(Icons.Rounded.ErrorOutline, Tint.DANGER, if (errors == 1) "Error" else "Errors", "$errors") { },
+            Bento(Icons.Rounded.WarningAmber, Tint.API, "To check", "$checks") { },
+            Bento(Icons.Rounded.Link, Tint.ENV, "Linked", "${links.size}") { state.push(Screen.Links) },
+            gone.firstOrNull()?.let { g -> Bento(Icons.Rounded.DeleteOutline, Tint.DANGER, "Gone", "${gone.size}", line = "Deleted on Vercel") { state.push(Screen.VercelProjectView(g.id, g.name)) } },
+            ignoredNow.takeIf { it > 0 }?.let { n -> Bento(Icons.Rounded.VisibilityOff, Tint.NEUTRAL, "Ignored", "$n") { state.push(Screen.CheckupIgnored) } },
         ))
         if (clear) SoftNote("Nothing wrong and nothing waiting.", Tint.ENV, Icons.Rounded.CheckCircle)
 

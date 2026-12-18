@@ -18,10 +18,29 @@ class CloudflareTest {
         override suspend fun post(url: String, body: String, contentType: String, headers: Map<String, String>) = HttpResponse(404, "{}")
         override suspend fun request(method: String, url: String, body: String?, headers: Map<String, String>, contentType: String): HttpResponse {
             val token = headers["Authorization"]?.removePrefix("Bearer ")
-            if (token != TOKEN && token != NARROW) return HttpResponse(401, """{"success":false,"errors":[{"code":1000,"message":"Invalid API Token"}]}""")
+            if (token != TOKEN && token != NARROW && token != ACCT) return HttpResponse(401, """{"success":false,"errors":[{"code":1000,"message":"Invalid API Token"}]}""")
             val path = url.removePrefix(CloudflareClient.API).substringBefore('?')
             fun ok(result: String, pages: Int = 1) = HttpResponse(200, """{"success":true,"errors":[],"result":$result,"result_info":{"page":1,"per_page":50,"total_pages":$pages,"count":1,"total_count":1}}""")
+            val invalid = HttpResponse(401, """{"success":false,"errors":[{"code":1000,"message":"Invalid API Token"}]}""")
+            val refused = HttpResponse(403, """{"success":false,"errors":[{"message":"Forbidden"}]}""")
+            fun full(id: String, name: String, start: String) = """{"id":"$id","name":"$name","status":"active","issued_on":"2026-12-01T00:00:00Z","last_used_on":"2026-12-17T10:00:00Z",
+                "expires_on":"2027-06-01T00:00:00Z","token_prefix":"$start","token_suffix":"0000","policies":[
+                {"effect":"allow","permission_groups":[{"id":"p1","name":"Workers R2 Storage Read"},{"id":"p2","name":"D1 Read"}]},
+                {"effect":"deny","permission_groups":[{"id":"p3","name":"Zone Write"}]}]}"""
             return when {
+                // A token asks about itself the way it was made: a person's under /user, an account's under its account.
+                path == "/user/tokens/verify" -> if (token == ACCT) invalid else ok("""{"id":"${if (token == NARROW) "tokzz0002" else "tokzz0001"}","status":"active","expires_on":"2027-06-01T00:00:00Z"}""")
+                path == "/accounts/acc_zz/tokens/verify" -> if (token == ACCT) ok("""{"id":"tokzz0009","status":"active"}""") else invalid
+                path == "/user/tokens/tokzz0001" -> if (token == TOKEN) ok(full("tokzz0001", "zz-deploy", "cfut")) else refused
+                path == "/user/tokens/tokzz0002" -> if (token == TOKEN) ok(full("tokzz0002", "zz-narrow", "cfut")) else refused
+                path == "/accounts/acc_zz/tokens/tokzz0009" -> if (token == ACCT) ok(full("tokzz0009", "zz-account-deploy", "cfat")) else refused
+                path == "/accounts/acc_zz/tokens" -> if (token == NARROW) refused else ok("[" + full("tokzz0009", "zz-account-deploy", "cfat") + "]")
+                // This list says how many tokens there are, never how many pages.
+                path == "/user/tokens" -> if (token != TOKEN) refused else {
+                    val second = "page=2" in url
+                    val items = if (second) listOf(full("tokzz0051", "zz-last", "cfut")) else (1..50).map { """{"id":"tokzz${it.toString().padStart(4, '0')}","name":"zz-$it","status":"${if (it == 3) "expired" else "active"}"}""" }
+                    HttpResponse(200, """{"success":true,"errors":[],"result":[${items.joinToString(",")}],"result_info":{"page":${if (second) 2 else 1},"per_page":50,"count":${items.size},"total_count":51}}""")
+                }
                 path == "/user" -> if (token == NARROW) HttpResponse(403, """{"success":false,"errors":[{"message":"Forbidden"}]}""") else ok("""{"email":"zz@zz.test","first_name":"Zed","last_name":"Zulu"}""")
                 path == "/accounts" -> ok("""[{"id":"acc_zz","name":"ZZ Account"}]""")
                 path == "/zones" -> ok("""[{"id":"zone_zz","name":"zz-example.com","status":"active","account":{"id":"acc_zz"},"plan":{"name":"Free Website"}}]""")
@@ -66,6 +85,7 @@ class CloudflareTest {
     companion object {
         const val TOKEN = "cfut_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz0000"
         const val NARROW = "cfut_zznarrowzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz0000"
+        const val ACCT = "cfat_zzaccountzzzzzzzzzzzzzzzzzzzzzzzzzzzzz0000"
     }
 
     private val c = CloudflareClient(FakeCloudflare())
@@ -122,6 +142,44 @@ class CloudflareTest {
         assertEquals(2, keys.size); assertTrue(!more)
         assertEquals(1893456000L, keys.first { it.name == "zz:session" }.expires)
         assertEquals("hello from zz", c.kvValue(TOKEN, "acc_zz", "kvzz0001", "zz:greeting"))
+    }
+
+    @Test fun aTokenSaysWhatItIs() = runBlocking {
+        val mine = c.look(TOKEN)
+        assertEquals(listOf("tokzz0001", "zz-deploy", "active", "2027-06-01T00:00:00Z", ""), listOf(mine.id, mine.name, mine.note, mine.expires, mine.owner))
+        // Only what it is allowed, never what it is denied.
+        assertEquals(listOf("Workers R2 Storage Read", "D1 Read"), mine.scopes)
+        assertTrue(mine.fits(TOKEN) && !mine.fits(ACCT) && !mine.fits("cfut_zz1111"))
+
+        // A token that may not read tokens still says its ID and end; another of the same person's fills in the name.
+        val alone = c.look(NARROW)
+        assertEquals(listOf("tokzz0002", "", "2027-06-01T00:00:00Z"), listOf(alone.id, alone.name, alone.expires))
+        assertEquals("zz-narrow", c.look(NARROW, helper = TOKEN).name)
+
+        // An account's token is asked through its account, found from the one account it reaches.
+        val theirs = c.look(ACCT)
+        assertEquals(listOf("tokzz0009", "zz-account-deploy", "acc_zz"), listOf(theirs.id, theirs.name, theirs.owner))
+        assertTrue(theirs.fits(ACCT) && !theirs.fits(TOKEN))
+
+        assertEquals(401, assertFailsWith<CloudflareException> { c.look("cfut_wrong") }.status)
+    }
+
+    @Test fun everyTokenIsListedPastTheFirstPage() = runBlocking {
+        val all = c.tokens(TOKEN)
+        assertEquals(51, all.size)
+        assertEquals("expired", all[2].note)
+        assertEquals("zz-last", all.last().name)
+        assertEquals(403, assertFailsWith<CloudflareException> { c.tokens(NARROW) }.status)
+        assertEquals("acc_zz", c.accountTokens(TOKEN, "acc_zz").single().owner)
+        assertNull(cfPart { c.accountTokens(NARROW, "acc_zz") })
+    }
+
+    @Test fun reachCountsWhatATokenCanRead() = runBlocking {
+        val wide = c.reach(TOKEN)
+        assertEquals(listOf(1, 1, 1, 1, 1, 1), listOf("account", "domain", "Worker", "R2 bucket", "D1 database", "KV namespace").map { wide[it] })
+        assertTrue((wide["Pages project"] ?: 0) >= 1)
+        // A part it may not read is left out, not counted as none.
+        assertTrue("Pages project" !in c.reach(NARROW))
     }
 
     @Test fun aRefusedPartIsNullAndABadTokenFails() = runBlocking {

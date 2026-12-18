@@ -1,7 +1,7 @@
 package com.arkhins.akashic
 
 import androidx.compose.ui.text.AnnotatedString
-import com.arkhins.akashic.ui.screens.DaySlashes
+import com.arkhins.akashic.ui.screens.DayDashes
 import com.arkhins.akashic.ui.screens.dayDigits
 import com.arkhins.akashic.ui.screens.slashed
 import kotlin.test.Test
@@ -26,8 +26,8 @@ class DayDigitsTest {
 
     @Test
     fun theCursorStaysWhereItWas() {
-        val t = DaySlashes.filter(AnnotatedString("110820"))
-        assertEquals("11/08/20", t.text.text)
+        val t = DayDashes.filter(AnnotatedString("110820"))
+        assertEquals("11-08-20", t.text.text)
         for (i in 0..6) assertEquals(i, t.offsetMapping.transformedToOriginal(t.offsetMapping.originalToTransformed(i)))
         assertEquals(8, t.offsetMapping.originalToTransformed(6))
     }

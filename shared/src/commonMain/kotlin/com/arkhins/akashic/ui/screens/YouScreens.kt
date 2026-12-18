@@ -1,5 +1,10 @@
 package com.arkhins.akashic.ui.screens
 
+import androidx.compose.material.icons.rounded.MoreHoriz
+import com.arkhins.akashic.ui.components.Bento
+import com.arkhins.akashic.ui.components.BentoGroup
+import com.arkhins.akashic.ui.components.BentoSquares
+import com.arkhins.akashic.ui.components.KitSheet
 import com.arkhins.akashic.ui.components.growIn
 import com.arkhins.akashic.ui.components.sinkAway
 import com.arkhins.akashic.ui.components.TintTile
@@ -153,65 +158,74 @@ fun YouTab(state: AppState) {
         val syncedAt = (syncState as? com.arkhins.akashic.sync.SyncState.Synced)?.let { s ->
             com.arkhins.akashic.platform.localStamp(s.at).let { if (it.startsWith("today, ")) it.removePrefix("today, ") else it.substringBefore(',').replaceFirstChar { c -> c.uppercase() } }
         }
-        // The three things that keep the vault safe, at a glance: where it syncs, when it was saved, when it locks.
-        val syncWord = when (account) {
-            is com.arkhins.akashic.sync.AccountState.SignedIn -> "On"
-            is com.arkhins.akashic.sync.AccountState.Unverified -> "Verify"
-            else -> "Off"
-        }
-        StatTiles(listOf(
-            Stat(Icons.Rounded.CloudSync, Tint.API, syncWord, "Sync") { state.push(Screen.Account) },
-            Stat(Icons.Rounded.Save, if (settings.lastBackupAt > 0) Tint.ENV else Tint.DANGER,
-                if (settings.lastBackupAt > 0) com.arkhins.akashic.keystore.formatDate(settings.lastBackupAt).substringBeforeLast(' ') else "Never", "Backup") { state.push(Screen.Backup) },
-            Stat(Icons.Rounded.LockClock, Tint.CODE, if (state.testingMode) "Off" else shortDelay(settings.autoLockSeconds, "Now"), "Auto-lock") { state.push(Screen.Security) },
-        ), words = true)
-        QuickActions(Tint.NEUTRAL, listOf(
-            QuickAction(Icons.Rounded.Lock, "Lock now") { state.lockNow() },
-            QuickAction(if (settings.hideCodes) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (settings.hideCodes) "Codes hidden" else "Codes shown",
-                if (settings.hideCodes) "Each code shows when tapped" else "Codes show on the Codes tab") { state.settings.update { it.copy(hideCodes = !it.hideCodes) } },
-            QuickAction(Icons.Rounded.SystemUpdate, "Update", "Checks for a newer version") { check() },
+        val points by state.vault.pointCount.collectAsState()
+        val binned by state.vault.binSize.collectAsState()
+        val bioOn = remember { state.platform.biometrics?.isOn() == true }
+        val backedUp = settings.lastBackupAt > 0
+
+        // Safety: when it locks, when it was saved, and the ways back.
+        LayerHeader(Icons.Rounded.Shield, Tint.CODE, "Safety")
+        BentoGroup(listOf(
+            Bento(Icons.Rounded.LockClock, Tint.CODE, "Security", if (state.testingMode) "Off" else shortDelay(settings.autoLockSeconds, "Now"),
+                if (state.platform.biometrics == null) "Lock and values" else if (bioOn) "Fingerprint on" else "Fingerprint off") { state.push(Screen.Security) },
+            Bento(Icons.Rounded.Save, if (backedUp) Tint.ENV else Tint.DANGER, "Backup",
+                if (backedUp) com.arkhins.akashic.keystore.formatDate(settings.lastBackupAt).substringBeforeLast(' ') else "Never", "A file you keep somewhere safe") { state.push(Screen.Backup) },
+            Bento(androidx.compose.material.icons.Icons.Rounded.History, Tint.RECOVERY, "Restore", "$points") { state.push(Screen.Points) },
+            Bento(androidx.compose.material.icons.Icons.Rounded.DeleteOutline, Tint.NEUTRAL, "Bin", "$binned") { state.push(Screen.Bin) },
         ))
-        // What Akashic is signed in to: a logo each, the connected ones first and lit.
+
+        // What Akashic is signed in to: the connected ones first, the rest behind "more".
         // Only with For developers kept: the services are where a developer's secrets come from.
         if (settings.keeps(VaultSection.DEV)) {
-            val services = listOf(gitHubTile(state), vercelTile(state), neonTile(state), supabaseTile(state), cloudflareTile(state), netlifyTile(state), firebaseTile(state))
+            val services = listOf(gitHubTile(state), vercelTile(state), neonTile(state), supabaseTile(state), cloudflareTile(state), netlifyTile(state), awsTile(state), firebaseTile(state))
+                .sortedBy { !it.detail.startsWith("Signed in") }
             val on = services.count { it.detail.startsWith("Signed in") }
-            LayerHeader(Icons.Rounded.Link, Tint.CLOUD, "Services", "$on of ${services.size} connected")
-            ServiceGrid(services.sortedBy { !it.detail.startsWith("Signed in") })
+            var allServices by remember { mutableStateOf(false) }
+            LayerHeader(Icons.Rounded.Link, Tint.CLOUD, "Services", "$on of ${services.size}")
+            val shown = if (services.size <= 4) services else services.take(3)
+            BentoSquares(shown.map { s -> serviceBento(s) } + if (services.size > 4) listOf(
+                Bento(Icons.Rounded.MoreHoriz, Tint.CLOUD, "${services.size - 3} more") { allServices = true },
+            ) else emptyList())
+            if (allServices) KitSheet("Services", Tint.CLOUD, Icons.Rounded.Link, { allServices = false }, subtitle = "$on of ${services.size} connected") { _ ->
+                ServiceGrid(services)
+            }
         }
+
+        // Look and feel: the theme, the sky's time, and motion.
+        LayerHeader(Icons.Rounded.Palette, Tint.CLOUD, "Look and feel")
+        BentoGroup(listOf(
+            Bento(Icons.Rounded.Palette, Tint.CLOUD, "Appearance", settings.theme.label, modeLabel(settings.darkMode)) { state.push(Screen.Appearance) },
+            Bento(Icons.Rounded.WbTwilight, Tint.API, "Sky", line = if (!settings.sky) "Off" else if (settings.skyMinute >= 0) skyClock(settings.skyMinute) else "Clock") { state.push(Screen.SkyTime) },
+            Bento(Icons.Rounded.Vibration, Tint.RECOVERY, "Motion", line = if (settings.scrollHaptics) "Ticks" else if (settings.growRows) "Stack" else "Off") { state.push(Screen.Motion) },
+        ))
+
         LayerHeader(Icons.Rounded.Tune, Tint.CODE, "Settings")
         Group {
-            row { LinkRow(Icons.Rounded.Shield, Tint.CODE, "Security", "Lock, fingerprint, values", value = if (state.testingMode) "Off" else shortDelay(settings.autoLockSeconds, "Now")) { state.push(Screen.Security) } }
             state.platform.autofill?.let { auto ->
                 row { LinkRow(Icons.Rounded.Password, Tint.LOGIN, "Autofill", "Fill and save sign-ins in apps and sites", value = if (remember { auto.isOn() }) "On" else "Off") { state.push(Screen.Autofill) } }
             }
+            row { LinkRow(Icons.Rounded.CloudSync, Tint.API, "Account and sync", accountTitle.takeIf { it != "Sync" } ?: accountLine, value = syncedAt) { state.push(Screen.Account) } }
             row { LinkRow(Icons.Rounded.Notifications, NT, "Notifications", "What Akashic tells you", value = if (state.unread > 0) "${state.unread} new" else null) { state.push(Screen.Notifications) } }
             row {
                 val off = VaultSection.entries.count { !settings.keeps(it) }
                 LinkRow(Icons.Rounded.Inventory2, Tint.CODE, "What Akashic keeps", "Sign-ins, money, IDs, vehicles, developer things", value = if (off > 0) "$off off" else null) { state.push(Screen.Keep) }
             }
-            row { LinkRow(Icons.Rounded.Palette, Tint.CLOUD, "Appearance", modeLabel(settings.darkMode), value = settings.theme.label) { state.push(Screen.Appearance) } }
-            row { LinkRow(Icons.Rounded.Vibration, Tint.RECOVERY, "Motion and haptics", motionLine(settings.growRows, settings.scrollHaptics)) { state.push(Screen.Motion) } }
-            row { LinkRow(Icons.Rounded.Save, Tint.ENV, "Backup", "A file you keep somewhere safe", value = if (settings.lastBackupAt > 0) null else "Never") { state.push(Screen.Backup) } }
             row { LinkRow(Icons.Rounded.Key, Tint.RECOVERY, "Recovery kit", "Get back in without the password") { state.push(Screen.RecoveryKit) } }
-            row {
-                val points by state.vault.pointCount.collectAsState()
-                LinkRow(androidx.compose.material.icons.Icons.Rounded.History, Tint.RECOVERY, "Restore points", "The vault as it was", value = if (points > 0) "$points" else null) { state.push(Screen.Points) }
-            }
-            row {
-                val binned by state.vault.binSize.collectAsState()
-                LinkRow(androidx.compose.material.icons.Icons.Rounded.DeleteOutline, NT, "Bin", "Deleted in the last ${com.arkhins.akashic.vault.Vault.BIN_DAYS} days", value = if (binned > 0) "$binned" else null) { state.push(Screen.Bin) }
-            }
-            row { LinkRow(Icons.Rounded.CloudSync, Tint.API, "Account and sync", accountTitle.takeIf { it != "Sync" } ?: accountLine, value = syncedAt) { state.push(Screen.Account) } }
         }
-        LayerHeader(Icons.AutoMirrored.Rounded.HelpOutline, Tint.ENV, "Help")
-        HelpTiles(state)
+
+        // About: help and the app itself.
         LayerHeader(Icons.Rounded.Info, Tint.PROJECT, "About", "free and open source")
+        BentoSquares(listOf(
+            Bento(Icons.Rounded.AutoStories, Tint.CODE, "Guide", line = "${features.size} pictures") { state.push(Screen.Guide) },
+            Bento(Icons.Rounded.NewReleases, Tint.PROJECT, "What's new", line = com.arkhins.akashic.update.AppInfo.label()) { state.whatsNew = true },
+            Bento(Icons.Rounded.RateReview, Tint.ENV, "Feedback", line = "Ideas, bugs") { state.push(Screen.Feedback) },
+            Bento(Icons.Rounded.SystemUpdate, Tint.LOGIN, "Update", line = "Check now") { check() },
+        ))
+        Spacer(Modifier.height(8.dp))
         AboutCard(
-            onNew = { state.whatsNew = true },
             links = listOf(
+                AboutLink(Icons.Rounded.QuestionAnswer, Tint.API, "Questions") { state.push(Screen.Faq) },
                 AboutLink(Icons.Rounded.Language, Tint.LOGIN, "Website") { open(Links.WEBSITE) },
-                AboutLink(Icons.Rounded.Download, Tint.ENV, "Download") { open(Links.DOWNLOADS) },
                 AboutLink(com.arkhins.akashic.ui.components.Brands.GitHub, Tint.NEUTRAL, "Source") { open(Links.GITHUB) },
                 AboutLink(Icons.Rounded.PrivacyTip, Tint.RECOVERY, "Privacy") { open(Links.PRIVACY) },
                 AboutLink(Icons.Rounded.Favorite, Tint.PROJECT, "Credits") { credits = true },
@@ -256,12 +270,10 @@ private class AboutLink(val icon: androidx.compose.ui.graphics.vector.ImageVecto
 
 /** About as one card: what's new and the version on top, the links side by side under it. */
 @Composable
-private fun AboutCard(onNew: () -> Unit, links: List<AboutLink>) {
+private fun AboutCard(links: List<AboutLink>) {
     val c = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).growIn().clip(RoundedCornerShape(20.dp)).background(com.arkhins.akashic.ui.components.cardColor())) {
-        LinkRow(Icons.Rounded.NewReleases, Tint.CODE, "What's new", "You have ${com.arkhins.akashic.update.AppInfo.label()}", onClick = onNew)
-        Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(c.outlineVariant))
         Row(Modifier.fillMaxWidth().padding(6.dp)) {
             links.forEach { l ->
                 Column(
@@ -316,12 +328,28 @@ private fun ServiceGrid(tiles: List<com.arkhins.akashic.ui.components.GridTile>)
     }
 }
 
+/** A service as a small tile: its own logo, its name, and On in green or Off. */
+@Composable
+private fun serviceBento(s: com.arkhins.akashic.ui.components.GridTile): Bento {
+    val lit = s.detail.startsWith("Signed in")
+    val text = MaterialTheme.colorScheme.onSurface
+    val box = MaterialTheme.colorScheme.surfaceContainerLowest
+    return Bento(s.icon, s.tint, s.title, line = if (lit) "On" else "Off", figureTint = if (lit) Tint.ENV else null, dim = !lit,
+        picture = { size ->
+            Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(box), contentAlignment = Alignment.Center) {
+                val full = com.arkhins.akashic.ui.components.ColourLogos.of(s.title)
+                Icon(full ?: s.icon, null, Modifier.size(size * 0.6f), tint = if (full != null) Color.Unspecified else brandInk(s.title, text))
+            }
+        }, onClick = s.onClick)
+}
+
 /** A service's own colour for its logo; GitHub's and Vercel's black follows the page's text colour. */
 private fun brandInk(name: String, text: Color): Color = when (name) {
     "Neon" -> Color(0xFF00C48A)
     "Supabase" -> Color(0xFF3ECF8E)
     "Cloudflare" -> Color(0xFFF38020)
     "Netlify" -> Color(0xFF05BDBA)
+    "AWS" -> Color(0xFFFF9900)
     "Firebase" -> Color(0xFFFFA000)
     else -> text
 }
@@ -347,54 +375,48 @@ fun AppearanceScreen(state: AppState) {
 
     Page {
         PageTop({ state.pop() }, "Settings", "Appearance", null, Tint.CLOUD, Icons.Rounded.Palette)
-        Group {
-            row {
-                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalArrangement = Arrangement.spacedBy(4.dp), maxItemsInEachRow = 4) {
-                    ThemeId.entries.forEach { id ->
-                        val selected = s.theme == id && !(dynamic && s.materialYou)
-                        Column(
-                            Modifier.width(80.dp).clip(RoundedCornerShape(14.dp)).clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                state.settings.update { it.copy(theme = id, materialYou = false) }
-                            }.padding(vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+        CfgPanel(Icons.Rounded.Palette, Tint.CLOUD, "Theme", figure = s.theme.label) {
+            FlowRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalArrangement = Arrangement.spacedBy(4.dp), maxItemsInEachRow = 4) {
+                ThemeId.entries.forEach { id ->
+                    val selected = s.theme == id && !(dynamic && s.materialYou)
+                    Column(
+                        Modifier.width(72.dp).clip(RoundedCornerShape(14.dp)).clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            state.settings.update { it.copy(theme = id, materialYou = false) }
+                        }.padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        val swatch = themeSwatch(id, dark)
+                        Box(
+                            Modifier.size(44.dp).background(swatch, CircleShape)
+                                .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onBackground, CircleShape) else Modifier),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            val swatch = themeSwatch(id, dark)
-                            Box(
-                                Modifier.size(44.dp).background(swatch, CircleShape)
-                                    .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onBackground, CircleShape) else Modifier),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (selected) Icon(Icons.Rounded.Check, null, tint = if (swatch.luminance() > 0.5f) Color.Black else Color.White)
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(id.label, style = MaterialTheme.typography.bodySmall, maxLines = 1, color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (selected) Icon(Icons.Rounded.Check, null, tint = if (swatch.luminance() > 0.5f) Color.Black else Color.White)
                         }
+                        Spacer(Modifier.height(6.dp))
+                        Text(id.label, style = MaterialTheme.typography.bodySmall, maxLines = 1, color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
-            if (dynamic) row {
-                FormToggle(Icons.Rounded.AutoAwesome, Tint.CLOUD, "Material You", s.materialYou, detail = "Colours from your wallpaper") { on -> state.settings.update { it.copy(materialYou = on) } }
-            }
         }
-        Section("Dark mode")
-        Group {
-            row { FormChoice(Icons.Rounded.DarkMode, Tint.CLOUD, "Mode", DarkMode.entries.map { it to modeLabel(it) }, s.darkMode) { m -> state.settings.update { it.copy(darkMode = m) } } }
-            row { FormToggle(Icons.Rounded.Smartphone, Tint.CLOUD, "OLED black", s.oled) { on -> state.settings.update { it.copy(oled = on) } } }
+        CfgChoice(Icons.Rounded.DarkMode, Tint.CLOUD, "Dark mode", DarkMode.entries.map { it to modeLabel(it) }, s.darkMode, figure = modeLabel(s.darkMode)) { m -> state.settings.update { it.copy(darkMode = m) } }
+        CfgGrid {
+            tile { m -> CfgTile(Icons.Rounded.Smartphone, Tint.CLOUD, "OLED black", m, checked = s.oled, onToggle = { on -> state.settings.update { it.copy(oled = on) } }) }
+            if (dynamic) tile { m -> CfgTile(Icons.Rounded.AutoAwesome, Tint.CLOUD, "Material You", m, line = "Colours from your wallpaper", checked = s.materialYou, onToggle = { on -> state.settings.update { it.copy(materialYou = on) } }) }
         }
-        Section("Living sky")
-        Group {
-            row { FormToggle(Icons.Rounded.WbTwilight, Tint.CLOUD, "Sky behind the pages", s.sky, detail = "Hills, sun, moon and stars that follow the time of day") { on -> state.settings.update { it.copy(sky = on) } } }
-            if (s.sky) row {
-                FormChoice(Icons.Rounded.Layers, Tint.CLOUD, "Where", listOf(0 to "Unlock", 1 to "Main tabs", 2 to "Every page"), s.skyScope) { v -> state.settings.update { it.copy(skyScope = v) } }
-            }
-            if (s.sky) row {
-                LinkRow(
+        LayerHeader(Icons.Rounded.WbTwilight, Tint.API, "Living sky")
+        CfgGrid {
+            tile { m -> CfgTile(Icons.Rounded.WbTwilight, Tint.API, "Sky behind the pages", m, line = "Follows the time of day", checked = s.sky, onToggle = { on -> state.settings.update { it.copy(sky = on) } }) }
+            if (s.sky) tile { m ->
+                CfgTile(
                     if (s.skyMinute >= 0 && skyPhase(s.skyMinute) == "Night") Icons.Rounded.DarkMode else Icons.Rounded.Schedule,
-                    Tint.CLOUD, "Time", if (s.skyMinute >= 0) "Always ${skyClock(s.skyMinute)}" else "Follows the clock",
-                ) { state.push(com.arkhins.akashic.ui.Screen.SkyTime) }
+                    Tint.API, "Sky time", m, line = if (s.skyMinute >= 0) "Always ${skyClock(s.skyMinute)}" else "Follows the clock",
+                    onClick = { state.push(com.arkhins.akashic.ui.Screen.SkyTime) },
+                )
             }
         }
+        if (s.sky) CfgChoice(Icons.Rounded.Layers, Tint.API, "Where", listOf(0 to "Unlock", 1 to "Main tabs", 2 to "Every page"), s.skyScope) { v -> state.settings.update { it.copy(skyScope = v) } }
     }
 }
 

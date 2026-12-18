@@ -32,6 +32,10 @@
         <package android:name="com.letv.android.letvsafe" />
         <package android:name="com.meizu.safe" />
         <package android:name="com.transsion.phonemaster" />
+        <intent>
+            <action android:name="android.intent.action.PICK" />
+            <data android:mimeType="image/*" />
+        </intent>
     </queries>
 
     <application

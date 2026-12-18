@@ -100,11 +100,23 @@ interface Platform {
     /** Lets the user choose a picture (PNG, JPEG, WebP, GIF, BMP or SVG) and returns its name and bytes. */
     fun pickPicture(onResult: (PickedFile?) -> Unit) = pickFile(onResult)
 
+    /** A picture from the files, where [pickPicture] opens the gallery: an SVG or a PDF isn't in a gallery. */
+    fun pickPictureFile(onResult: (PickedFile?) -> Unit) = pickPicture(onResult)
+
+    /** True where [pickPicture] opens the device's gallery and [pickPictureFile] its files. */
+    val hasGallery: Boolean get() = false
+
     /** Lets the user choose a config file (.env, local.properties, .xcconfig, JSON) and returns its name and bytes. */
     fun pickConfigFile(onResult: (PickedFile?) -> Unit) = pickFile(onResult)
 
     /** Lets the user choose where to save [bytes] as a file. Reports whether it was saved. */
     fun saveFile(suggestedName: String, bytes: ByteArray, onResult: (Boolean) -> Unit)
+
+    /** Lets the user choose a big file (a zip of source code) to read a part at a time. Null when none was chosen. */
+    fun pickBigFile(onResult: (BigFileIn?) -> Unit) = onResult(null)
+
+    /** Lets the user choose where to write a big file a part at a time. Null when they backed out. */
+    fun saveBigFile(suggestedName: String, onResult: (BigFileOut?) -> Unit) = onResult(null)
 
     /** Prints a PDF ([bytes], called [name]) through the device's printing, or null where it can't. */
     val printPdf: ((name: String, bytes: ByteArray) -> Unit)? get() = null
@@ -149,8 +161,10 @@ interface Platform {
     /**
      * A Google access token for [scopes]: quietly when Google already said yes, else with Google's
      * consent screen when [ask] (null when the person closes it). Null here when the platform can't.
+     * [account] null: whichever account Google picks; an email: that account; "": the person
+     * chooses one of the device's accounts first.
      */
-    val googleAccess: (suspend (scopes: List<String>, ask: Boolean) -> String?)? get() = null
+    val googleAccess: (suspend (scopes: List<String>, ask: Boolean, account: String?) -> String?)? get() = null
 
     /** The app is on screen and in front. Alerts then show inside the app instead of as notifications. */
     val inFront: Boolean get() = true
@@ -200,6 +214,35 @@ interface Platform {
 }
 
 class PickedFile(val name: String, val bytes: ByteArray)
+
+/** A chosen file read a part at a time, so a big one is never all in memory. Call from a background thread. */
+interface BigFileIn {
+    val name: String
+    /** Its size in bytes, or -1 when the device doesn't say. */
+    val size: Long
+    /** Fills [buf] as far as the file goes; returns how many bytes, 0 at the end. */
+    fun read(buf: ByteArray): Int
+    fun close()
+}
+
+/** Where a big file is written a part at a time. Call from a background thread. */
+interface BigFileOut {
+    fun write(bytes: ByteArray)
+    fun close()
+    /** Closes it and removes what was written: the download didn't finish. */
+    fun discard()
+}
+
+/** Reads from [read] until [buf] is full or the stream ends. */
+fun fillFrom(buf: ByteArray, read: (ByteArray, Int, Int) -> Int): Int {
+    var n = 0
+    while (n < buf.size) {
+        val got = read(buf, n, buf.size - n)
+        if (got < 0) break
+        n += got
+    }
+    return n
+}
 
 /** A contact read from the device, with its photo as the device keeps it. */
 class PhoneContact(val contact: com.arkhins.akashic.vault.ContactItem, val photo: ByteArray?)
