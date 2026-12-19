@@ -47,22 +47,27 @@ object JvmHttp : Http {
         }.getOrNull()
     }
 
-    override suspend fun exchange(url: String, body: ByteArray?, headers: Map<String, String>): BytesReply = withContext(Dispatchers.IO) {
+    override suspend fun exchange(url: String, body: ByteArray?, headers: Map<String, String>): BytesReply = fetch("POST", url, body ?: ByteArray(0), headers)
+
+    override suspend fun fetch(method: String, url: String, body: ByteArray?, headers: Map<String, String>): BytesReply = withContext(Dispatchers.IO) {
         require(url.startsWith("https://")) { "HTTPS only" }
         try {
             val c = URL(url).openConnection() as HttpURLConnection
             try {
-                c.requestMethod = "POST"
+                c.requestMethod = method
                 c.connectTimeout = CONNECT_SECONDS * 1000
                 // A part is megabytes: a slow line needs longer than a JSON call.
                 c.readTimeout = 120_000
                 c.useCaches = false
-                c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/octet-stream")
+                if (body != null) {
+                    c.doOutput = true
+                    c.setRequestProperty("Content-Type", "application/octet-stream")
+                }
                 headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
-                val b = body ?: ByteArray(0)
-                c.setFixedLengthStreamingMode(b.size)
-                c.outputStream.use { it.write(b) }
+                if (body != null) {
+                    c.setFixedLengthStreamingMode(body.size)
+                    c.outputStream.use { it.write(body) }
+                }
                 val status = c.responseCode
                 val stream = if (status in 200..299) c.inputStream else c.errorStream
                 BytesReply(status, stream?.use { it.readBytes() } ?: ByteArray(0))

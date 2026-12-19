@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -288,6 +289,26 @@ private fun KeyCell.tail(): String {
     }
 }
 
+/**
+ * [value] with what differs from [other] marked: what both start and end with stays plain, the
+ * part between is red. Plain when there is nothing to hold it against.
+ */
+private fun differingPart(value: String, other: String?, red: Color): androidx.compose.ui.text.AnnotatedString {
+    if (other == null) return androidx.compose.ui.text.AnnotatedString(value)
+    var start = 0
+    while (start < value.length && start < other.length && value[start] == other[start]) start++
+    var end = 0
+    while (end < value.length - start && end < other.length - start && value[value.length - 1 - end] == other[other.length - 1 - end]) end++
+    val mark = androidx.compose.ui.text.SpanStyle(color = red, fontWeight = FontWeight.Bold, background = red.copy(alpha = 0.14f))
+    return androidx.compose.ui.text.buildAnnotatedString {
+        append(value.substring(0, start))
+        val middle = value.substring(start, value.length - end)
+        // Nothing of its own between: the other one has more there, so mark where it goes.
+        if (middle.isEmpty()) withStyle(mark) { append("‸") } else withStyle(mark) { append(middle) }
+        append(value.substring(value.length - end))
+    }
+}
+
 /** One key, place by place: what each holds, in words, with the end of the value so two can be told apart. */
 @Composable
 internal fun KeyPlaces(
@@ -302,9 +323,11 @@ internal fun KeyPlaces(
     val byId = remember(sets) { sets.associateBy { it.id } }
     val cells = grid.columns.map { it to grid.cell(row, it) }.filter { only == null || it.second.state in only }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    // The place whose value is shown whole: a tap on the value's end shows it, and it hides again by itself.
-    var shown by remember(row.key) { mutableStateOf<String?>(null) }
-    androidx.compose.runtime.LaunchedEffect(shown) { if (shown != null) { kotlinx.coroutines.delay(30_000); shown = null } }
+    // The places whose values are shown whole, side by side to compare: a tap on a value's end shows
+    // or hides it, and they all hide again by themselves.
+    var shown by remember(row.key) { mutableStateOf(setOf<String>()) }
+    androidx.compose.runtime.LaunchedEffect(shown) { if (shown.isNotEmpty()) { kotlinx.coroutines.delay(30_000); shown = emptySet() } }
+    val open = cells.filter { it.first.id in shown }.map { it.second.place?.value?.trim().orEmpty() }.filter { it.isNotEmpty() }
     cells.filter { it.second.state != CellState.NONE }.forEach { (col, cell) ->
         val whole = cell.place?.value?.trim().orEmpty()
         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -329,10 +352,10 @@ internal fun KeyPlaces(
             }
             }
             if (whole.isNotEmpty()) Text(
-                cell.tail(), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = if (shown == col.id) c.primary else c.onSurfaceVariant,
-                modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = if (shown == col.id) "Hide the value" else "Show the value") {
+                cell.tail(), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = if (col.id in shown) c.primary else c.onSurfaceVariant,
+                modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = if (col.id in shown) "Hide the value" else "Show the value") {
                     haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                    shown = if (shown == col.id) null else col.id
+                    shown = if (col.id in shown) shown - col.id else shown + col.id
                 }.padding(horizontal = 8.dp, vertical = 12.dp),
             )
             // A key that is missing only because it belongs elsewhere (a signing password, for GitHub Actions alone): say so once.
@@ -346,8 +369,9 @@ internal fun KeyPlaces(
             }
             CellMark(cell.state)
         }
-        if (shown == col.id && whole.isNotEmpty()) Text(
-            whole, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = c.onSurface,
+        if (col.id in shown && whole.isNotEmpty()) Text(
+            // Against another open value that differs: the part that isn't the same, in red.
+            differingPart(whole, open.firstOrNull { com.arkhins.akashic.dev.sameValueKey(it) != com.arkhins.akashic.dev.sameValueKey(whole) }, Tint.DANGER.color), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = c.onSurface,
             modifier = Modifier.fillMaxWidth().padding(start = 48.dp, bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(c.surfaceContainerHigh).padding(12.dp),
         )
     }

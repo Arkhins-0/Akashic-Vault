@@ -206,6 +206,8 @@ data class SourceZip(
     val key: String,
     val at: Long,
     val device: String = "",
+    /** Where its parts are: "" the Akashic cloud, "drive" the user's Google Drive, "s3" their own bucket. */
+    val store: String = "",
 ) {
     companion object {
         /** Versions kept for each app; a new one pushes the oldest out of the cloud. */
@@ -214,10 +216,10 @@ data class SourceZip(
 }
 
 /** [zip] as the newest of [appId]'s zips, and the files that fell out (to drop from the cloud). */
-fun ProjectItem.withSource(appId: String, zip: SourceZip): Pair<ProjectItem, List<String>> {
+fun ProjectItem.withSource(appId: String, zip: SourceZip): Pair<ProjectItem, List<SourceZip>> {
     val all = listOf(zip) + sources[appId].orEmpty().filter { it.file != zip.file }
     val kept = all.take(SourceZip.KEEP)
-    return copy(sources = sources + (appId to kept)) to all.drop(SourceZip.KEEP).map { it.file }
+    return copy(sources = sources + (appId to kept)) to all.drop(SourceZip.KEEP)
 }
 
 /** The project without [file] among [appId]'s zips. */
@@ -227,8 +229,8 @@ fun ProjectItem.withoutSource(appId: String, file: String): ProjectItem {
 }
 
 /** Every zip file of the project, or of one app. */
-fun ProjectItem.sourceFiles(appId: String? = null): List<String> =
-    (if (appId == null) sources.values.flatten() else sources[appId].orEmpty()).map { it.file }
+fun ProjectItem.sourceFiles(appId: String? = null): List<SourceZip> =
+    if (appId == null) sources.values.flatten() else sources[appId].orEmpty()
 
 /** One app of a project (a site, an API, a mobile app): its repo, the Vercel projects that host it. */
 @Serializable

@@ -149,13 +149,19 @@ object DbSets {
         }
     }
 
+    /** [live], or the value kept here when it is the same one written in another order. */
+    private fun sameOrder(kept: String?, live: String): String =
+        if (kept != null && sameValueKey(kept) == sameValueKey(live)) kept else live
+
     /** How [set] stands against what the service shows now ([live]), for the names the service gives a value for. */
     fun rows(set: EnvFile, live: List<EnvEntry>): List<SyncRow> {
         val given = live.filter { it.value.isNotEmpty() }
         val names = given.map { it.key }.toSet()
         val here = set.entries.filter { it.key in names && !it.gone }.distinctBy { it.key }
+        val mine = here.associate { it.key to it.value }
         // The set as it is counts as the last sync: whatever differs changed on the service.
-        return RemoteSync.rows(here, RemoteCopy(0, here.map { RemoteValue(it.key, it.value) }), given.map { RemoteValue(it.key, it.value, sensitive = it.secret) }, { true })
+        // An address with the same settings in another order is the same value.
+        return RemoteSync.rows(here, RemoteCopy(0, here.map { RemoteValue(it.key, it.value) }), given.map { g -> RemoteValue(g.key, sameOrder(mine[g.key], g.value), sensitive = g.secret) }, { true })
     }
 
     /**
@@ -165,7 +171,7 @@ object DbSets {
      */
     fun refreshed(set: EnvFile, live: List<EnvEntry>): EnvFile {
         val by = live.associateBy { it.key }
-        val kept = set.entries.map { e -> by[e.key]?.takeIf { it.value.isNotEmpty() && !e.gone }?.let { e.copy(value = it.value) } ?: e }
+        val kept = set.entries.map { e -> by[e.key]?.takeIf { it.value.isNotEmpty() && !e.gone }?.let { e.copy(value = sameOrder(e.value, it.value)) } ?: e }
         val names = set.entries.map { it.key }.toSet()
         return set.copy(entries = kept + live.filter { it.key !in names })
     }

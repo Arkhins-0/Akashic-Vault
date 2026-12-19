@@ -507,7 +507,7 @@ internal fun AwsKeep(state: AppState, remote: AwsRemote, name: String, word: Str
         }
         ToolbarAction(Icons.Rounded.FolderSpecial, "Kept in a project") { state.push(Screen.EnvView(saved.id)) }
     }
-    if (asking) SaveInSheet(state, null, null, { asking = false }) { projectId, repo, app -> keep(projectId, repo, app) }
+    if (asking) SaveInSheet(state, null, null, { asking = false }) { projectId, repo, app, _ -> keep(projectId, repo, app) }
 }
 
 /** Where a list's page is in the AWS console. */

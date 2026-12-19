@@ -437,6 +437,11 @@ internal fun PageArea(state: AppState, modifier: Modifier = Modifier, tabs: @Com
     state.comparing?.let { id -> com.arkhins.akashic.ui.screens.CompareSheet(state, id) { state.comparing = null } }
     // And one that asks how a service comes into a project.
     state.attaching?.let { ask -> com.arkhins.akashic.ui.screens.AttachSheet(state, ask) { state.attaching = null } }
+    // And Akashic's own photo picker, for whatever page asked for a photo.
+    state.platform.photos?.let { lib ->
+        val ask by lib.asking.collectAsState()
+        ask?.let { com.arkhins.akashic.ui.components.PhotoSheet(lib, it) }
+    }
 }
 
 /** Window width from which the sidebar stays beside every page. */

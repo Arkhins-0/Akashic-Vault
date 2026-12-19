@@ -152,8 +152,10 @@ object AwsSign {
     fun headers(
         key: AwsKey, method: String, host: String, path: String, query: String, body: String, region: String, service: String, amzDate: String,
         extra: Map<String, String> = emptyMap(),
+        /** The hash of a body sent as bytes, worked out by the caller; [body] is then "". */
+        bodyHash: String? = null,
     ): Map<String, String> {
-        val hash = if (body.isEmpty()) EMPTY_HASH else hex(sha256(body.encodeToByteArray()))
+        val hash = bodyHash ?: if (body.isEmpty()) EMPTY_HASH else hex(sha256(body.encodeToByteArray()))
         val sent = LinkedHashMap<String, String>()
         extra.forEach { (k, v) -> sent[k] = v }
         sent["x-amz-date"] = amzDate

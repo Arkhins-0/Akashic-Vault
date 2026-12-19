@@ -15,52 +15,120 @@ class Release(val version: String, val date: String, val groups: List<ChangeGrou
  */
 object Changelog {
     /** Changes in the test build that no release has yet: shown on the alpha only, above the releases. */
-    private val next = release("Next", "") {
-        """
-        Unlock
-        - The fingerprint prompt opens by itself each time you open the app or unlock your phone into it, with no need to tap the fingerprint first.
-        - A new unlock screen: the app icon in the middle, a big fingerprint button, and the Unlock button only once you type.
-        Encode and decode
-        - A new page, from the square beside the Vault search: Base64, Base64 URL, hex, URL, JWT, HTML, Unicode and binary, both ways. Decoding finds the format by itself, and shows what a decoded key or file holds.
-        - Each conversion is kept in a history on this device only, sealed with your vault and left out of backups and sync. Tap one to use it again, select some to delete, or clear them all.
-        Tabs
-        - Home's alerts, checkup and lock, and the Codes tab's Add, sit in the search row. The Vault tab has no picture at the top.
-        Living sky
-        - Hills, sun, moon, stars and birds behind the pages, following the time of day. Text and cards switch between light and dark with the sky so they stay readable.
-        - Turn it off, or keep it to the unlock screen or the four tabs, in Appearance.
-        Floating
-        - Rows float on their own cards, with no lines between them. Notes have a thin border in their colour.
-        - The tab bar floats at the foot of every page, also inside one. It slides away while you scroll down and comes back as you scroll up.
-        - Rows grow in as they scroll into view, with a light tick each. Motion and haptics, in You, sets the ticks' strength or turns any of it off.
-        Cards and logins
-        - A card page shows the card with its chip, and a white Expires soon tag.
-        - A login with 2FA opens on its live code, in the site's colour. Tap to copy, hold to open the code's page.
-        Keeps going
-        - A sync, sign-in, save or list you start keeps going when you leave its page, and its spinner is still there when you come back. Locking the vault stops it.
-        Logos
-        - An env set for another service shows that service's logo, such as Render or Railway.
-        - New logos: Akamai and Linode, Algolia, Appwrite, Bun, Clerk, Cloudinary, Coolify, Koyeb, Mailgun, PlanetScale, PocketBase, Pusher, Replicate, Turso and Upstash.
-        Pictures
-        - The picture page lists only the pictures you uploaded. Icons fetched from a login's website stay on that login.
-        - Long-press a picture to delete it, also one in use: it asks first, and the items go back to their logo or letter.
-        Logos
-        - Logos for Airtel, Fi, FamApp, Samsung Wallet and Jio, on their UPI apps and banks.
-        - Logos for 31 more banks and apps: SBI, PNB, Canara, Union Bank, Yes Bank, IndusInd, IDFC FIRST, Amazon Pay, super.money, Maestro and more.
-        Themes
-        - The card at the top of Home takes the theme's colour.
-        Dark mode
-        - Logos keep their own colours in dark mode. Only black or grey parts turn white, like GitHub's and Apple's; Firebase, Discord, PayPal, Stripe, Netflix and 21 others no longer lose a coloured part.
-        - With Dark or OLED chosen, the status bar's clock and icons are white, also when the phone itself is in light mode.
-        Vercel
-        - Encrypted values show and compare again. Vercel stopped sending them in its list, so they looked hidden; only Sensitive ones are.
-        - Values that become readable again don't count as changed, so no "changed on Vercel" alert for values nobody touched.
-        Firebase
-        - A pasted service account key is named after its project, like my_app_service_account.json.
-        - A service account key with line breaks inside its private key is known as one: the Server page shows it, and the checkup no longer says the project has none.
-        """
-    }
+    private val next = release("Next", "") { "" }
 
     private val releases = listOf(
+        release("1.4.0", "19 Dec 2026") {
+            """
+            Zips in your own storage
+            - Source zips can go to your own Google Drive, in a hidden app folder only Akashic sees, or to your own S3 bucket: Cloudflare R2, Backblaze B2, Wasabi or AWS.
+            - Pick where zips go on the zips page. The Akashic account is now an option there, not a must.
+            Photos
+            - A photo picker inside the app: your recent photos and albums in a grid, after one Allow. With some photos allowed, More photos adds others. The gallery app is still a tap away.
+            Free plans
+            - An alert when a Neon project nears its free storage or compute, and when a Supabase project is paused or unhealthy.
+            Values
+            - A database URL with the same settings in another order counts as the same value.
+            - In the value map, open several places at once to compare; the part that differs is marked in red.
+            Linking services
+            - Adding a service to a project only links it. Get from Neon, Supabase and the rest brings values, and you tick which ones, or none.
+            Charts
+            - Neon: one chart of storage over time for all projects on the Neon page, and each project's own chart and figures on its page.
+            - Vercel: deploys per day on a project's page. Supabase: requests over the last week.
+            - Press and drag on a chart to read a day.
+            What's new
+            - Lists every release, so the newest version is at the top.
+            """
+        },
+        release("1.3.0", "18 Dec 2026") {
+            """
+            Sync on Cloudflare
+            - A new sync server: your vault now syncs through Akashic's own server on Cloudflare. The first sync brings your copy over by itself; after that only what changed travels.
+            - Picks up where it stopped: a first sync on a slow line sends small batches and carries on from where it was.
+            Source code in the cloud
+            - Zips of each app's code: upload a zip of an app's source and keep its last 3 versions. They live only in the cloud, sealed with their own key, never on the device or in a backup. Download or delete any of them, and see the space used.
+            More than one account
+            - GitHub, Vercel and Google (Firebase): sign in to several accounts and switch from the Accounts button on each page.
+            A new look
+            - Tiles at the top of every page: the service pages, an app's page, Check-up and the settings pages show what matters first.
+            - A card's page: CVV, PIN and dates as tiles, and a flip button that turns the card over to show its grid.
+            - The Cards list: only the stack scrolls, opening one card at a time; the top of the page stays still.
+            Also
+            - Importing a password export again only adds new logins and updates changed passwords; an older export never puts back an old password.
+            - The gallery button opens the phone's own gallery.
+            """
+        },
+        release("1.2.0", "18 Dec 2026") {
+            """
+            People and papers
+            - Contacts: people with their numbers, birthdays and labels, with optional sync to Google Contacts.
+            - Personal IDs and vehicles: Aadhaar, PAN, licence, passport and certificates with their scans; a vehicle's RC, insurance, PUC, tax and service history.
+            - Yggdrasil, the family tree: a map of your family with you in the middle. Several marriages, search, a view from anyone's side, and sharing as a web page or a GEDCOM file.
+            Hard to lose
+            - Undo and a bin: deleted items wait 30 days before they go for good.
+            - Restore points: up to 12 earlier copies of the vault, kept daily and before a sync, an import or a big delete.
+            - Earlier passwords: each login remembers its last 10.
+            - Leak check: finds passwords that appear in known breaches. Only the first five characters of each password's hash leave the device.
+            - Emergency sheet: a page to print with your recovery code.
+            Also
+            - Passkeys on Android 14 and later, and fingerprint unlock when filling in other apps.
+            - New card and vault pages, and real logos for more services.
+            - Sync no longer fails on large vaults, and a sync that was only interrupted isn't shown as an error.
+            """
+        },
+        release("1.1.0", "16 Dec 2026") {
+            """
+            Scrolling
+            - Cards stack at the top and bottom edges while scrolling, darkening and softening as they go behind. A switch for it in Motion and haptics.
+            - Line numbers in multi-line values and in the JSON view.
+            Changes and sync
+            - Blank lines around a value no longer count as a change, and the newer change wins when syncing.
+            Also
+            - Project map: pinch and drag work when a finger starts on a node.
+            - A faster Passwords list, Google stacks with the Google logo, code cards that change by swipe only, and a tap on a logo opens the picture.
+            - An animated start screen, firmer cards in sheets, clearer error reports and a Sky time setting.
+            Unlock
+            - The fingerprint prompt opens by itself each time you open the app or unlock your phone into it, with no need to tap the fingerprint first.
+            - A new unlock screen: the app icon in the middle, a big fingerprint button, and the Unlock button only once you type.
+            Encode and decode
+            - A new page, from the square beside the Vault search: Base64, Base64 URL, hex, URL, JWT, HTML, Unicode and binary, both ways. Decoding finds the format by itself, and shows what a decoded key or file holds.
+            - Each conversion is kept in a history on this device only, sealed with your vault and left out of backups and sync. Tap one to use it again, select some to delete, or clear them all.
+            Tabs
+            - Home's alerts, checkup and lock, and the Codes tab's Add, sit in the search row. The Vault tab has no picture at the top.
+            Living sky
+            - Hills, sun, moon, stars and birds behind the pages, following the time of day. Text and cards switch between light and dark with the sky so they stay readable.
+            - Turn it off, or keep it to the unlock screen or the four tabs, in Appearance.
+            Floating
+            - Rows float on their own cards, with no lines between them. Notes have a thin border in their colour.
+            - The tab bar floats at the foot of every page, also inside one. It slides away while you scroll down and comes back as you scroll up.
+            - Rows grow in as they scroll into view, with a light tick each. Motion and haptics, in You, sets the ticks' strength or turns any of it off.
+            Cards and logins
+            - A card page shows the card with its chip, and a white Expires soon tag.
+            - A login with 2FA opens on its live code, in the site's colour. Tap to copy, hold to open the code's page.
+            Keeps going
+            - A sync, sign-in, save or list you start keeps going when you leave its page, and its spinner is still there when you come back. Locking the vault stops it.
+            Logos
+            - An env set for another service shows that service's logo, such as Render or Railway.
+            - New logos: Akamai and Linode, Algolia, Appwrite, Bun, Clerk, Cloudinary, Coolify, Koyeb, Mailgun, PlanetScale, PocketBase, Pusher, Replicate, Turso and Upstash.
+            Pictures
+            - The picture page lists only the pictures you uploaded. Icons fetched from a login's website stay on that login.
+            - Long-press a picture to delete it, also one in use: it asks first, and the items go back to their logo or letter.
+            Logos
+            - Logos for Airtel, Fi, FamApp, Samsung Wallet and Jio, on their UPI apps and banks.
+            - Logos for 31 more banks and apps: SBI, PNB, Canara, Union Bank, Yes Bank, IndusInd, IDFC FIRST, Amazon Pay, super.money, Maestro and more.
+            Themes
+            - The card at the top of Home takes the theme's colour.
+            Dark mode
+            - Logos keep their own colours in dark mode. Only black or grey parts turn white, like GitHub's and Apple's; Firebase, Discord, PayPal, Stripe, Netflix and 21 others no longer lose a coloured part.
+            - With Dark or OLED chosen, the status bar's clock and icons are white, also when the phone itself is in light mode.
+            Vercel
+            - Encrypted values show and compare again. Vercel stopped sending them in its list, so they looked hidden; only Sensitive ones are.
+            - Values that become readable again don't count as changed, so no "changed on Vercel" alert for values nobody touched.
+            Firebase
+            - A pasted service account key is named after its project, like my_app_service_account.json.
+            - A service account key with line breaks inside its private key is known as one: the Server page shows it, and the checkup no longer says the project has none.
+            """
+        },
         release("1.0.0", "15 Dec 2026") {
             """
             Checked against each platform's current documentation

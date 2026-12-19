@@ -93,6 +93,7 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
     var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var confirmSignOut by remember { mutableStateOf(false) }
     var accountsOpen by remember { mutableStateOf(false) }
+    var plan by remember { mutableStateOf<String?>(null) }
     val sets by state.vault.envFiles.collectAsState()
 
     LaunchedEffect(s.orgId, round) {
@@ -101,7 +102,10 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
             val t = state.neon.token() ?: return@run
             error = null
             val done = withTimeoutOrNull(45_000) {
-                try { projects = c.projects(t, state.neon.orgId()).also { all -> state.neon.alsoReaches(all.map { it.id }) } } catch (e: NeonException) { error = e.message }
+                try {
+                    projects = c.projects(t, state.neon.orgId()).also { all -> state.neon.alsoReaches(all.map { it.id }); state.usage.record(com.arkhins.akashic.sync.UsageLog.neon(all)) }
+                    plan = runCatching { c.plan(t) }.getOrNull()
+                } catch (e: NeonException) { error = e.message }
                 true
             }
             if (done == null) error = "Neon is taking too long to answer. Tap Reload to try again."
@@ -138,6 +142,7 @@ private fun NeonProjects(state: AppState, s: KeyState.SignedIn) {
                     val inProjects = list.count { p -> kept.any { it.remoteId.substringBefore('/') == p.id } }
                     BentoGroup(listOf(Bento(Icons.Rounded.Link, Tint.PROJECT, "Connection sets", "${kept.size}", if (inProjects == 1) "In 1 project" else "In $inProjects projects") {}))
                 }
+                NeonUsage(state, list, neonFree(plan))
                 if (list.size > 8) VaultTextField(filter, { filter = it }, "Search projects", FormPadding.padding(top = 8.dp, bottom = 8.dp).sinkAway())
                 LayerHeader(Icons.Rounded.Storage, DBT, "Projects", "${list.size}")
                 val shown = list.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
@@ -181,6 +186,7 @@ fun NeonProjectScreen(state: AppState, id: String, name: String) {
     var uriNote by remember(id) { mutableStateOf<String?>(null) }
     var round by remember(id) { mutableStateOf(0) }
     var tableCount by remember(id) { mutableStateOf<Int?>(null) }
+    var plan by remember(id) { mutableStateOf<String?>(null) }
     val uri = LocalUriHandler.current
 
     // The project: its branches and the hosts they are reached at.
@@ -195,9 +201,11 @@ fun NeonProjectScreen(state: AppState, id: String, name: String) {
                     val b = async { c.branches(t, id) }
                     val e = async { c.endpoints(t, id) }
                     val p = async { runCatching { c.projects(t, state.neon.orgId(id)).firstOrNull { it.id == id } }.getOrNull() }
+                    val pl = async { runCatching { c.plan(t) }.getOrNull() }
                     val list = b.await()
                     endpoints = e.await()
-                    project = p.await()
+                    project = p.await()?.also { state.usage.record(com.arkhins.akashic.sync.UsageLog.neon(listOf(it))) }
+                    plan = pl.await()
                     // A saved copy says which branch was being looked at.
                     val kept = sets.firstOrNull { DbSets.isNeon(it) && it.remoteId.substringBefore('/') == id }?.remoteId?.substringAfter('/', "")
                     if (branch == null || list.none { it.id == branch }) branch = list.firstOrNull { it.id == kept }?.id ?: list.firstOrNull()?.id
@@ -263,6 +271,7 @@ fun NeonProjectScreen(state: AppState, id: String, name: String) {
             list.firstOrNull { it.id == branch }?.bytes?.takeIf { it > 0 }?.let { Stat(Icons.Rounded.DataUsage, Tint.API, DbBrowse.size(it), "Data") }
                 ?: Stat(Icons.Rounded.Person, Tint.API, "${roles.count { !it.protected }}", if (roles.count { !it.protected } == 1) "Role" else "Roles"),
         ))
+        project?.let { NeonProjectUsage(state, it, neonFree(plan)) }
         // Each branch has its own data, hosts and passwords, so everything below is for the one picked.
         LayerHeader(Icons.AutoMirrored.Rounded.CallSplit, DBT, "Branch", list.firstOrNull { it.id == branch }?.state?.takeIf { it.isNotBlank() && it != "ready" })
         ChipRow(FormPadding.padding(bottom = 4.dp)) {

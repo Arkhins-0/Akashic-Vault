@@ -87,8 +87,18 @@ import kotlinx.coroutines.launch
 /** One name a service holds: a variable, or a secret. [value] is null when the service keeps it back. */
 class RemoteName(val name: String, val value: String?, val secret: Boolean)
 
-/** One place a service holds values for (the repository, Production, a deploy context), ready to be kept as a set. */
-class RemotePlace(val label: String, /** What it holds, as the pull-up lists it. */ val names: List<RemoteName>, val make: () -> EnvFile) {
+/**
+ * One place a service holds values for (the repository, Production, a deploy context), ready to be
+ * kept as a set. [linked] is the set already made for it, whose missing values are offered; with
+ * [pickable] the names to take can be ticked one by one.
+ */
+class RemotePlace(
+    val label: String, /** What it holds, as the pull-up lists it. */ val names: List<RemoteName>,
+    val linked: EnvFile? = null, val pickable: Boolean = false, private val build: (Set<String>?) -> EnvFile,
+) {
+    /** The set to save: with [chosen] names only, or all of them when null. */
+    fun make(chosen: Set<String>? = null): EnvFile = build(chosen)
+
     val values: Int get() = names.size
 
     /** How many come as a name only. */
@@ -100,6 +110,21 @@ class Into(val projectId: String, val repo: String, val app: String)
 
 /** Works out, from what a service gave, the places the vault has no set for yet. Reads and saves nothing. */
 internal object GetHere {
+    /**
+     * A place to get, for the services whose values can be taken one by one: a new config of
+     * [entries], or, when [saved] (linked already) has it, only the names it has no value for,
+     * filled into it. Null when there is nothing left to get.
+     */
+    private fun place(label: String, entries: List<EnvEntry>, saved: EnvFile?, hidden: (EnvEntry) -> Boolean, fresh: (List<EnvEntry>) -> EnvFile): RemotePlace? {
+        val missing = if (saved == null) entries
+            else entries.filter { e -> saved.entries.none { it.key == e.key && (it.gone || it.value.isNotEmpty() || e.value.isEmpty()) } }
+        if (missing.isEmpty()) return null
+        return RemotePlace(label, missing.map { RemoteName(it.key, if (hidden(it)) null else it.value, it.secret) }, saved, pickable = true) { chosen ->
+            val pick = missing.filter { chosen == null || it.key in chosen }
+            if (saved == null) fresh(pick) else DbSets.refreshed(saved, pick)
+        }
+    }
+
     /** A repo's Actions places that hold something and aren't saved: the repository, each environment. */
     fun github(fullName: String, live: List<LiveScope>, saved: List<EnvFile>, project: ProjectItem?): List<RemotePlace> {
         val owner = fullName.substringBefore('/')
@@ -143,12 +168,13 @@ internal object GetHere {
         // The ones Netlify marks secret: their value comes for local development only.
         val kept = vars.filter { it.secret }.map { it.key }.toSet()
         return NetlifyEnv.contexts(vars)
-            .filter { ctx -> NetlifyEnv.entries(vars, ctx).isNotEmpty() && saved.none { it.serviceKind == Service.NETLIFY && it.environment == ctx } }
-            .map { ctx ->
-                val names = NetlifyEnv.entries(vars, ctx).map { e -> RemoteName(e.key, e.value.takeIf { it.isNotEmpty() || e.key !in kept }, secret = e.key in kept) }
-                RemotePlace(netlifyContextLabel(ctx), names) {
+            .filter { ctx -> NetlifyEnv.entries(vars, ctx).isNotEmpty() }
+            .mapNotNull { ctx ->
+                // Netlify's own secrets are told by name; the site's ID always goes with a new config.
+                val entries = NetlifyEnv.entries(vars, ctx).map { it.copy(secret = it.key in kept) }
+                place(netlifyContextLabel(ctx), entries, saved.firstOrNull { it.serviceKind == Service.NETLIFY && it.environment == ctx }, { it.value.isEmpty() && it.key in kept }) { pick ->
                     EnvFile(
-                        project = name, environment = ctx, entries = NetlifyEnv.set(site, vars, ctx), kind = Service.NETLIFY.storedKind,
+                        project = name, environment = ctx, entries = pick.map { it.copy(secret = true) } + NetlifyEnv.set(site, emptyList(), ctx), kind = Service.NETLIFY.storedKind,
                         service = Service.NETLIFY.label, remoteId = site.id, projectId = into.projectId, repo = into.repo, app = into.app,
                     )
                 }
@@ -157,38 +183,43 @@ internal object GetHere {
 
     /** A Cloudflare Pages project's production and preview values, or a Worker's, that aren't saved. */
     fun cloudflare(remote: CfRemote, name: String, byEnvironment: List<Pair<String, List<CfVar>>>, saved: List<EnvFile>, into: Into): List<RemotePlace> =
-        byEnvironment.filter { (env, vars) -> vars.isNotEmpty() && cfSaved(saved, remote, env) == null }.map { (env, vars) ->
-            RemotePlace(if (env == "worker") "Worker" else env.replaceFirstChar { it.uppercase() }, vars.map { RemoteName(it.name, if (it.secret) null else it.value, it.secret) }) {
+        byEnvironment.filter { (_, vars) -> vars.isNotEmpty() }.mapNotNull { (env, vars) ->
+            place(if (env == "worker") "Worker" else env.replaceFirstChar { it.uppercase() }, cfEntries(vars), cfSaved(saved, remote, env), { it.secret }) { pick ->
                 EnvFile(
                     project = name, environment = env, kind = Service.CLOUDFLARE.storedKind, service = Service.CLOUDFLARE.label,
-                    entries = cfEntries(vars), remoteId = remote.id, projectId = into.projectId, repo = into.repo, app = into.app,
+                    entries = pick, remoteId = remote.id, projectId = into.projectId, repo = into.repo, app = into.app,
                 )
             }
         }
 
-    /** A Neon project's branches that aren't saved, each with the connection read for it. A branch with nothing to connect to is left out. */
+    /**
+     * A Neon project's branches, each with the connection read for it: a new config for a branch
+     * not saved, the values still missing for one linked already. A branch with nothing to connect to is left out.
+     */
     fun neon(project: NeonProject, name: String, branches: List<Pair<NeonBranch, List<EnvEntry>>>, saved: List<EnvFile>, into: Into): List<RemotePlace> =
-        branches.filter { (b, entries) -> entries.isNotEmpty() && !neonSaved(saved, project.id, b) }.map { (b, entries) ->
-            RemotePlace(b.name, entries.map { RemoteName(it.key, it.value, it.secret) }) {
+        branches.filter { (_, entries) -> entries.isNotEmpty() }.mapNotNull { (b, entries) ->
+            place(b.name, entries, neonSet(saved, project.id, b), { false }) { pick ->
                 EnvFile(
-                    project = name, environment = b.name, entries = entries, kind = Service.OTHER.id, service = DbSets.NEON,
+                    project = name, environment = b.name, entries = pick, kind = Service.OTHER.id, service = DbSets.NEON,
                     remoteId = DbSets.neonId(project.id, b.id), projectId = into.projectId, repo = into.repo, app = into.app,
                 )
             }
         }
 
-    /** A branch is saved when a config was made from it, or one typed by hand carries its name. */
-    fun neonSaved(saved: List<EnvFile>, projectId: String, b: NeonBranch): Boolean = saved.any {
+    /** The config of a branch: the one made from it, or one typed by hand under its name. */
+    fun neonSet(saved: List<EnvFile>, projectId: String, b: NeonBranch): EnvFile? = saved.firstOrNull {
         DbSets.isNeon(it) && (it.remoteId == DbSets.neonId(projectId, b.id) || it.remoteId.isBlank() && it.environment.equals(b.name, ignoreCase = true))
     }
 
+    /** A branch is saved when a config was made from it, or one typed by hand carries its name. */
+    fun neonSaved(saved: List<EnvFile>, projectId: String, b: NeonBranch): Boolean = neonSet(saved, projectId, b) != null
+
     /** A Supabase project's address and API keys, when no config was made from the project yet. A key Supabase keeps back comes as its name. */
     fun supabase(ref: String, name: String, keys: List<SupabaseKey>, saved: List<EnvFile>, into: Into): List<RemotePlace> {
-        if (saved.any { DbSets.isSupabase(it) && it.remoteId == ref }) return emptyList()
         val entries = DbSets.supabaseEntries(ref, keys)
-        return listOf(RemotePlace("Keys", entries.map { RemoteName(it.key, if (it.secret && it.value.isEmpty()) null else it.value, it.secret) }) {
+        return listOfNotNull(place("Keys", entries, saved.firstOrNull { DbSets.isSupabase(it) && it.remoteId == ref }, { it.secret && it.value.isEmpty() }) { pick ->
             EnvFile(
-                project = name, environment = "", entries = entries, kind = Service.OTHER.id, service = DbSets.SUPABASE,
+                project = name, environment = "", entries = pick, kind = Service.OTHER.id, service = DbSets.SUPABASE,
                 remoteId = ref, projectId = into.projectId, repo = into.repo, app = into.app,
             )
         })
@@ -199,6 +230,7 @@ internal object GetHere {
         val names = places.joinToString(", ") { it.label }
         val hidden = places.sumOf { it.hidden }
         val open = places.sumOf { it.values } - hidden
+        if (places.all { it.linked != null }) return (if (places.size == 1) "$names is linked here" else "$names are linked here") + ". Tick the values to fill in."
         return (if (places.size == 1) "$names becomes a config here" else "Each of $names becomes a config here") +
             (if (open > 0) ", with ${if (open == 1) "1 value" else "$open values"} filled in." else ".") +
             (if (hidden > 0) " ${if (hidden == 1) "1 secret comes as a name" else "$hidden secrets come as names"} to paste into: $where never gives ${if (hidden == 1) "it" else "those"} back." else "")
@@ -213,7 +245,7 @@ private const val FOLD = 6
  * its name. A value shows as the Values setting says; a tap on its row shows or hides it.
  */
 @Composable
-internal fun GetList(where: String, places: List<RemotePlace>) {
+internal fun GetList(where: String, places: List<RemotePlace>, /** The names left unticked, by place; null when every name is taken. */ off: MutableMap<Int, Set<String>>? = null) {
     val c = MaterialTheme.colorScheme
     val view = LocalValueView.current
     Text(GetHere.says(where, places), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
@@ -260,6 +292,10 @@ internal fun GetList(where: String, places: List<RemotePlace>) {
                         )
                     }
                     Chip(if (n.secret) "Secret" else "Variable", if (n.secret) Tint.API else Tint.ENV)
+                    if (off != null && place.pickable) {
+                        val skipped = off[at].orEmpty()
+                        androidx.compose.material3.Checkbox(n.name !in skipped, { on -> off[at] = if (on) skipped - n.name else skipped + n.name })
+                    }
                 }
             }
             if (rows.size < place.names.size) {
@@ -278,11 +314,20 @@ internal fun GetList(where: String, places: List<RemotePlace>) {
 
 /** The pull-up over a card: what was found, then Save. */
 @Composable
-private fun GetSheet(where: String, places: List<RemotePlace>, onCancel: () -> Unit, onSave: () -> Unit) {
+private fun GetSheet(where: String, places: List<RemotePlace>, onCancel: () -> Unit, onSave: (List<EnvFile>) -> Unit) {
+    val off = remember(places) { mutableStateMapOf<Int, Set<String>>() }
+    val taking = places.withIndex().sumOf { (i, p) -> p.names.count { it.name !in off[i].orEmpty() } }
     KitSheet("Save from $where?", Tint.PROJECT, Icons.Rounded.CloudDownload, onCancel) { close ->
-        GetList(where, places)
+        GetList(where, places, off)
         Spacer(Modifier.height(20.dp))
-        MainButton("Save", Modifier.fillMaxWidth()) { close(onSave) }
+        MainButton(if (places.any { it.pickable }) "Save $taking" else "Save", Modifier.fillMaxWidth(), enabled = taking > 0 || places.none { it.pickable }) {
+            // A place with nothing ticked is left as it is; a new one with nothing ticked is still linked.
+            val made = places.mapIndexedNotNull { i, p ->
+                val chosen = p.names.map { it.name }.toSet() - off[i].orEmpty()
+                if (p.linked != null && chosen.isEmpty()) null else p.make(if (p.pickable) chosen else null)
+            }
+            close { onSave(made) }
+        }
         Spacer(Modifier.height(8.dp))
         TextButton({ close {} }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = CircleShape) {
             Text("Cancel", style = MaterialTheme.typography.titleMedium)
@@ -304,10 +349,10 @@ internal fun rememberGet(state: AppState, where: String, key: Any?, read: (suspe
     var busy by remember(key) { mutableStateOf(false) }
     var found by remember(key) { mutableStateOf<List<RemotePlace>?>(null) }
     found?.let { places ->
-        GetSheet(where, places, onCancel = { found = null }) {
-            places.forEach { state.vault.saveEnv(it.make()) }
+        GetSheet(where, places, onCancel = { found = null }) { made ->
+            made.forEach { state.vault.saveEnv(it) }
             found = null
-            state.say(scope, if (places.size == 1) "Saved ${places[0].label} from $where" else "Saved ${places.size} from $where")
+            state.say(scope, if (made.size == 1) "Saved ${places.firstOrNull { p -> p.linked?.id == made[0].id }?.label ?: made[0].environment.ifBlank { made[0].project }} from $where" else "Saved ${made.size} from $where")
         }
     }
     if (read == null) return null
@@ -402,14 +447,16 @@ internal fun rememberServiceGet(state: AppState, node: HostingNode, projectId: S
             val project = c.projects(t, state.neon.orgId(id.orEmpty())).firstOrNull { if (id != null) it.id == id else it.name.equals(node.name, ignoreCase = true) }
                 ?: throw IllegalStateException("No project called ${node.name} on Neon.")
             val saved = state.vault.envFiles.value.filter { s -> DbSets.isNeon(s) && (s.remoteId.substringBefore('/') == project.id || node.sets.any { it.id == s.id }) }
-            val fresh = c.branches(t, project.id).filter { it.state != "archived" && !GetHere.neonSaved(saved, project.id, it) }
+            // Every live branch: a new one becomes a config, a linked one gets the values it lacks.
+            val fresh = c.branches(t, project.id).filter { it.state != "archived" }
             GetHere.neon(project, node.name, fresh.map { b -> b to neonLive(c, t, project.id, b.id) }, saved, into)
         })
         // A Supabase project is kept whole, as one config: only a card typed by hand has it still to get.
-        node.service == Service.SUPABASE && node.sets.none { it.remoteId.isNotBlank() } && supabaseIn is KeyState.SignedIn && state.supabase.client != null -> rememberGet(state, "Supabase", node.key, suspend {
+        node.service == Service.SUPABASE && supabaseIn is KeyState.SignedIn && state.supabase.client != null -> rememberGet(state, "Supabase", node.key, suspend {
             val c = state.supabase.client!!
             val t = state.supabase.token() ?: throw IllegalStateException("Connect Supabase first.")
-            val ref = c.projects(t).firstOrNull { it.name.equals(node.name, ignoreCase = true) }?.ref
+            // The project a config was linked to, else the one of the card's name.
+            val ref = node.sets.firstOrNull { it.remoteId.isNotBlank() }?.remoteId ?: c.projects(t).firstOrNull { it.name.equals(node.name, ignoreCase = true) }?.ref
                 ?: throw IllegalStateException("No project called ${node.name} on Supabase.")
             GetHere.supabase(ref, node.name, c.keys(t, ref), state.vault.envFiles.value, into)
         })

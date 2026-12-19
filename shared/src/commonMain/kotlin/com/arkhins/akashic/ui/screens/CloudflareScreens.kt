@@ -503,7 +503,7 @@ internal fun CfStoreKeep(state: AppState, store: CfStore, name: String) {
     }
     if (saved == null) ToolbarAction(Icons.Rounded.CreateNewFolder, "Keep in a project") { if (state.vault.projects.value.isEmpty()) keep("", "", "") else asking = true }
     else ToolbarAction(Icons.Rounded.FolderSpecial, "Kept in a project") { state.push(Screen.EnvView(saved.id)) }
-    if (asking) SaveInSheet(state, null, null, { asking = false }) { projectId, repo, app -> keep(projectId, repo, app) }
+    if (asking) SaveInSheet(state, null, null, { asking = false }) { projectId, repo, app, _ -> keep(projectId, repo, app) }
 }
 
 /** The variables as entries to keep: secrets go in by name, to be filled in here. */
@@ -523,12 +523,12 @@ private fun rememberCfSave(state: AppState, remote: CfRemote): (String, List<CfV
     val scope = rememberCoroutineScope()
     var asking by remember(remote.id) { mutableStateOf<Pair<String, List<CfVar>>?>(null) }
     asking?.let { (env, vars) ->
-        SaveInSheet(state, null, null, { asking = null }) { projectId, repo, app ->
+        SaveInSheet(state, null, null, { asking = null }, values = vars.size) { projectId, repo, app, withValues ->
             val made = state.vault.saveEnv(EnvFile(
                 project = remote.name, environment = env, kind = Service.CLOUDFLARE.storedKind, service = Service.CLOUDFLARE.label,
-                entries = cfEntries(vars), remoteId = remote.id, projectId = projectId, repo = repo, app = app,
+                entries = if (withValues) cfEntries(vars) else emptyList(), remoteId = remote.id, projectId = projectId, repo = repo, app = app,
             ))
-            state.say(scope, "Saved ${made.project} · $env")
+            state.say(scope, if (withValues) "Saved ${made.project} · $env" else "Linked ${made.project} · $env")
         }
     }
     return { env, vars ->

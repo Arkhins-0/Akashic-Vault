@@ -128,6 +128,16 @@ class SupabaseClient(private val http: Http) {
         }.sortedBy { it.name.lowercase() }
     } catch (e: SupabaseException) { if (e.status == 401 || e.status == 0) throw e else emptyList() }
 
+    /**
+     * API requests to the project over the last 7 days, as (time, count) in Supabase's buckets:
+     * REST, auth, storage and realtime added up. Supabase's usage endpoint; it may refuse a token.
+     */
+    suspend fun apiCounts(token: String, ref: String): List<Pair<Long, Long>> =
+        arr(api(token, "/v1/projects/${enc(ref)}/analytics/endpoints/usage.api-counts?interval=7day")).mapNotNull { o ->
+            val at = stampMillis(o["timestamp"] as? JsonPrimitive) ?: return@mapNotNull null
+            at to o.entries.filter { it.key.startsWith("total_") }.sumOf { (it.value as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toLong() ?: 0L }
+        }.sortedBy { it.first }
+
     private suspend fun api(token: String, path: String, method: String = "GET", body: String? = null): String {
         val headers = mapOf("Authorization" to "Bearer $token", "Accept" to "application/json", "User-Agent" to GitHubClient.USER_AGENT)
         val r = try { http.request(method, API + path, body, headers, "application/json") } catch (e: kotlinx.coroutines.CancellationException) {
@@ -171,4 +181,20 @@ class SupabaseClient(private val http: Http) {
         }
         private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
     }
+}
+
+/** A time Supabase gives as an ISO string or as seconds, millis or micros since 1970; null when it's neither. */
+internal fun stampMillis(p: JsonPrimitive?): Long? {
+    val text = p?.contentOrNull?.trim().orEmpty()
+    text.toDoubleOrNull()?.let { n ->
+        return when {
+            n > 1e14 -> (n / 1000).toLong()
+            n > 1e11 -> n.toLong()
+            n > 0 -> (n * 1000).toLong()
+            else -> null
+        }
+    }
+    val day = com.arkhins.akashic.dev.parseIsoDate(text.take(10)) ?: return null
+    val time = Regex("""T(\d{2}):(\d{2})(?::(\d{2}))?""").find(text)?.destructured?.toList()?.map { it.toLongOrNull() ?: 0L } ?: listOf(0L, 0L, 0L)
+    return day + time[0] * 3_600_000 + time[1] * 60_000 + time[2] * 1000
 }

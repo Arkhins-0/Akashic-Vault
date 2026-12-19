@@ -23,6 +23,10 @@ data class NeonProject(
     val id: String, val name: String, val region: String, val pgVersion: Int, val orgId: String,
     /** False when the project doesn't keep role passwords: connection strings then come without one. */
     val storesPasswords: Boolean,
+    /** What the project holds, all branches with their history (bytes); 0 when Neon doesn't say. */
+    val storageBytes: Long = 0,
+    /** Compute used this month, weighted by size (seconds at 1 CU); 0 when Neon doesn't say. */
+    val computeSeconds: Long = 0,
 )
 
 /** A branch: its own copy of the data, with its own hosts and passwords. [state] is init, resetting, ready or archived. */
@@ -134,7 +138,16 @@ class NeonClient(private val http: Http) {
         p.str("id").ifBlank { return null }, p.str("name"), p.str("region_id"),
         (p["pg_version"] as? JsonPrimitive)?.intOrNull ?: 0, p.str("org_id"),
         (p["store_passwords"] as? JsonPrimitive)?.booleanOrNull != false,
+        storageBytes = p.long("synthetic_storage_size"),
+        computeSeconds = p.long("compute_time_seconds").takeIf { it > 0 } ?: p.long("cpu_used_sec"),
     )
+
+    private fun JsonObject.long(k: String): Long = (this[k] as? JsonPrimitive)?.let { it.longOrNull ?: it.contentOrNull?.toDoubleOrNull()?.toLong() } ?: 0
+
+    /** The plan of the key's owner as Neon names it ("free", "launch", "scale"…); blank when Neon doesn't say. */
+    suspend fun plan(token: String): String = try {
+        obj(api(token, "/users/me"))?.str("plan").orEmpty()
+    } catch (e: NeonException) { "" }
 
     /** The account's API keys by name (GET /api_keys). Neon never gives the keys themselves. */
     suspend fun apiKeys(token: String): List<TokenName> {

@@ -335,13 +335,18 @@ internal fun SavedCopy(
     LayerHeader(Icons.Rounded.Lock, DBT, "In Akashic", if (saved == null) "not saved yet" else null)
     if (live.isEmpty()) { SoftNote("Nothing to save yet.", Tint.NEUTRAL, Icons.Rounded.Info); return }
     if (saved == null) {
-        Group { row { LinkRow(Icons.Rounded.CloudDownload, DBT, "Save in Akashic", live.take(3).joinToString(", ") { it.key } + if (live.size > 3) " +${live.size - 3}" else "", value = "Save") { picking = true } } }
+        Group { row { LinkRow(Icons.Rounded.CloudDownload, DBT, "Add to a project", live.take(3).joinToString(", ") { it.key } + if (live.size > 3) " +${live.size - 3}" else "", value = "Add") { picking = true } } }
     } else {
         val rows = DbSets.rows(saved, live)
         val changed = rows.count { it.state != SyncState.SAME }
         Group {
             row {
-                if (changed == 0) LinkRow(Icons.Rounded.CheckCircle, Tint.ENV, saved.fullPlace(), "Same as $where") { state.push(Screen.EnvView(saved.id)) }
+                // Linked with no values yet: they come from here or from the card's Get.
+                if (saved.entries.none { !it.gone && it.value.isNotEmpty() }) LinkRow(Icons.Rounded.Link, DBT, saved.fullPlace(), "Linked · no values", value = "Get all") {
+                    state.vault.saveEnv(DbSets.refreshed(state.vault.envFiles.value.firstOrNull { it.id == saved.id } ?: saved, live))
+                    state.say(scope, "Got ${live.size} values from $where")
+                }
+                else if (changed == 0) LinkRow(Icons.Rounded.CheckCircle, Tint.ENV, saved.fullPlace(), "Same as $where") { state.push(Screen.EnvView(saved.id)) }
                 else LinkRow(Icons.Rounded.Sync, Tint.API, saved.fullPlace(), "$changed ${if (changed == 1) "value" else "values"} changed on $where", value = "Update") {
                     state.vault.saveEnv(DbSets.refreshed(state.vault.envFiles.value.firstOrNull { it.id == saved.id } ?: saved, live))
                     state.say(scope, "Updated from $where")
@@ -349,11 +354,12 @@ internal fun SavedCopy(
             }
         }
         // Two connection strings end the same way; what tells them apart is the password inside.
-        if (changed > 0) CompareTable(rows, where) { v -> PgUrl.parse(v)?.takeIf { it.password.isNotEmpty() }?.let { tail(it.password) } }
+        if (changed > 0 && saved.entries.any { !it.gone && it.value.isNotEmpty() }) CompareTable(rows, where) { v -> PgUrl.parse(v)?.takeIf { it.password.isNotEmpty() }?.let { tail(it.password) } }
     }
-    if (picking) SaveInSheet(state, DbUses.home(uses), suggest, { picking = false }) { projectId, repo, app ->
-        val set = state.vault.saveEnv(make().copy(projectId = projectId, repo = repo, app = app))
-        state.say(scope, "Saved ${set.entries.size} values")
+    if (picking) SaveInSheet(state, DbUses.home(uses), suggest, { picking = false }, values = live.size) { projectId, repo, app, withValues ->
+        val made = make()
+        val set = state.vault.saveEnv(made.copy(projectId = projectId, repo = repo, app = app, entries = if (withValues) made.entries else emptyList()))
+        state.say(scope, if (withValues) "Saved ${set.entries.size} values" else "Linked ${set.project}")
     }
 }
 
@@ -380,35 +386,39 @@ internal object SavePlace {
 @Composable
 internal fun SaveInSheet(
     state: AppState, home: EnvFile?, suggest: Pair<ProjectItem, String>?, onDismiss: () -> Unit,
-    save: (projectId: String, repo: String, app: String) -> Unit,
+    /** How many values could come along; above 0 a switch offers them, off by default so the place is only linked. */
+    values: Int = 0,
+    save: (projectId: String, repo: String, app: String, withValues: Boolean) -> Unit,
 ) {
+    var bring by remember { mutableStateOf(false) }
     val projects by state.vault.projects.collectAsState()
     // Reached from a project's page, or an app's page in it: that place comes first.
     val from = remember { state.cameFrom() }
     val here = from?.let { f -> projects.firstOrNull { it.id == f.projectId } }
     val first = home?.let { h -> projects.firstOrNull { it.id == h.projectId } }?.takeIf { it.id != here?.id }
     val second = suggest?.takeIf { it.first.id != first?.id && it.first.id != here?.id }
-    KitSheet("Save in", Tint.PROJECT, Icons.Rounded.Folder, onDismiss) { close ->
+    KitSheet(if (values > 0 && !bring) "Link to" else "Save in", Tint.PROJECT, Icons.Rounded.Folder, onDismiss) { close ->
+        if (values > 0) Group { row { FormToggle(Icons.Rounded.CloudDownload, Tint.API, "Bring the ${if (values == 1) "value" else "$values values"}", bring) { bring = it } } }
         Group {
             if (here != null && from != null) {
                 val app = here.appList.firstOrNull { it.id == from.appId }
                 val place = SavePlace.from(from, here.id, home, suggest?.let { it.first.id to it.second })
                 row {
                     LinkRow(Icons.Rounded.Folder, Tint.PROJECT, listOfNotNull(here.name, app?.name).joinToString(" › "), "Where you came from", value = "Save") {
-                        close { save(here.id, place.first, place.second.ifEmpty { state.appFor(here.id, place.first) }) }
+                        close { save(here.id, place.first, place.second.ifEmpty { state.appFor(here.id, place.first) }, bring) }
                     }
                 }
             }
             if (first != null && home != null) {
-                row { LinkRow(Icons.Rounded.Folder, Tint.PROJECT, first.name, "Already uses this in ${home.fullPlace()}", value = "Save") { close { save(first.id, home.repo, home.app) } } }
+                row { LinkRow(Icons.Rounded.Folder, Tint.PROJECT, first.name, "Already uses this in ${home.fullPlace()}", value = "Save") { close { save(first.id, home.repo, home.app, bring) } } }
             }
             second?.let { (p, repo) ->
-                row { LinkRow(Icons.Rounded.Folder, Tint.PROJECT, p.name, "Builds from the same repo", value = "Save") { close { save(p.id, repo, state.appFor(p.id, repo)) } } }
+                row { LinkRow(Icons.Rounded.Folder, Tint.PROJECT, p.name, "Builds from the same repo", value = "Save") { close { save(p.id, repo, state.appFor(p.id, repo), bring) } } }
             }
             projects.filter { it.id != here?.id && it.id != first?.id && it.id != second?.first?.id }.sortedBy { it.name.lowercase() }.forEach { p: ProjectItem ->
-                row { LinkRow(Icons.Rounded.Folder, Tint.PROJECT, p.name) { close { save(p.id, "", "") } } }
+                row { LinkRow(Icons.Rounded.Folder, Tint.PROJECT, p.name) { close { save(p.id, "", "", bring) } } }
             }
-            row { LinkRow(Icons.Rounded.FolderOff, Tint.NEUTRAL, "No project") { close { save("", "", "") } } }
+            row { LinkRow(Icons.Rounded.FolderOff, Tint.NEUTRAL, "No project") { close { save("", "", "", bring) } } }
         }
     }
 }

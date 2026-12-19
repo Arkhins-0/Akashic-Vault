@@ -203,6 +203,8 @@ class RemoteWatch(private val state: AppState, private val every: Long = 15 * 60
         } finally { running = false }
         // The token lists are looked at on the same round: a new name is told as an alert.
         try { state.tokens.check(force) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
+        // And the free plans: a project near its limits, or paused.
+        try { state.limits.check(force) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
         for (g in goneInUse(news, state.vault.projects.value, state.vault.envFiles.value)) state.alert(
             com.arkhins.akashic.ui.AlertKind.PROJECT_GONE, "${g.name} was deleted on Vercel",
             goneSets(g, state.vault.envFiles.value).size.let { if (it == 0) "The vault still points at it" else if (it == 1) "1 saved config kept here" else "$it saved configs kept here" },

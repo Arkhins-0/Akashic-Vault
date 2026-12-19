@@ -221,17 +221,18 @@ class AppState(val platform: Platform) {
         platform.name,
         legacy = platform.firebaseApp?.let { app -> platform.http?.let { com.arkhins.akashic.sync.CloudVault(app, it) } },
     )
-    /** Zips of source code, kept only in the cloud through the sync server. */
-    val cloudFiles = platform.http?.takeIf { com.arkhins.akashic.sync.CloudSync.SERVER.isNotBlank() }
-        ?.let { com.arkhins.akashic.sync.CloudFiles(com.arkhins.akashic.sync.CloudSync.SERVER, it, account) }
+    /** Where zips of source code go: the user's own Google Drive or bucket first, the Akashic cloud last. */
+    val zipStorage = com.arkhins.akashic.sync.ZipStorage(vault, platform.http, account, platform.googleAccess)
+    /** Zips of source code, kept only in the cloud, each in the store it was put in. */
+    val cloudFiles = platform.http?.let { com.arkhins.akashic.sync.CloudFiles { id -> zipStorage.storeOf(id) } }
     /** How far each running upload or download is, by its job key: bytes done, of how many. */
     val transferred = androidx.compose.runtime.mutableStateMapOf<String, Pair<Long, Long>>()
 
-    /** Removes [files] from the cloud, in the background: a zip whose app or project went. */
-    fun dropCloudFiles(files: List<String>) {
+    /** Removes [zips] from wherever each is kept, in the background: a zip whose app or project went. */
+    fun dropCloudFiles(zips: List<com.arkhins.akashic.vault.SourceZip>) {
         val f = cloudFiles ?: return
-        if (files.isEmpty()) return
-        appScope.launch { runCatching { f.drop(files) } }
+        if (zips.isEmpty()) return
+        appScope.launch { zips.groupBy { it.store }.forEach { (store, list) -> runCatching { f.drop(list.map { it.file }, store) } } }
     }
 
     /** The optional GitHub sign-in, for importing repos and pushing Actions secrets. */
@@ -251,6 +252,10 @@ class AppState(val platform: Platform) {
     val watch = com.arkhins.akashic.ui.screens.RemoteWatch(this)
     /** The tokens Vercel, Cloudflare and Neon list for the accounts signed in to, by name. */
     val tokens = com.arkhins.akashic.ui.screens.TokenWatch(this)
+    /** Free projects near their limits, or paused (Neon, Supabase). */
+    val limits = com.arkhins.akashic.ui.screens.LimitWatch(this)
+    /** Neon projects' storage and compute day by day, for the charts. */
+    val usage = com.arkhins.akashic.sync.UsageLog(vault)
 
     /** The app whose page the user is on, so something added from there is filed into it. */
     var addingTo: AddTarget? = null
@@ -443,6 +448,8 @@ class AppState(val platform: Platform) {
         vercel.forget()
         neon.forget()
         supabase.forget()
+        zipStorage.forget()
+        usage.forget()
         cloudflare.forget()
         netlify.forget()
         aws.forget()
@@ -591,6 +598,9 @@ class AppState(val platform: Platform) {
             open == "checkup" -> Tab.HOME to Screen.Checkup
             open == "account" -> Tab.YOU to Screen.Account
             open == "tokens" -> Tab.YOU to Screen.Tokens
+            // "neon:<id>:<name>", "supabase:<ref>:<name>": the project's own page.
+            open.startsWith("neon:") -> open.removePrefix("neon:").let { Tab.YOU to Screen.NeonProjectView(it.substringBefore(':'), it.substringAfter(':', "")) }
+            open.startsWith("supabase:") -> open.removePrefix("supabase:").let { Tab.YOU to Screen.SupabaseProjectView(it.substringBefore(':'), it.substringAfter(':', "")) }
             open == "backup" -> Tab.YOU to Screen.Backup
             open == "update" -> Tab.YOU to null
             open == "notifications" -> Tab.YOU to Screen.Notifications

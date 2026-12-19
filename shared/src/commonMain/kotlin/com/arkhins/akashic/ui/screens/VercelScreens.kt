@@ -490,6 +490,7 @@ fun VercelProjectScreen(state: AppState, id: String, name: String) {
             Stat(Icons.Rounded.Language, if (broken > 0) Tint.DANGER else Tint.ENV, "${doms.size}", if (broken > 0) "$broken not working" else "Domains"),
             Stat(Icons.Rounded.WarningAmber, Tint.DANGER, "${deps.count { it.status == DeployStatus.ERROR }}", "Failed"),
         ))
+        DeployChart(deps, 40, VC)
         // Where it sits in Akashic: Project › App › this Vercel project.
         if (akashic != null) {
             val tree = rememberTree(state, akashic.id)

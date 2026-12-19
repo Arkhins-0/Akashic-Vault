@@ -6,6 +6,20 @@ import com.arkhins.akashic.vault.EnvFile
 /** Where a deployment runs. Keys are only compared between places of the same stage. */
 enum class Stage(val label: String) { DEVELOPMENT("development"), PREVIEW("preview"), PRODUCTION("production") }
 
+/**
+ * A value as it is compared: trimmed, and an address's query in a fixed order, so
+ * `?sslmode=require&channel_binding=require` and `?channel_binding=require&sslmode=require` are one value.
+ */
+fun sameValueKey(value: String): String {
+    val v = value.trim()
+    val q = v.indexOf('?')
+    if (q < 0 || !v.contains("://") || v.any { it.isWhitespace() }) return v
+    val hash = v.indexOf('#', q).let { if (it < 0) v.length else it }
+    val params = v.substring(q + 1, hash).split('&').filter { it.isNotEmpty() }
+    if (params.size < 2) return v
+    return v.substring(0, q + 1) + params.sorted().joinToString("&") + v.substring(hash)
+}
+
 /** dev, local → development; staging, preview, test → preview; prod, live, main → production. Anything else has no stage. The one list every check reads. */
 fun stageOf(name: String): Stage? = when (name.trim().lowercase()) {
     "dev", "development", "local", "alpha" -> Stage.DEVELOPMENT
@@ -154,7 +168,7 @@ object KeyMap {
                 val shared = here.filter { !it.local }
                 // A value the service doesn't give back can't be told apart from anything: it is there, no more.
                 val known = shared.filter { it.value.isNotEmpty() }
-                if (known.map { it.value }.distinct().size > 1) problems += KeyProblem(
+                if (known.map { sameValueKey(it.value) }.distinct().size > 1) problems += KeyProblem(
                     "Different in ${known.joinToString(" and ") { it.label }}", "Different in",
                     known.distinctBy { it.setId }.map { KeyTarget(it.setId, it.label) },
                 )
@@ -210,7 +224,7 @@ object KeyMap {
         rows.forEach { r ->
             val differs = r.problems.filter { it.lead == "Different in" }.flatMap { it.open }.map { it.setId to it.label }.toSet()
             val missing = r.problems.filter { it.lead == "Missing in" }.flatMap { it.open }
-            val values = r.places.map { it.value.trim() }.filter { it.length >= TELLING }.toSet()
+            val values = r.places.map { sameValueKey(it.value) }.filter { it.length >= TELLING }.toSet()
             val localStages = r.places.filter { it.localLooking }.map { it.stage }.toSet()
             columns.forEach { col ->
                 val here = r.places.filter { columnOf(it) == col.id }
@@ -218,7 +232,7 @@ object KeyMap {
                 cells[r.key to col.id] = when {
                     p == null -> {
                         val other = byId[col.setId]?.let { held[it] }.orEmpty()
-                            .firstOrNull { (k, pl) -> columnOf(pl) == col.id && !k.equals(r.key, true) && pl.value.trim() in values }
+                            .firstOrNull { (k, pl) -> columnOf(pl) == col.id && !k.equals(r.key, true) && sameValueKey(pl.value) in values }
                         when {
                             other != null -> KeyCell(CellState.RENAMED, other.second, other.first)
                             missing.any { it.setId == col.setId && (col.service != Service.VERCEL || it.label.equals("Vercel " + col.label.substringBefore(" ("), true)) } -> KeyCell(CellState.MISSING)

@@ -209,6 +209,7 @@ fun SupabaseProjectScreen(state: AppState, ref: String, name: String) {
     var keysNote by remember(ref) { mutableStateOf<String?>(null) }
     var pooler by remember(ref) { mutableStateOf<List<SupabasePooler>>(emptyList()) }
     var secrets by remember(ref) { mutableStateOf<List<String>>(emptyList()) }
+    var requests by remember(ref) { mutableStateOf<List<Pair<Long, Long>>?>(null) }
     var error by remember(ref) { mutableStateOf<String?>(null) }
     var round by remember(ref) { mutableStateOf(0) }
     val uri = LocalUriHandler.current
@@ -233,6 +234,12 @@ fun SupabaseProjectScreen(state: AppState, ref: String, name: String) {
         }
         if (done == null) error = "Supabase is taking too long to answer. Tap Reload to try again."
     }
+    // Requests a day, on their own: Supabase may refuse them to a token that reads the rest.
+    LaunchedEffect(ref, round) {
+        val c = state.supabase.client ?: return@LaunchedEffect
+        val t = state.supabase.token(ref) ?: return@LaunchedEffect
+        requests = withTimeoutOrNull(30_000) { try { c.apiCounts(t, ref) } catch (e: SupabaseException) { null } }
+    }
 
     val p = project
     val tint = p?.health?.tint() ?: DBT
@@ -247,6 +254,7 @@ fun SupabaseProjectScreen(state: AppState, ref: String, name: String) {
         error?.let { SoftNote(it, Tint.DANGER, Icons.Rounded.WarningAmber) }
         val list = keys
         if (list == null) { if (error == null) Busy(); return@Page }
+        SupabaseRequests(requests)
         if (p?.health == SupabaseHealth.PAUSED) SoftNote("This project is paused. Its keys still read, but nothing answers at its address until it's restored on Supabase.", Tint.NEUTRAL, Icons.Rounded.Info)
 
         val url = "https://$ref.supabase.co"

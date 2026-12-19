@@ -32,6 +32,7 @@ import com.arkhins.akashic.platform.localStamp
 import com.arkhins.akashic.sync.AccountState
 import com.arkhins.akashic.sync.CloudFiles
 import com.arkhins.akashic.sync.CloudUsage
+import com.arkhins.akashic.sync.StoreKind
 import com.arkhins.akashic.ui.AppState
 import com.arkhins.akashic.ui.Screen
 import com.arkhins.akashic.ui.components.Group
@@ -52,14 +53,20 @@ import com.arkhins.akashic.vault.withoutSource
 private const val BIG_ZIP = 150L * 1024 * 1024
 
 /**
- * An app's source code as zips, the last [SourceZip.KEEP], kept in the cloud alone: upload one, download
- * one to a place the user picks, delete one, and the space every zip takes against R2's free 10 GB.
+ * An app's source code as zips, the last [SourceZip.KEEP], kept in the cloud alone (your Google Drive, your
+ * own bucket, or the Akashic cloud): upload one, download one to a place the user picks, delete one, and
+ * what Akashic's zips take there.
  */
 @Composable
 fun SourceSection(state: AppState, p: ProjectItem, appId: String, appName: String) {
     val files = state.cloudFiles
     val acct by state.account.state.collectAsState()
-    val signedIn = acct is AccountState.SignedIn && state.account.verifiedUid() != null
+    val picked by state.zipStorage.state.collectAsState()
+    LaunchedEffect(Unit) { state.zipStorage.load() }
+    val kind = picked.kind?.let { StoreKind.of(it) }
+    // Ready to take a zip: a store is picked and set up on this device.
+    val signedIn = kind != null && acct.let { state.zipStorage.ready(kind) }
+    var choosing by remember { mutableStateOf(false) }
     val zips = p.sources[appId].orEmpty()
     val key = uploadKey(p.id, appId)
     val busy = state.isRunning(key)
@@ -68,8 +75,8 @@ fun SourceSection(state: AppState, p: ProjectItem, appId: String, appName: Strin
     var open by remember { mutableStateOf<SourceZip?>(null) }
     var confirmDrop by remember { mutableStateOf<SourceZip?>(null) }
     var usage by remember { mutableStateOf<CloudUsage?>(null) }
-    LaunchedEffect(signedIn, zips.map { it.file }) {
-        usage = if (files != null && signedIn) runCatching { files.usage() }.getOrNull() else null
+    LaunchedEffect(signedIn, kind, zips.map { it.file }) {
+        usage = if (files != null && signedIn && kind != null) runCatching { files.usage(kind.id) }.getOrNull() else null
     }
 
     LayerHeader(Icons.Rounded.FolderZip, Tint.PROJECT, "Source code", "in the cloud only") {
@@ -80,14 +87,14 @@ fun SourceSection(state: AppState, p: ProjectItem, appId: String, appName: Strin
                     !f.name.endsWith(".zip", ignoreCase = true) -> { f.close(); state.say(scope, "${f.name} isn't a .zip") }
                     f.size > CloudFiles.PART.toLong() * CloudFiles.MAX_PARTS -> { f.close(); state.say(scope, "${f.name} is ${bytesLabel(f.size)}: a zip can be up to 512 MB") }
                     f.size > BIG_ZIP -> big = f
-                    else -> upload(state, p.id, appId, f)
+                    else -> upload(state, p.id, appId, f, kind!!.id)
                 }
             }
         }
     }
     when {
-        files == null -> SoftNote("This build can't reach the sync server.", Tint.NEUTRAL, Icons.Rounded.CloudOff)
-        !signedIn -> Group { row { LinkRow(Icons.Rounded.Cloud, Tint.PROJECT, "Sign in to sync", "Zips are kept with your Akashic account") { state.push(Screen.Account) } } }
+        files == null -> SoftNote("This build can't reach the internet.", Tint.NEUTRAL, Icons.Rounded.CloudOff)
+        !signedIn -> Group { row { LinkRow(Icons.Rounded.Cloud, Tint.PROJECT, "Where zips go", "Your Google Drive or your own bucket", value = "Pick") { choosing = true } } }
     }
     state.transferred[key]?.let { (done, total) -> TransferCard("Uploading", done, total) }
     zips.forEach { z -> state.transferred[downloadKey(z.file)]?.let { (done, total) -> TransferCard("Downloading ${z.name}", done, total) } }
@@ -102,16 +109,17 @@ fun SourceSection(state: AppState, p: ProjectItem, appId: String, appName: Strin
             }
         }
     } else if (files != null && signedIn && !busy) SoftNote("No zips of $appName yet.", Tint.PROJECT, Icons.Rounded.FolderZip)
-    usage?.let { u ->
-        Group {
-            row {
-                LinkRow(
-                    Icons.Rounded.Storage, Tint.NEUTRAL, "${bytesLabel(u.bytes)} of 10 GB",
-                    if (u.files == 1) "1 zip, every app" else "${u.files} zips, every app",
-                )
-            }
+    if (signedIn && kind != null) Group {
+        row {
+            // Where they go, and what Akashic's zips take there: every app's, not the store's own limit.
+            LinkRow(
+                Icons.Rounded.Storage, Tint.NEUTRAL, state.storeLine(kind),
+                usage?.let { u -> "${bytesLabel(u.bytes)} · " + if (u.files == 1) "1 zip, every app" else "${u.files} zips, every app" },
+                value = "Change",
+            ) { choosing = true }
         }
     }
+    if (choosing) ZipStorageSheet(state) { choosing = false }
 
     big?.let { f ->
         KitSheet("${f.name} is ${bytesLabel(f.size)}", Tint.API, Icons.Rounded.WarningAmber, onDismiss = { f.close(); big = null }) { close ->
@@ -119,23 +127,23 @@ fun SourceSection(state: AppState, p: ProjectItem, appId: String, appName: Strin
             Spacer(Modifier.height(12.dp))
             MainButton("Upload anyway", Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 big = null
-                close { upload(state, p.id, appId, f) }
+                close { upload(state, p.id, appId, f, kind!!.id) }
             }
         }
     }
     open?.let { z ->
         KitSheet(
             z.name, Tint.PROJECT, Icons.Rounded.FolderZip, onDismiss = { open = null },
-            subtitle = "${bytesLabel(z.size)} · ${localStamp(z.at)}",
+            subtitle = "${bytesLabel(z.size)} · ${localStamp(z.at)} · ${StoreKind.of(z.store).title}",
             actions = { ToolbarAction(Icons.Rounded.DeleteOutline, "Delete", danger = true) { open = null; confirmDrop = z } },
         ) { close ->
-            MainButton("Download", Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = files != null && signedIn && !state.isRunning(downloadKey(z.file))) {
+            MainButton("Download", Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = files != null && !state.isRunning(downloadKey(z.file))) {
                 close { download(state, z) }
             }
         }
     }
     confirmDrop?.let { z ->
-        ConfirmDelete("Delete ${z.name}?", "It goes from the cloud, the only place it's kept.", onCancel = { confirmDrop = null }) {
+        ConfirmDelete("Delete ${z.name}?", "It goes from ${StoreKind.of(z.store).title}, the only place it's kept.", onCancel = { confirmDrop = null }) {
             confirmDrop = null
             drop(state, p.id, appId, z)
         }
@@ -160,16 +168,16 @@ private fun TransferCard(title: String, done: Long, total: Long) {
 private fun uploadKey(projectId: String, appId: String) = "source-up:$projectId:$appId"
 private fun downloadKey(file: String) = "source-down:$file"
 
-private fun upload(state: AppState, projectId: String, appId: String, f: BigFileIn) {
+private fun upload(state: AppState, projectId: String, appId: String, f: BigFileIn, storeId: String) {
     val files = state.cloudFiles ?: return f.close()
     val key = uploadKey(projectId, appId)
     state.transferred[key] = 0L to f.size
     state.run(key, failed = "${f.name} didn't upload") {
         try {
-            val zip = files.upload(f) { state.transferred[key] = it to f.size }.copy(device = state.platform.name)
+            val zip = files.upload(f, storeId) { state.transferred[key] = it to f.size }.copy(device = state.platform.name)
             // The project may have gone, or the vault locked, while it was sending: then the zip has no home.
             val p = state.vault.projects.value.firstOrNull { it.id == projectId }
-            if (p == null || !state.vault.unlocked.value) { state.dropCloudFiles(listOf(zip.file)); return@run }
+            if (p == null || !state.vault.unlocked.value) { state.dropCloudFiles(listOf(zip)); return@run }
             val (kept, gone) = p.withSource(appId, zip)
             state.vault.saveProject(kept)
             state.dropCloudFiles(gone)
@@ -199,7 +207,7 @@ private fun download(state: AppState, z: SourceZip) {
 private fun drop(state: AppState, projectId: String, appId: String, z: SourceZip) {
     val files = state.cloudFiles ?: return
     state.run("source-drop:${z.file}", done = "Deleted ${z.name}", failed = "${z.name} wasn't deleted") {
-        files.drop(listOf(z.file))
+        files.drop(listOf(z.file), z.store)
         state.vault.projects.value.firstOrNull { it.id == projectId }?.let { state.vault.saveProject(it.withoutSource(appId, z.file)) }
     }
 }

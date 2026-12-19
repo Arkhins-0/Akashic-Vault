@@ -68,6 +68,32 @@ class BackgroundSwitch(
 }
 
 /** Everything that differs between Android and the Windows app. */
+/** How much of the device's photos Akashic may see: none, the few the person shared (Android 14+), or all. */
+enum class PhotoAccess { NONE, SOME, ALL }
+
+/** A photo on the device: its ID there, and the album it is in. */
+class DevicePhoto(val id: String, val album: String)
+
+/** A photo being asked for: the picker's title, and where the photo (or null) goes. */
+class PhotoAsk(val title: String, val onResult: (PickedFile?) -> Unit)
+
+/** The device's photos, newest first, for the picker pull-up ([com.arkhins.akashic.ui.components.PhotoSheet]). */
+interface PhotoLibrary {
+    val access: PhotoAccess
+    /** Shows the system's box for photo access; [onDone] when it closes, whatever was answered. */
+    fun ask(onDone: () -> Unit)
+    /** The photo being asked for, while the picker is open. */
+    val asking: kotlinx.coroutines.flow.StateFlow<PhotoAsk?>
+    fun request(ask: PhotoAsk)
+    /** Closes the picker with [file] (null: nothing picked). */
+    fun finish(file: PickedFile?)
+    /** The device's own gallery app instead. */
+    fun system(onResult: (PickedFile?) -> Unit)
+    suspend fun recent(limit: Int = 600): List<DevicePhoto>
+    suspend fun thumb(id: String, px: Int): androidx.compose.ui.graphics.ImageBitmap?
+    suspend fun read(id: String): PickedFile?
+}
+
 interface Platform {
     val name: String
     /** A debug build: the vault never auto-locks and remembers its key, so testing isn't blocked by the lock screen. */
@@ -99,6 +125,9 @@ interface Platform {
 
     /** Lets the user choose a picture (PNG, JPEG, WebP, GIF, BMP or SVG) and returns its name and bytes. */
     fun pickPicture(onResult: (PickedFile?) -> Unit) = pickFile(onResult)
+
+    /** The device's photos for Akashic's own picker; null where pictures come from a file dialog (Windows). */
+    val photos: PhotoLibrary? get() = null
 
     /** A picture from the files, where [pickPicture] opens the gallery: an SVG or a PDF isn't in a gallery. */
     fun pickPictureFile(onResult: (PickedFile?) -> Unit) = pickPicture(onResult)

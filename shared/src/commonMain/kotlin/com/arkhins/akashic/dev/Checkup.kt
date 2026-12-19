@@ -142,7 +142,7 @@ object Checkup {
             if (same.map { it.serviceKind }.distinct().size < 2) return@forEach
             val byKey = same.flatMap { s -> s.entries.filter { it.secret && it.value.isNotBlank() && !it.gone && !it.local }.map { Triple(it.key.uppercase(), it.value, s) } }.groupBy { it.first }
             byKey.forEach { (k, list) ->
-                val values = list.map { it.second.trim() }.distinct()
+                val values = list.map { sameValueKey(it.second) }.distinct()
                 if (values.size > 1 && list.map { it.third.serviceKind }.distinct().size > 1) {
                     val first = list.first().third
                     add(Finding("diff:${first.projectId}:${stage(first)}:$k", Level.CHECK, CheckArea.DIFFERENT, "$k differs between ${list.size} places",

@@ -51,3 +51,7 @@ desktop.ini
 
 # Cloudflare wrangler cache
 .wrangler/
+
+# The C# Windows app's build output
+windows/**/bin/
+windows/**/obj/

@@ -33,6 +33,8 @@ interface ActivityHost {
     fun startIntentSender(sender: android.content.IntentSender, onResult: (android.content.Intent?) -> Unit)
     /** Asks for a runtime permission ([name], e.g. POST_NOTIFICATIONS) and says whether it was given. */
     fun requestPermission(name: String, onResult: (Boolean) -> Unit)
+    /** Asks for several runtime permissions in one box (photos: all, or a chosen few); called back when it closes. */
+    fun requestPermissions(names: Array<String>, onResult: () -> Unit) = onResult()
     /** Opens the camera app to take one photo into [uri]; says whether one was taken. */
     fun takePicture(uri: Uri, onResult: (Boolean) -> Unit) = onResult(false)
 }
@@ -304,21 +306,22 @@ class AndroidPlatform(private val context: Context) : Platform {
 
     override fun qrGrid(text: String): List<BooleanArray>? = qrGridOf(text)
 
+    override val photos: PhotoLibrary by lazy { AndroidPhotos(context, this) }
+
+    /** Akashic's own photo picker: the recent photos, or the phone's gallery app from there. */
     override fun pickQrImage(onResult: (QrResult) -> Unit) {
-        val h = host ?: return onResult(QrResult.Cancelled)
-        externalScreenOpen = true
-        h.pickImage { uri ->
-            externalScreenOpen = false
-            if (uri == null) return@pickImage onResult(QrResult.Cancelled)
-            val image = runCatching { InputImage.fromFilePath(context, uri) }.getOrNull()
-                ?: return@pickImage onResult(QrResult.NotFound)
+        photos.request(PhotoAsk("Pick the QR code") { f ->
+            if (f == null) return@PhotoAsk onResult(QrResult.Cancelled)
+            val bitmap = runCatching { android.graphics.BitmapFactory.decodeByteArray(f.bytes, 0, f.bytes.size) }.getOrNull()
+                ?: return@PhotoAsk onResult(QrResult.NotFound)
+            val image = InputImage.fromBitmap(bitmap, 0)
             barcodeScanner.process(image)
                 .addOnSuccessListener { codes ->
                     val text = codes.firstNotNullOfOrNull { it.rawValue }
                     onResult(if (text != null) QrResult.Found(text) else QrResult.NotFound)
                 }
                 .addOnFailureListener { onResult(QrResult.NotFound) }
-        }
+        })
     }
 
     override fun pickTextFile(onResult: (String?) -> Unit) {
@@ -374,7 +377,10 @@ class AndroidPlatform(private val context: Context) : Platform {
     }
 
     /** A photo from the camera runs to several megabytes, well past what a keystore may be. */
-    override fun pickPicture(onResult: (PickedFile?) -> Unit) {
+    override fun pickPicture(onResult: (PickedFile?) -> Unit) = photos.request(PhotoAsk("Photos", onResult))
+
+    /** The phone's own gallery app (Xiaomi's, Samsung's), for a photo the picker doesn't show. */
+    fun pickFromGalleryApp(onResult: (PickedFile?) -> Unit) {
         val h = host ?: return onResult(null)
         externalScreenOpen = true
         h.pickImage { uri ->

@@ -92,6 +92,8 @@ class MainActivity : FragmentActivity(), ActivityHost {
     private var photoCallback: ((Boolean) -> Unit)? = null
     private lateinit var photoTaker: ActivityResultLauncher<Uri>
     private lateinit var permissionLauncher: ActivityResultLauncher<String>
+    private var permissionsCallback: (() -> Unit)? = null
+    private lateinit var permissionsLauncher: ActivityResultLauncher<Array<String>>
 
     /** The screen a file pick started from, kept in the saved state in case Android stops the app meanwhile. */
     private var pickKey: String? = null
@@ -147,6 +149,9 @@ class MainActivity : FragmentActivity(), ActivityHost {
 
         photoTaker = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
             photoCallback?.invoke(ok); photoCallback = null
+        }
+        permissionsLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            permissionsCallback?.invoke(); permissionsCallback = null
         }
         permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
             permissionCallback?.invoke(ok); permissionCallback = null
@@ -273,6 +278,11 @@ class MainActivity : FragmentActivity(), ActivityHost {
     override fun takePicture(uri: Uri, onResult: (Boolean) -> Unit) {
         photoCallback = onResult
         runCatching { photoTaker.launch(uri) }.onFailure { photoCallback = null; onResult(false) }
+    }
+
+    override fun requestPermissions(names: Array<String>, onResult: () -> Unit) {
+        permissionsCallback = onResult
+        runCatching { permissionsLauncher.launch(names) }.onFailure { permissionsCallback = null; onResult() }
     }
 
     override fun requestPermission(name: String, onResult: (Boolean) -> Unit) {

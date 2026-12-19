@@ -15,6 +15,11 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Contacts: importing the phone's contacts into the vault, read only. Asked for only when Import → Phone contacts is tapped. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Photos: the recent photos in Akashic's own picker (an icon, a card's or a document's photo, a QR code). Asked for
+         only when that picker opens; on Android 14+ just the photos chosen can be shared. Read only. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <!-- Phone makers' autostart and battery pages (AndroidBackground): Android 11+ hides them unless named here. -->
     <queries>

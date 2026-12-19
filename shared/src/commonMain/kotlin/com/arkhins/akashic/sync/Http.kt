@@ -35,6 +35,10 @@ interface Http {
     /** A POST of raw bytes ([body], or nothing), answered with raw bytes: parts of a big file. HTTPS only. */
     suspend fun exchange(url: String, body: ByteArray?, headers: Map<String, String> = emptyMap()): BytesReply =
         throw UnsupportedOperationException("Files can't be sent from here")
+
+    /** Any request with raw bytes both ways ([body] null: none): GET, PUT, POST or DELETE of a file part. HTTPS only. */
+    suspend fun fetch(method: String, url: String, body: ByteArray?, headers: Map<String, String> = emptyMap()): BytesReply =
+        if (method == "POST") exchange(url, body, headers) else throw UnsupportedOperationException("Files can't be sent from here")
 }
 
 /**

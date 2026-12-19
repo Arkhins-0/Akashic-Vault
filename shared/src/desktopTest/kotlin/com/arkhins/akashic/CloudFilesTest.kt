@@ -165,7 +165,7 @@ class CloudFilesTest {
         fun z(n: Int) = SourceZip("zzfile000$n", "zz-$n.zip", 10, 1, "k", n.toLong())
         var p = ProjectItem(id = "zz", name = "ZZ project")
         val dropped = mutableListOf<String>()
-        (1..5).forEach { n -> val (q, gone) = p.withSource("web", z(n)); p = q; dropped += gone }
+        (1..5).forEach { n -> val (q, gone) = p.withSource("web", z(n)); p = q; dropped += gone.map { it.file } }
         assertEquals(listOf("zzfile0005", "zzfile0004", "zzfile0003"), p.sources["web"]!!.map { it.file })
         assertEquals(listOf("zzfile0001", "zzfile0002"), dropped)
         // Another app's zips are its own.

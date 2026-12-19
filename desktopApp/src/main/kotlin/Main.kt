@@ -16,7 +16,20 @@ import java.awt.Frame
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 
-fun main() = application {
+fun main(args: Array<String>) {
+    // The C# Windows app runs this with --engine: the vault without a window, spoken to over stdin and stdout.
+    if ("--engine" in args) {
+        System.getProperty("akashic.version")?.let { v ->
+            com.arkhins.akashic.update.AppInfo.version = v.substringBefore('+')
+            com.arkhins.akashic.update.AppInfo.build = v.substringAfter('+', "")
+        }
+        com.arkhins.akashic.engine.Engine.run(args)
+        return
+    }
+    window()
+}
+
+private fun window() = application {
     // The version this build was packaged with: 1.0.0+w347d5f.
     System.getProperty("akashic.version")?.let { v ->
         com.arkhins.akashic.update.AppInfo.version = v.substringBefore('+')
