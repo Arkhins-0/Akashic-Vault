@@ -7,4 +7,7 @@ expect object Unpack {
 
     /** [bytes] unzipped (gzip), or null when they aren't gzip or are damaged. */
     fun gunzip(bytes: ByteArray): ByteArray?
+
+    /** [raw] inflated (a raw deflate stream, as inside a zip file), or null when it's damaged or unreasonably big. */
+    fun inflate(raw: ByteArray): ByteArray?
 }

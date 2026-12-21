@@ -14,10 +14,14 @@ import kotlinx.serialization.json.put
 /** One row of a list as the C# app shows it. [words] is what search reads, never a secret. */
 internal class Row(
     val kind: String, val id: String, val title: String, val sub: String, val updated: Long,
-    val color: String = "", val words: String = "", val extra: Map<String, JsonElement> = emptyMap(),
+    /** The brand the item belongs to (issuer, service, bank, app): its colour and logo. */
+    val brand: String = "", val words: String = "", val extra: Map<String, JsonElement> = emptyMap(),
 ) {
+    val color: String = if (brand.isBlank()) "" else brandHex(brand)
+
     fun json(): JsonObject = buildJsonObject {
         put("kind", kind); put("id", id); put("title", title); put("sub", sub); put("updated", updated); put("color", color)
+        if (color.isNotEmpty()) brandLogo(brand).takeIf { it.isNotEmpty() }?.let { put("logo", it) }
         extra.forEach { (k, v) -> put(k, v) }
     }
 }
@@ -30,19 +34,19 @@ internal object Lists {
     fun all(state: AppState, kind: String): List<Row> {
         val v = state.vault
         return when (kind) {
-            "codes" -> v.entries.value.map { Row(kind, it.id, it.title, it.account.takeIf { a -> a != it.title }.orEmpty(), it.createdAt, brandHex(it.issuer), "${it.issuer} ${it.account} ${it.tags.joinToString(" ")}") }
+            "codes" -> v.entries.value.map { Row(kind, it.id, it.title, it.account.takeIf { a -> a != it.title }.orEmpty(), it.createdAt, (it.issuer), "${it.issuer} ${it.account} ${it.tags.joinToString(" ")}") }
             "recovery" -> v.entries.value.filter { it.backupCodes.isNotEmpty() }.map {
-                Row(kind, it.id, it.title, "${it.backupLeft} of ${it.backupCodes.size} left", it.createdAt, brandHex(it.issuer), "${it.issuer} ${it.account}")
+                Row(kind, it.id, it.title, "${it.backupLeft} of ${it.backupCodes.size} left", it.createdAt, (it.issuer), "${it.issuer} ${it.account}")
             }
             "logins" -> v.logins.value.map { l ->
                 val (word, level) = strengthLabel(l.password)
-                Row(kind, l.id, l.title, listOf(l.username, l.host()).filter { it.isNotBlank() }.joinToString(" · "), l.updatedAt, brandHex(l.name), "${l.name} ${l.url} ${l.username}",
+                Row(kind, l.id, l.title, listOf(l.username, l.host()).filter { it.isNotBlank() }.joinToString(" · "), l.updatedAt, (l.name), "${l.name} ${l.url} ${l.username}",
                     mapOf("username" to JsonPrimitive(l.username), "host" to JsonPrimitive(l.host()), "strength" to JsonPrimitive(level), "strengthWord" to JsonPrimitive(word), "hasPassword" to JsonPrimitive(l.password.isNotEmpty())))
             }
-            "cards" -> v.cards.value.map { c -> Row(kind, c.id, c.title, listOf(c.network, if (c.number.length >= 4) "•••• " + c.number.takeLast(4) else "", expiry(c.expMonth, c.expYear)).filter { it.isNotBlank() }.joinToString(" · "), c.updatedAt, brandHex(c.bank), "${c.name} ${c.bank} ${c.holder} ${c.network}") }
-            "banks" -> v.bankAccounts.value.map { b -> Row(kind, b.id, b.title, listOf(b.holder, if (b.number.length >= 4) "•••• " + b.number.takeLast(4) else "").filter { it.isNotBlank() }.joinToString(" · "), b.updatedAt, brandHex(b.bank), "${b.name} ${b.bank} ${b.holder} ${b.ifsc}") }
-            "upi" -> v.upiApps.value.map { u -> Row(kind, u.id, u.title, u.upiIds.joinToString(" · ") { it.address }, u.updatedAt, brandHex(u.app), "${u.app} ${u.name} ${u.holder} ${u.upiIds.joinToString(" ") { it.address }}") }
-            "passcodes" -> v.passcodes.value.map { p -> Row(kind, p.id, p.title, listOf(p.account, if (p.codes.size == 1) "1 code" else "${p.codes.size} codes").filter { it.isNotBlank() }.joinToString(" · "), p.updatedAt, brandHex(p.app), "${p.app} ${p.account} ${p.url}") }
+            "cards" -> v.cards.value.map { c -> Row(kind, c.id, c.title, listOf(c.network, if (c.number.length >= 4) "•••• " + c.number.takeLast(4) else "", expiry(c.expMonth, c.expYear)).filter { it.isNotBlank() }.joinToString(" · "), c.updatedAt, (c.bank), "${c.name} ${c.bank} ${c.holder} ${c.network}") }
+            "banks" -> v.bankAccounts.value.map { b -> Row(kind, b.id, b.title, listOf(b.holder, if (b.number.length >= 4) "•••• " + b.number.takeLast(4) else "").filter { it.isNotBlank() }.joinToString(" · "), b.updatedAt, (b.bank), "${b.name} ${b.bank} ${b.holder} ${b.ifsc}") }
+            "upi" -> v.upiApps.value.map { u -> Row(kind, u.id, u.title, u.upiIds.joinToString(" · ") { it.address }, u.updatedAt, (u.app), "${u.app} ${u.name} ${u.holder} ${u.upiIds.joinToString(" ") { it.address }}") }
+            "passcodes" -> v.passcodes.value.map { p -> Row(kind, p.id, p.title, listOf(p.account, if (p.codes.size == 1) "1 code" else "${p.codes.size} codes").filter { it.isNotBlank() }.joinToString(" · "), p.updatedAt, (p.app), "${p.app} ${p.account} ${p.url}") }
             "contacts" -> v.contacts.value.map { c -> Row(kind, c.id, c.name.ifBlank { c.nickname.ifBlank { c.company.ifBlank { "Contact" } } }, listOfNotNull(c.phones.firstOrNull()?.value, c.emails.firstOrNull()?.value, c.company.takeIf { it.isNotBlank() }).joinToString(" · "), c.updatedAt, "", "${c.name} ${c.nickname} ${c.company} ${c.phones.joinToString(" ") { it.value }} ${c.emails.joinToString(" ") { it.value }}") }
             "ids" -> v.idDocs.value.map { d -> Row(kind, d.id, d.title, listOf(d.name, if (d.validTill > 0) "valid till ${formatDate(d.validTill)}" else "").filter { it.isNotBlank() }.joinToString(" · "), d.updatedAt, "", "${d.label} ${d.kind} ${d.name} ${d.issuer}") }
             "vehicles" -> v.vehicles.value.map { x -> Row(kind, x.id, x.title, listOf(x.number, x.fuel).filter { it.isNotBlank() }.joinToString(" · "), x.updatedAt, "", "${x.number} ${x.maker} ${x.model} ${x.owner}") }
@@ -51,8 +55,8 @@ internal object Lists {
                 Row(kind, p.id, p.name, listOf(p.repo, if (n == 1) "1 item" else "$n items").filter { it.isNotBlank() }.joinToString(" · "), p.updatedAt, "", "${p.name} ${p.repo} ${p.repos.joinToString(" ")}",
                     mapOf("apps" to JsonPrimitive(p.apps.size)))
             }
-            "sets" -> v.envFiles.value.map { s -> Row(kind, s.id, s.project.ifBlank { "Unnamed" }, s.placeLabel() + " · " + (if (s.entries.size == 1) "1 value" else "${s.entries.size} values"), s.updatedAt, brandHex(s.service.ifBlank { s.kind }), "${s.project} ${s.environment} ${s.service} ${s.kind} ${s.entries.joinToString(" ") { it.key }}") }
-            "keys" -> v.apiKeys.value.map { k -> Row(kind, k.id, k.title, listOf(k.service.takeIf { it != k.title }, k.scope, k.kindLabel).filter { !it.isNullOrBlank() }.joinToString(" · "), k.updatedAt, brandHex(k.service), "${k.name} ${k.service} ${k.envName} ${k.scope}") }
+            "sets" -> v.envFiles.value.map { s -> Row(kind, s.id, s.project.ifBlank { "Unnamed" }, s.placeLabel() + " · " + (if (s.entries.size == 1) "1 value" else "${s.entries.size} values"), s.updatedAt, (s.service.ifBlank { s.kind }), "${s.project} ${s.environment} ${s.service} ${s.kind} ${s.entries.joinToString(" ") { it.key }}") }
+            "keys" -> v.apiKeys.value.map { k -> Row(kind, k.id, k.title, listOf(k.service.takeIf { it != k.title }, k.scope, k.kindLabel).filter { !it.isNullOrBlank() }.joinToString(" · "), k.updatedAt, (k.service), "${k.name} ${k.service} ${k.envName} ${k.scope}") }
             "keystores" -> v.keystores.value.map { k -> Row(kind, k.id, k.name, listOf(k.fileName, k.aliases.joinToString(", ") { it.alias }).filter { it.isNotBlank() }.joinToString(" · "), k.updatedAt, "", "${k.name} ${k.fileName} ${k.aliases.joinToString(" ") { it.alias }}") }
             else -> emptyList()
         }

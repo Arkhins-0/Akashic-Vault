@@ -98,6 +98,23 @@ fun rememberFindings(state: AppState): List<Finding> {
     }
 }
 
+/**
+ * How many things the checkup asks for now, counted as its page counts them: errors (with deleted
+ * projects still in use) and things to check, without the ones ignored. Home shows this number.
+ */
+@Composable
+fun rememberCheckupTodo(state: AppState): Int {
+    val findings = rememberFindings(state)
+    val sets by state.vault.envFiles.collectAsState()
+    val projects by state.vault.projects.collectAsState()
+    val goneAll by state.vercel.gone.collectAsState()
+    val settings by state.settings.state.collectAsState()
+    val prefs by state.vault.prefs.collectAsState()
+    val gone = remember(goneAll, projects, sets) { goneInUse(goneAll.filterNot { it.quiet }, projects, sets) }
+    val ignored = (settings.ignoredChecks + prefs.ignoredChecks).toSet()
+    return findings.count { it.level != Level.INFO && it.id !in ignored } + gone.size
+}
+
 @Composable
 fun CheckupScreen(state: AppState) {
     val sets by state.vault.envFiles.collectAsState()
@@ -226,7 +243,7 @@ fun LinksScreen(state: AppState) {
                 LinkPart.RENAMED -> LinkedGroups(state, renamed)
                 LinkPart.SAME -> Group {
                     same.take(100).forEach { g ->
-                        row { LinkRow(Icons.Rounded.Link, Tint.ENV, g.names.first(), g.what + " in " + g.places.joinToString(" · ") { it.where }) { open(state, g.places.first()) } }
+                        row { LinkRow(Icons.Rounded.Link, Tint.ENV, g.names.first(), g.what + " in " + g.places.joinToString(", ") { it.where }) { open(state, g.places.first()) } }
                     }
                 }
                 LinkPart.KEYSTORES -> Notes(state, notes(CheckArea.KEYSTORES), Icons.Rounded.VerifiedUser, Tint.KEYSTORE)

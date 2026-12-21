@@ -152,7 +152,8 @@ class Brand(
     val title: String,
     val hex: Long,
     val aka: List<String>,
-    private val path: String,
+    /** The mark as SVG path data in a 24-unit box (Simple Icons); empty for a mark drawn in code. */
+    internal val path: String,
     /** False for short names like "CRED" or "Citi": the brand is found by its exact name only, not as the start of a longer one. */
     val prefix: Boolean = true,
     private val drawn: (() -> ImageVector)? = null,

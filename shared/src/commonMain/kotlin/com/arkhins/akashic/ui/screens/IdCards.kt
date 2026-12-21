@@ -209,12 +209,37 @@ private fun DrawScope.waves(color: Color, cx: Float, cy: Float, stretch: Float, 
     }
 }
 
+/** An ID as a small picture of itself for a list row: its kind's wash and line, a face, and the kind's short mark. */
+@Composable
+internal fun IdMiniCard(d: IdDocItem) {
+    val look = remember(d) { cardLook(d) }
+    Box(
+        Modifier.size(width = 50.dp, height = 32.dp).clip(RoundedCornerShape(6.dp)).background(Brush.horizontalGradient(look.wash))
+            .border(0.5.dp, Color.Black.copy(alpha = 0.10f), RoundedCornerShape(6.dp)),
+    ) {
+        Box(Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp).fillMaxWidth().height(1.5.dp).clip(RoundedCornerShape(1.dp)).background(Brush.horizontalGradient(look.stripe)))
+        Box(
+            Modifier.align(Alignment.BottomStart).padding(start = 5.dp, bottom = 4.dp).size(width = 11.dp, height = 15.dp).clip(RoundedCornerShape(2.dp))
+                .background(Brush.verticalGradient(listOf(c(0xFFE5E7EB), c(0xFFD1D5DB)))),
+            contentAlignment = Alignment.BottomCenter,
+        ) { Icon(Icons.Rounded.Person, null, Modifier.size(11.dp), tint = c(0xFF9CA3AF)) }
+        Column(Modifier.align(Alignment.BottomEnd).padding(end = 5.dp, bottom = 5.dp), horizontalAlignment = Alignment.End) {
+            Box(Modifier.size(width = 22.dp, height = 2.5.dp).clip(RoundedCornerShape(1.dp)).background(look.accent.copy(alpha = 0.85f)))
+            Spacer(Modifier.height(2.5.dp))
+            Box(Modifier.size(width = 15.dp, height = 2.5.dp).clip(RoundedCornerShape(1.dp)).background(Color.Black.copy(alpha = 0.22f)))
+        }
+    }
+}
+
 /**
  * The ID drawn like the real card, in its own colours, light in every theme as a card is. A tap turns it over
  * to the back (when the back has anything); a tap on an Aadhaar's number shows or hides it.
  */
 @Composable
-internal fun IdRealCard(d: IdDocItem, face: ImageBitmap?, shown: Boolean, turned: Boolean = false, onNumber: () -> Unit) {
+internal fun IdRealCard(
+    d: IdDocItem, face: ImageBitmap?, shown: Boolean, turned: Boolean = false,
+    modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), onTap: (() -> Unit)? = null, onNumber: () -> Unit,
+) {
     val look = remember(d) { cardLook(d) }
     val haptics = LocalHapticFeedback.current
     val back = remember(d) { backFacts(d) }
@@ -226,10 +251,13 @@ internal fun IdRealCard(d: IdDocItem, face: ImageBitmap?, shown: Boolean, turned
     val density = LocalDensity.current.density
     val shape = RoundedCornerShape(20.dp)
     BoxWithConstraints(
-        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().widthIn(max = 460.dp).aspectRatio(1.586f)
+        modifier.fillMaxWidth().widthIn(max = 460.dp).aspectRatio(1.586f)
             .graphicsLayer { rotationY = turn; cameraDistance = 14f * density }
             .clip(shape)
-            .clickable(enabled = hasBack) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); flipped = !flipped },
+            .clickable(enabled = hasBack || onTap != null) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (onTap != null) onTap() else flipped = !flipped
+            },
     ) {
         val u = maxWidth.value / 400f
         fun s(v: Float) = (v * u).sp

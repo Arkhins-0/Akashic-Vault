@@ -61,7 +61,7 @@ object Clashes {
         return entries.filter { it.key.isNotBlank() && it.value.isNotBlank() }.flatMap { e ->
             near.mapNotNull { s ->
                 val there = s.entries.firstOrNull { it.key.equals(e.key, true) && it.value.isNotBlank() && !it.gone } ?: return@mapNotNull null
-                if (there.value.trim() == e.value.trim()) null else Clash(e.key, true, there.key, s.fullPlace(), there.value, s.id)
+                if (sameValueKey(there.value) == sameValueKey(e.value)) null else Clash(e.key, true, there.key, s.fullPlace(), there.value, s.id)
             }
         }
     }

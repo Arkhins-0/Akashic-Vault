@@ -8,8 +8,9 @@ package com.arkhins.akashic.vault
  * The rules [tidy] keeps, whatever was done:
  *  - nobody points at someone who isn't in the tree, at themselves, or at their own descendant as a parent;
  *  - one person at most is "you";
- *  - someone's only husband or wife is the other parent of their children, unless another parent is known:
- *    a couple and their children are one family, whichever of them was added first;
+ *  - someone's only husband or wife is the other parent of their children, unless another parent is known or
+ *    the child is said to be that parent's alone: a couple and their children are one family, whichever of them
+ *    was added first;
  *  - among the children of the same parents no two share a birth-order place;
  *  - a "?" exists only to hold a place: one with no place, no children and no spouse goes, and a place
  *    nobody holds (the 2nd, when there's a 1st and a 3rd) gets a "?", less one for each known child whose
@@ -84,11 +85,37 @@ object FamilyEdits {
         // 1. Links that lead nowhere, to oneself, or round in a circle.
         var list = people.filter { it.id.isNotBlank() }.distinctBy { it.id }
         val ids = list.map { it.id }.toSet()
-        list = list.map { p ->
-            val parents = p.parents.filter { it in ids && it != p.id }.distinct().take(2)
-            val spouses = p.spouses.filter { it in ids && it != p.id && it !in parents }.distinct()
-            if (parents == p.parents && spouses == p.spouses) p else p.copy(parents = parents, spouses = spouses)
+        // A "?" made without a tree (an older version, a holder) belongs to the one tree everyone it's tied to is in.
+        run {
+            val at = list.associate { it.id to it.tree }
+            val kids = mutableMapOf<String, MutableList<String>>()
+            for (c in list) for (q in c.parents) kids.getOrPut(q) { mutableListOf() } += c.id
+            val wedBy = mutableMapOf<String, MutableList<String>>()
+            for (q in list) for (w in q.spouses) wedBy.getOrPut(w) { mutableListOf() } += q.id
+            list = list.map { q ->
+                if (q.tree.isNotEmpty() || q.known || q.me || q.sameAs.isNotEmpty()) return@map q
+                val near = (q.parents + q.spouses + kids[q.id].orEmpty() + wedBy[q.id].orEmpty()).mapNotNull { at[it] }.toSet()
+                near.singleOrNull()?.takeIf { it.isNotEmpty() }?.let { q.copy(tree = it) } ?: q
+            }
         }
+        // Ties stay inside a tree; only "the same as" reaches into another.
+        val treeOf = list.associate { it.id to it.tree }
+        // Friends and partners stand beside someone, never in the rows: no parents, husbands or wives, no place in a line.
+        val kinIds = list.filter { it.kin }.map { it.id }.toSet()
+        list = list.map { p ->
+            if (!p.kin) {
+                val of = p.tieOf.takeIf { it in ids && it != p.id }.orEmpty()
+                return@map if (p.parents.isEmpty() && p.spouses.isEmpty() && p.birthOrder == 0 && p.sameAs.isEmpty() && !p.me && of == p.tieOf) p
+                    else p.copy(parents = emptyList(), spouses = emptyList(), birthOrder = 0, sameAs = "", me = false, oneParent = false, tieOf = of)
+            }
+            val parents = p.parents.filter { it in kinIds && it != p.id && treeOf[it] == p.tree }.distinct().take(2)
+            val spouses = p.spouses.filter { it in kinIds && it != p.id && it !in parents && treeOf[it] == p.tree }.distinct()
+            val one = p.oneParent && parents.size == 1
+            val same = p.sameAs.takeIf { it in kinIds && it != p.id && treeOf[it] != p.tree }.orEmpty()
+            if (parents == p.parents && spouses == p.spouses && one == p.oneParent && same == p.sameAs && p.tieOf.isEmpty()) p
+            else p.copy(parents = parents, spouses = spouses, oneParent = one, sameAs = same, tieOf = "")
+        }
+        list = twins(list, now)
         list = otherParents(list, now)
         list = breakCircles(list)
         // What's said about a marriage, or who a child lives with, goes when the tie it's about does.
@@ -101,12 +128,14 @@ object FamilyEdits {
         list = list.map { p -> if (p.birthOrder < 0) p.copy(birthOrder = 0) else p }
         // A place in the line with no parents: an older version took their parent out from over them. Places
         // that fit one line are one family, and get a "?" parent back; otherwise the places mean nothing now.
-        val lost = list.filter { it.parents.isEmpty() && it.birthOrder > 0 }
-        if (lost.size >= 2 && lost.map { it.birthOrder }.toSet().size == lost.size) {
-            val parent = FamilyPerson(id = newId(), known = false, createdAt = now, updatedAt = now)
+        // Each tree on its own: two trees' lost places are never one family.
+        for ((tree, lost) in list.filter { it.parents.isEmpty() && it.birthOrder > 0 }.groupBy { it.tree }) {
             val together = lost.map { it.id }.toSet()
-            list = list.map { if (it.id in together) it.copy(parents = listOf(parent.id)) else it } + parent
-        } else if (lost.isNotEmpty()) list = list.map { if (it.parents.isEmpty() && it.birthOrder != 0) it.copy(birthOrder = 0) else it }
+            if (lost.size >= 2 && lost.map { it.birthOrder }.toSet().size == lost.size) {
+                val parent = FamilyPerson(id = newId(), known = false, tree = tree, createdAt = now, updatedAt = now)
+                list = list.map { if (it.id in together) it.copy(parents = listOf(parent.id)) else it } + parent
+            } else list = list.map { if (it.id in together) it.copy(birthOrder = 0) else it }
+        }
 
         // 2. One "you".
         val mes = list.filter { it.me }
@@ -147,7 +176,7 @@ object FamilyEdits {
                 fill.forEachIndexed { i, place ->
                     val h = spare.getOrNull(i)
                     if (h != null) changed[h.id] = h.copy(birthOrder = place)
-                    else added += FamilyPerson(id = newId(), known = false, parents = parents, birthOrder = place, createdAt = now, updatedAt = now)
+                    else added += FamilyPerson(id = newId(), known = false, parents = parents, birthOrder = place, tree = members.first().tree, createdAt = now, updatedAt = now)
                 }
                 spare.drop(fill.size).forEach { gone += it.id }
             }
@@ -172,9 +201,218 @@ object FamilyEdits {
         return list
     }
 
+    /** What's said about [from], given to [to]: the name, the dates, the photos, the notes. Not where they stand. */
+    fun details(from: FamilyPerson, to: FamilyPerson): FamilyPerson = to.copy(
+        known = from.known, name = from.name, gender = from.gender, born = from.born, bornAbout = from.bornAbout, died = from.died, diedOn = from.diedOn,
+        contactId = from.contactId, photos = from.photos, relationEn = from.relationEn, relationTa = from.relationTa, notes = from.notes,
+    )
+
+    /**
+     * Someone in a second tree is the same person as in their first: what's said about them is kept there, and here only
+     * the words to know them by (their photos aren't kept twice). They're never "you"; you are in your own tree.
+     */
+    private fun twins(people: List<FamilyPerson>, now: Long): List<FamilyPerson> {
+        if (people.none { it.sameAs.isNotEmpty() }) return people
+        val byId = people.associateBy { it.id }.toMutableMap()
+        for (c in people.filter { it.sameAs.isNotEmpty() }) {
+            var o = byId[c.sameAs] ?: continue
+            // Photos put on them here, before there were any there, go there.
+            if (o.photos.isEmpty() && c.photos.isNotEmpty()) { o = o.copy(photos = c.photos, updatedAt = now); byId[o.id] = o }
+            val next = details(o, c).copy(photos = emptyList(), me = false)
+            if (next != byId[c.id]) byId[c.id] = next
+        }
+        return people.map { byId.getValue(it.id) }
+    }
+
+    /**
+     * [id]'s own family, as a tree of its own beside yours: they stand in it as the same person, and their parents,
+     * brothers and sisters are added there. Gives the tree and the id they have in it.
+     */
+    fun startTree(people: List<FamilyPerson>, id: String, newId: () -> String, now: Long): Pair<List<FamilyPerson>, String> {
+        val p = people.firstOrNull { it.id == id } ?: throw Refused("They aren't in the tree any more.")
+        val first = people.firstOrNull { it.id == p.sameAs } ?: p
+        if (!first.known || first.name.isBlank()) throw Refused("Give them a name first, so their family's tree can be called after them.")
+        people.firstOrNull { it.sameAs == first.id || (it.id == first.sameAs) }?.let { throw Refused("${first.shown} already stands in another tree.") }
+        val copy = details(first, FamilyPerson(id = newId(), createdAt = now, updatedAt = now)).let { it.copy(tree = it.id, sameAs = first.id, photos = emptyList()) }
+        return tidy(people + copy, copy.id, newId, now) to copy.id
+    }
+
+    /**
+     * Who could go with [id] to their own family's tree: everyone on their side, as [goes] (ticked to begin with) and
+     * [tied] (also married into the other side, so they stay unless picked, and their children with them). [id]'s
+     * husbands, wives and children are never on it: they belong where [id] is.
+     */
+    class Side(val goes: List<String>, val tied: List<String>, val own: List<String> = emptyList())
+
+    fun sideOf(people: List<FamilyPerson>, id: String): Side {
+        val byId = people.associateBy { it.id }
+        val x = byId[id]?.let { p -> byId[p.sameAs]?.takeIf { p.sameAs.isNotEmpty() } ?: p } ?: return Side(emptyList(), emptyList())
+        val index = Family.Index(people.filter { it.tree == x.tree })
+        fun down(from: String): Set<String> {
+            val out = mutableSetOf<String>()
+            val q = ArrayDeque(listOf(from))
+            while (q.isNotEmpty()) for (k in index.childrenOf(q.removeFirst())) if (out.add(k.id)) q += k.id
+            return out
+        }
+        val mine = down(x.id) + x.id + index.spousesOf(x.id).map { it.id }
+        // Up through the parents, then down from each of them: everyone of their blood.
+        val up = mutableListOf<String>()
+        val q = ArrayDeque(index.parents(x).map { it.id })
+        while (q.isNotEmpty()) { val a = q.removeFirst(); if (a !in up) { up += a; index.byId[a]?.let { p -> q += index.parents(p).map { it.id } } } }
+        val blood = (up + up.flatMap { down(it) }).distinct().filter { it !in mine }
+        val inBlood = blood.toSet()
+        // Everyone else, and which of them hang together with [id]'s own side without going through their blood.
+        val rest = index.people.map { it.id }.filter { it !in inBlood && it != x.id }.toSet()
+        fun near(a: String): List<String> = index.byId[a]?.let { p -> index.parents(p).map { it.id } } .orEmpty() +
+            index.childrenOf(a).map { it.id } + index.spousesOf(a).map { it.id }
+        fun reach(from: Collection<String>, within: Set<String>): Set<String> {
+            val out = from.filter { it in within }.toMutableSet()
+            val q = ArrayDeque(out.toList())
+            while (q.isNotEmpty()) for (n in near(q.removeFirst())) if (n in within && out.add(n)) q += n
+            return out
+        }
+        val ours = reach(mine - x.id, rest)
+        // A husband or wife whose people are on [id]'s own side ties the one they married to it; any other goes with
+        // the one they married, and their own people with them.
+        val tiedTo = mutableSetOf<String>()
+        val wed = mutableListOf<String>()
+        for (b in blood) for (s in index.spousesOf(b)) {
+            if (s.id in inBlood || s.id in mine) continue
+            if (s.id in ours) tiedTo += b
+            else reach(listOf(s.id), rest - ours).forEach { if (it !in wed) wed += it }
+        }
+        val tied = (tiedTo + tiedTo.flatMap { down(it) }).filter { it in inBlood }.toSet()
+        val all = (blood + wed).distinct()
+        // Their own husband or wife and their children's line can go too, if picked: never you, or those you come from.
+        val me = index.people.firstOrNull { it.me }
+        val mineUp = mutableSetOf<String>()
+        if (me != null) { val up2 = ArrayDeque(listOf(me)); while (up2.isNotEmpty()) { val a = up2.removeFirst(); if (mineUp.add(a.id)) up2 += index.parents(a) } }
+        val own = if (x.id in mineUp) emptyList() else {
+            val line = down(x.id)
+            (index.spousesOf(x.id).map { it.id } + line + line.flatMap { k -> index.spousesOf(k).map { it.id } })
+                .distinct().filter { it != x.id && it !in mineUp && it !in inBlood && index.byId[it]?.kin == true }
+        }
+        // Someone of your own blood who isn't one you come from (an aunt, a cousin): where they come from is your
+        // family, which stays here. Only their own husband or wife and children can go.
+        val kinOfMine = x.id !in mineUp && up.any { it in mineUp }
+        if (kinOfMine) return Side(emptyList(), emptyList(), own)
+        // You never move out of your own tree.
+        val keep = all.filter { it != me?.id }
+        return Side(keep.filter { it !in tied }, keep.filter { it in tied }, own)
+    }
+
+    /**
+     * [ids] moved into [id]'s own family's tree, started now if it isn't yet: their ties among themselves kept. Whoever
+     * stays but has parents among them (like [id]) stands in that tree too, as the same person, so they stay their
+     * parents' child there. Gives the tree as it is after, and [id]'s id in that tree.
+     */
+    fun moveSide(people: List<FamilyPerson>, id: String, ids: Set<String>, newId: () -> String, now: Long): Pair<List<FamilyPerson>, String> {
+        val first = people.firstOrNull { it.id == id }?.let { p -> people.firstOrNull { it.id == p.sameAs } ?: p } ?: throw Refused("They aren't in the tree any more.")
+        val (start, copyId) = people.firstOrNull { it.sameAs == first.id }?.let { people to it.id } ?: startTree(people, first.id, newId, now)
+        val target = start.first { it.id == copyId }.tree
+        val allowed = sideOf(start, first.id).let { (it.goes + it.tied + it.own).toSet() }
+        val moving = ids.filter { it in allowed }.toSet()
+        if (moving.isEmpty()) return start to copyId
+        // Their children and husband or wife going with them are theirs there: tied to the one standing for them.
+        var list = start.map { p ->
+            if (p.id !in moving) p
+            else p.copy(
+                parents = p.parents.map { if (it == first.id) copyId else it },
+                spouses = p.spouses.map { if (it == first.id) copyId else it },
+                marriages = p.marriages.map { if (it.with == first.id) it.copy(with = copyId) else it },
+                livesWith = if (p.livesWith == first.id) copyId else p.livesWith,
+            )
+        }
+        // Married to them, stored on their side: the one standing for them there is married to whoever goes.
+        val wedGoing = first.spouses.filter { it in moving }
+        val firstSaid = first.marriages.filter { it.with in moving }
+        if (wedGoing.isNotEmpty() || firstSaid.isNotEmpty()) list = list.map {
+            if (it.id == copyId) it.copy(spouses = (it.spouses + wedGoing).distinct(), marriages = it.marriages + firstSaid.filter { m -> it.marriages.none { o -> o.with == m.with } }) else it
+        }
+        // Those staying behind whose parents go: they stand in the new tree too, where they're their parents' child.
+        val staying = list.filter { it.id !in moving && it.tree == first.tree && it.parents.any { p -> p in moving } }
+        val copies = mutableMapOf<String, FamilyPerson>()
+        for (r in staying) {
+            val there = list.firstOrNull { it.sameAs == r.id && it.tree == target }
+                ?: details(r, FamilyPerson(id = newId(), createdAt = now)).copy(tree = target, sameAs = r.id, photos = emptyList())
+            copies[r.id] = there.copy(parents = r.parents.filter { it in moving }, birthOrder = r.birthOrder, oneParent = r.oneParent, updatedAt = now)
+        }
+        list = list.map { p ->
+            when {
+                p.id in moving || (!p.kin && p.tieOf in moving) -> p.copy(tree = target, updatedAt = now)
+                p.id in copies -> {
+                    val left = p.parents.filter { it !in moving }
+                    p.copy(parents = left, birthOrder = if (left.isEmpty()) 0 else p.birthOrder, oneParent = p.oneParent && left.size == 1, updatedAt = now)
+                }
+                else -> copies.values.firstOrNull { it.id == p.id } ?: p
+            }
+        }
+        list = list + copies.values.filter { c -> list.none { it.id == c.id } }
+        return tidy(list, null, newId, now) to copyId
+    }
+
+    /** The ones that stand for [id] elsewhere take all that's said about them, photos too, and stand on their own. */
+    private fun promote(people: List<FamilyPerson>, id: String, now: Long): List<FamilyPerson> {
+        val o = people.firstOrNull { it.id == id } ?: return people
+        return people.map { if (it.sameAs == id) details(o, it).copy(sameAs = "", updatedAt = now) else it }
+    }
+
+    /**
+     * [id] no longer the same person as in another tree: each of the two keeps their own place, and the one in the second
+     * tree keeps all that's said about them, photos too, from now on apart. The second tree stays, with its people.
+     */
+    fun unlink(people: List<FamilyPerson>, id: String, newId: () -> String, now: Long): List<FamilyPerson> {
+        val p = people.firstOrNull { it.id == id } ?: throw Refused("They aren't in the tree any more.")
+        val copy = if (p.sameAs.isNotEmpty()) p else people.firstOrNull { it.sameAs == id } ?: throw Refused("${p.shown} stands in only one tree.")
+        val o = people.firstOrNull { it.id == copy.sameAs } ?: return people
+        return tidy(people.map { if (it.id == copy.id) details(o, it).copy(sameAs = "", updatedAt = now) else it }, null, newId, now)
+    }
+
+    /**
+     * [a] and [b], in two trees, said to be the same person: the one in the later tree stands for the one in the earlier,
+     * which keeps what's said about them (its own first, the other's where it has nothing), photos from both.
+     */
+    fun link(people: List<FamilyPerson>, a: String, b: String, newId: () -> String, now: Long): List<FamilyPerson> {
+        val x = people.firstOrNull { it.id == a } ?: throw Refused("They aren't in the tree any more.")
+        val y = people.firstOrNull { it.id == b } ?: throw Refused("They aren't in the tree any more.")
+        if (x.tree == y.tree) throw Refused("${x.shown} and ${y.shown} are in the same tree.")
+        listOf(x, y).firstOrNull { p -> p.sameAs.isNotEmpty() || people.any { it.sameAs == p.id } }?.let { throw Refused("${it.shown} already stands in another tree.") }
+        val order = Family.trees(people)
+        val (first, copy) = if (order.indexOf(x.tree) <= order.indexOf(y.tree)) x to y else y to x
+        val merged = first.copy(
+            known = first.known || copy.known, name = first.name.ifBlank { copy.name }, gender = first.gender.ifEmpty { copy.gender },
+            born = if (first.born.known) first.born else copy.born, bornAbout = first.bornAbout || (!first.born.known && copy.bornAbout),
+            died = first.died || copy.died, diedOn = if (first.diedOn.known) first.diedOn else copy.diedOn,
+            contactId = first.contactId.ifBlank { copy.contactId }, photos = (first.photos + copy.photos).distinctBy { it.image.data },
+            relationEn = first.relationEn.ifBlank { copy.relationEn }, relationTa = first.relationTa.ifBlank { copy.relationTa },
+            notes = listOf(first.notes, copy.notes).filter { it.isNotBlank() }.distinct().joinToString("\n\n"),
+            me = first.me || copy.me, updatedAt = now,
+        )
+        return tidy(people.map {
+            when (it.id) {
+                first.id -> merged
+                copy.id -> details(merged, it).copy(sameAs = first.id, photos = emptyList(), me = false, updatedAt = now)
+                else -> it
+            }
+        }, first.id, newId, now)
+    }
+
+    /**
+     * Everyone in [tree] taken out at once. Whoever stands for one of them elsewhere keeps all that's said about them.
+     * Your own tree can't go this way.
+     */
+    fun removeTree(people: List<FamilyPerson>, tree: String, newId: () -> String, now: Long): List<FamilyPerson> {
+        if (tree.isEmpty()) throw Refused("Your own tree can't be taken out all at once.")
+        val going = people.filter { it.tree == tree }.map { it.id }.toSet()
+        var list = people
+        for (id in going) if (list.any { it.sameAs == id && it.tree != tree }) list = promote(list, id, now)
+        return tidy(list.filter { it.id !in going }, null, newId, now)
+    }
+
     /**
      * Children whose other parent isn't known, when the parent they have has one husband or wife: that one is
-     * their other parent. A "?" that only stood in for the other parent gives them its place and goes.
+     * their other parent, unless the child is said to be the parent's alone. A "?" that only stood in for the
+     * other parent gives them its place and goes.
      */
     private fun otherParents(people: List<FamilyPerson>, now: Long): List<FamilyPerson> {
         val byId = people.associateBy { it.id }
@@ -191,7 +429,7 @@ object FamilyEdits {
         for (p in people) {
             val one = wed[p.id].orEmpty().mapNotNull { byId[it] }.filter { !standIn(it) }.singleOrNull() ?: continue
             for (c in kidsOf[p.id].orEmpty()) {
-                if (c.id in parents || c.id == one.id || one.id in c.parents || one.id in c.spouses || c.id in one.spouses) continue
+                if (c.oneParent || c.id in parents || c.id == one.id || one.id in c.parents || one.id in c.spouses || c.id in one.spouses) continue
                 val other = c.parents.firstOrNull { it != p.id }
                 if (other == null || byId[other]?.let(::standIn) == true) parents[c.id] = listOf(p.id, one.id)
             }
@@ -230,20 +468,22 @@ object FamilyEdits {
 
     /**
      * [person] (with their new id) added to the tree.
-     * [otherParent] is the child's second parent, one of [base]'s spouses. [order] is their birth-order place (0 for
+     * [otherParent] is the child's second parent, one of [base]'s spouses; [alone] says they have none, so [base]'s
+     * husband or wife isn't taken as theirs. [order] is their birth-order place (0 for
      * not known), [inAll] how many children there are in all (0 for not said), [wed] which marriage of [base]'s
      * this is (0 for the latest).
      */
     fun add(
         people: List<FamilyPerson>, person: FamilyPerson, how: How, base: String? = null, otherParent: String? = null,
-        order: Int = 0, inAll: Int = 0, wed: Int = 0, newId: () -> String, now: Long,
+        order: Int = 0, inAll: Int = 0, wed: Int = 0, newId: () -> String, now: Long, alone: Boolean = false,
     ): List<FamilyPerson> {
         require(person.id.isNotBlank()) { "A new person needs an id" }
         if (people.any { it.id == person.id }) throw Refused("They're already in the tree.")
         val b = base?.let { id -> people.firstOrNull { it.id == id } }
         if (how != How.ALONE && b == null) throw Refused("The person this was added to isn't in the tree any more.")
         var list = people
-        var p = person.copy(createdAt = if (person.createdAt > 0) person.createdAt else now, updatedAt = now, birthOrder = 0, parents = emptyList())
+        // Someone added to a person joins the tree that person stands in.
+        var p = person.copy(createdAt = if (person.createdAt > 0) person.createdAt else now, updatedAt = now, birthOrder = 0, parents = emptyList(), tree = b?.tree ?: person.tree, sameAs = "")
         if (how == How.ALONE && bare(p) && people.isNotEmpty()) throw Refused("Say something about them first: a name, or whose relative they are.")
         var place = order.coerceIn(0, MOST)
         when (how) {
@@ -260,17 +500,17 @@ object FamilyEdits {
             How.SPOUSE -> p = p.copy(spouses = (p.spouses + b!!.id).distinct())
             How.CHILD -> {
                 val other = otherParent?.takeIf { o -> people.any { it.id == o } && o != b!!.id }
-                p = p.copy(parents = listOfNotNull(b!!.id, other))
+                p = p.copy(parents = listOfNotNull(b!!.id, other), oneParent = other == null && alone)
             }
             How.SIBLING -> {
                 var parents = b!!.parents
                 if (parents.isEmpty()) {
                     // No parents yet: a "?" joins them, so they count as brother and sister.
-                    val holder = FamilyPerson(id = newId(), known = false, createdAt = now, updatedAt = now)
+                    val holder = FamilyPerson(id = newId(), known = false, tree = b.tree, createdAt = now, updatedAt = now)
                     parents = listOf(holder.id)
                     list = list.map { if (it.id == b.id) it.copy(parents = parents, updatedAt = now) else it } + holder
                 }
-                p = p.copy(parents = parents)
+                p = p.copy(parents = parents, oneParent = b.oneParent && parents == b.parents)
             }
         }
         list = list + p
@@ -285,17 +525,44 @@ object FamilyEdits {
         return tidy(list, p.id, newId, now)
     }
 
-    /** [person] as changed on their page, at birth-order place [order] (null to leave it) and marriage [wed] of [partner]. */
+    /**
+     * [person] as changed on their page, at birth-order place [order] (null to leave it) and marriage [wed] of
+     * [partner]. [parents] is whose child they are, when that was changed: one of the parents they have, alone or
+     * with one of that parent's husbands or wives.
+     */
     fun change(
         people: List<FamilyPerson>, person: FamilyPerson, order: Int? = null, partner: String? = null, wed: Int = 0,
-        newId: () -> String, now: Long,
+        newId: () -> String, now: Long, parents: List<String>? = null,
     ): List<FamilyPerson> {
         val old = people.firstOrNull { it.id == person.id } ?: throw Refused("They aren't in the tree any more.")
-        // Who they're tied to isn't changed from their page: only what's said about them.
-        val p = person.copy(parents = old.parents, spouses = old.spouses, createdAt = old.createdAt, updatedAt = now, birthOrder = old.birthOrder, wedOrder = old.wedOrder)
-        var list = people.map { if (it.id == p.id) p else it }
+        // Who they're tied to isn't changed from their page, only what's said about them, and whose child they are.
+        val ids = people.map { it.id }.toSet()
+        val childOf = parents?.filter { it in ids && it != old.id }?.distinct()?.take(2)?.takeIf { it.isNotEmpty() && it.toSet() != old.parents.toSet() }
+        var list = people
+        if (childOf != null) {
+            // They leave their old line: the ones after them move up a place.
+            val key = old.parents.sorted()
+            if (old.birthOrder > 0) list = list.map { q ->
+                if (q.id != old.id && q.parents.sorted() == key && q.birthOrder > old.birthOrder) q.copy(birthOrder = q.birthOrder - 1, updatedAt = now) else q
+            }
+        }
+        val p = person.copy(
+            parents = childOf ?: old.parents, oneParent = if (childOf != null) childOf.size == 1 else old.oneParent,
+            spouses = old.spouses, createdAt = old.createdAt, updatedAt = now,
+            birthOrder = if (childOf != null) 0 else old.birthOrder, wedOrder = old.wedOrder,
+            tree = old.tree, sameAs = old.sameAs, me = person.me && old.sameAs.isEmpty(),
+        )
+        list = list.map { if (it.id == p.id) p else it }
+        // Changed where they stand in a second tree: what's said about them goes to their first one.
+        val first = list.firstOrNull { it.id == old.sameAs && it.tree != old.tree }
+        if (first != null) list = list.map { if (it.id == first.id) details(p, first).copy(updatedAt = now) else it }
         if (p.me) list = list.map { if (it.me && it.id != p.id) it.copy(me = false, updatedAt = now) else it }
-        if (p.parents.isNotEmpty()) {
+        if (childOf != null) {
+            // Into the new line as someone new there: at the place asked for, or after the others.
+            var place = (order ?: 0).coerceIn(0, MOST)
+            if (place == 0 && freeIn(list)(p)) place = (others(list, p).maxOfOrNull { it.birthOrder } ?: 0).coerceAtLeast(others(list, p).size) + 1
+            list = moveTo(list, p.id, 0, place, now)
+        } else if (p.parents.isNotEmpty()) {
             var place = (order ?: old.birthOrder).coerceIn(0, MOST)
             // Without a place of their own they were counted in an open one.
             val from = if (old.birthOrder > 0) old.birthOrder else seat(list, p)
@@ -330,11 +597,14 @@ object FamilyEdits {
 
     /** [id] taken out of the tree, as [removal] said it would be. */
     fun remove(people: List<FamilyPerson>, id: String, newId: () -> String, now: Long): List<FamilyPerson> {
-        val p = people.firstOrNull { it.id == id } ?: return people
+        val p0 = people.firstOrNull { it.id == id } ?: return people
+        // Where they also stand in another tree, they stay there with all that's said about them, as themselves.
+        val people = if (p0.sameAs.isEmpty() && p0.known && people.any { it.sameAs == id }) promote(people, id, now) else people
+        val p = people.first { it.id == id }
         return when (val r = removal(people, id)) {
             is Removal.Holds -> throw Refused("${r.children} people are brothers and sisters through this \"?\". Take them out first, or fill this person in.")
             Removal.BecomesUnknown -> tidy(people.map {
-                if (it.id == id) FamilyPerson(id = p.id, known = false, parents = p.parents, spouses = p.spouses, birthOrder = p.birthOrder, wedOrder = p.wedOrder, marriages = p.marriages, livesWith = p.livesWith, livesSince = p.livesSince, createdAt = p.createdAt, updatedAt = now) else it
+                if (it.id == id) FamilyPerson(id = p.id, known = false, parents = p.parents, spouses = p.spouses, birthOrder = p.birthOrder, wedOrder = p.wedOrder, marriages = p.marriages, livesWith = p.livesWith, livesSince = p.livesSince, tree = p.tree, createdAt = p.createdAt, updatedAt = now) else it
             }, null, newId, now)
             is Removal.Goes -> {
                 val place = if (p.birthOrder > 0) p.birthOrder else if (freeIn(people)(p)) 0 else seat(people, p)
@@ -392,7 +662,8 @@ object FamilyEdits {
         val open = (1..inAll.coerceAtMost(40)).filter { it !in taken }
         // From the top down, so the places kept open for the unplaced are the low ones tidy would fill anyway.
         val fill = open.takeLast((open.size - unplaced).coerceAtLeast(0))
-        return people + fill.map { FamilyPerson(id = newId(), known = false, parents = parents, birthOrder = it, createdAt = now, updatedAt = now) }
+        val tree = people.firstOrNull { it.id in parents }?.tree.orEmpty()
+        return people + fill.map { FamilyPerson(id = newId(), known = false, parents = parents, birthOrder = it, tree = tree, createdAt = now, updatedAt = now) }
     }
 
     /** The children of the same parents as [id], in order, as the page shows them: the line-up. */

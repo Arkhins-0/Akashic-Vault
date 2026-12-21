@@ -67,6 +67,15 @@ data class FamilyPerson(
     val me: Boolean = false,
     /** Up to two ids: father and mother, in any order. */
     val parents: List<String> = emptyList(),
+    /** Their one parent's husband or wife isn't their other parent: they were had alone, or with someone not in the tree. */
+    val oneParent: Boolean = false,
+    /** Which tree they stand in: "" for yours, else the id of the one whose own family that tree is. */
+    val tree: String = "",
+    /**
+     * In another tree, the person this one is the same as: your mother in her own family's tree is the same as your
+     * mother in yours. What's said about them lives on that one; this one holds only where they stand here.
+     */
+    val sameAs: String = "",
     val spouses: List<String> = emptyList(),
     /** 1 for the first child of their parents, 2 for the second…; 0 when not known. */
     val birthOrder: Int = 0,
@@ -89,9 +98,22 @@ data class FamilyPerson(
     val relationEn: String = "",
     val relationTa: String = "",
     val notes: String = "",
+    /**
+     * Someone who isn't family: "friend", "partner" (business), "colleague", "neighbour", "mentor", or a kind of
+     * your own. "" for family. They stand beside [tieOf] on the map, never in the tree's rows.
+     */
+    val tie: String = "",
+    /** Whose friend or partner they are; "" for nobody in particular. */
+    val tieOf: String = "",
+    /** Your own marks, like a contact's labels: "Wedding guests". */
+    val tags: List<String> = emptyList(),
+    /** The check-up's questions answered "Not known" for them: never asked again. */
+    val skip: List<String> = emptyList(),
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
 ) {
+    /** Family, not a friend or partner beside it. */
+    val kin: Boolean get() = tie.isEmpty()
     /** The name, or "Unknown" for a "?". */
     val shown: String get() = if (known) name.ifBlank { "No name" } else "Unknown"
     /** The photo the map shows: the one with a square, else the first. */
@@ -157,6 +179,75 @@ object Family {
         fun childrenOf(parents: Collection<String>): List<FamilyPerson> {
             val set = parents.toSet()
             return inOrder(people.filter { it.parents.isNotEmpty() && it.parents.toSet() == set })
+        }
+    }
+
+    // ---- several trees ----
+
+    /** The trees there are: yours first, then the others in the order they were started. */
+    fun trees(people: List<FamilyPerson>): List<String> {
+        val byId = people.associateBy { it.id }
+        val others = people.map { it.tree }.filter { it.isNotEmpty() }.distinct()
+            .sortedBy { t -> byId[t]?.createdAt ?: people.filter { it.tree == t }.minOf { it.createdAt } }
+        return (if (people.any { it.tree.isEmpty() }) listOf("") else emptyList()) + others
+    }
+
+    /** The one [p] is the same as in another tree, when there is one. */
+    fun twinOf(people: Map<String, FamilyPerson>, p: FamilyPerson): FamilyPerson? =
+        p.sameAs.takeIf { it.isNotEmpty() && it != p.id }?.let { people[it] }?.takeIf { it.tree != p.tree }
+            ?: people.values.firstOrNull { it.sameAs == p.id && it.tree != p.tree }
+
+    /** Everyone as they show: someone standing in another tree shows what's said about them in their first one, photos too. */
+    fun withTwins(people: List<FamilyPerson>): List<FamilyPerson> {
+        if (people.none { it.sameAs.isNotEmpty() }) return people
+        val byId = people.associateBy { it.id }
+        return people.map { p ->
+            val o = p.sameAs.takeIf { it.isNotEmpty() }?.let { byId[it] } ?: return@map p
+            p.copy(
+                known = o.known, name = o.name, gender = o.gender, born = o.born, bornAbout = o.bornAbout, died = o.died, diedOn = o.diedOn,
+                contactId = o.contactId, photos = o.photos, relationEn = o.relationEn, relationTa = o.relationTa, notes = o.notes,
+            )
+        }
+    }
+
+    /**
+     * Everyone as one family, for working out relations: someone in two trees counted once, under the id they have
+     * in their first tree, with their ties from both. Your mother's parents in her family's tree are your grandparents.
+     */
+    class Joined(people: List<FamilyPerson>) {
+        private val byId = people.associateBy { it.id }
+        /** The id someone is counted under. */
+        fun canon(id: String): String {
+            var at = id
+            repeat(8) { at = byId[at]?.sameAs?.takeIf { it.isNotEmpty() && it != at && it in byId } ?: return at }
+            return at
+        }
+        val index: Index = Index(if (people.none { it.sameAs.isNotEmpty() }) people else {
+            val all = linkedMapOf<String, FamilyPerson>()
+            for (p in people.sortedBy { if (canon(it.id) == it.id) 0 else 1 }) {
+                val c = canon(p.id)
+                val q = p.copy(
+                    id = c, sameAs = "", parents = p.parents.map(::canon).distinct(), spouses = p.spouses.map(::canon).distinct(),
+                    marriages = p.marriages.map { it.copy(with = canon(it.with)) }, livesWith = if (p.livesWith.isEmpty()) "" else canon(p.livesWith),
+                )
+                val was = all[c]
+                all[c] = if (was == null) q else was.copy(
+                    me = was.me || q.me,
+                    parents = (was.parents + q.parents).distinct().filter { it != c }.take(2),
+                    spouses = (was.spouses + q.spouses).distinct().filter { it != c },
+                    marriages = (was.marriages + q.marriages).distinctBy { it.with },
+                    birthOrder = if (was.birthOrder > 0) was.birthOrder else q.birthOrder,
+                    oneParent = if (was.parents.isEmpty()) q.oneParent else was.oneParent,
+                )
+            }
+            all.values.toList()
+        })
+        /** How [id] is related to you, whichever tree they stand in. */
+        fun relation(id: String): Relation? = relation(index, canon(id))
+        /** Everyone on the way from you to [id], in every tree they stand in. */
+        fun way(id: String): Set<String> {
+            val on = pathIds(index, canon(id))
+            return byId.keys.filter { canon(it) in on }.toSet()
         }
     }
 
@@ -300,6 +391,21 @@ object Family {
             }
         }
         return null
+    }
+
+    /**
+     * Everyone on the way from you to [id], to draw that way in colour. A step to a brother or sister goes up through
+     * the parents they share and down again, as the lines on the map do. Empty when there's no you or no way there.
+     */
+    fun pathIds(index: Index, id: String): Set<String> {
+        val hops = path(index, id) ?: return emptySet()
+        val me = index.people.firstOrNull { it.me } ?: return emptySet()
+        val out = linkedSetOf(me.id)
+        for (h in hops) {
+            if (h.step == 'B') h.from.parents.filter { it in h.to.parents && it in index.byId }.forEach { out += it }
+            out += h.to.id
+        }
+        return out
     }
 
     /** How [id] is related to you, worked out from the tree; null when there's no you or no way to them. */

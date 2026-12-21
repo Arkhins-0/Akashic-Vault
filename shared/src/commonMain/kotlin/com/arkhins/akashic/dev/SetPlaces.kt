@@ -95,7 +95,7 @@ object SetPlaces {
         val others = siblings(set, all).filter { it.id != set.id && it.environment.isNotBlank() && !it.environment.equals(set.environment, true) }
         if (others.isEmpty()) return emptyMap()
         return set.entries.filter { it.value.isNotEmpty() }.mapNotNull { e ->
-            val same = others.filter { o -> o.entries.any { it.key == e.key && it.value == e.value } }.map { it.environment }
+            val same = others.filter { o -> o.entries.any { it.key == e.key && sameValueKey(it.value) == sameValueKey(e.value) } }.map { it.environment }
             if (same.isEmpty()) null else e.key to same
         }.toMap()
     }

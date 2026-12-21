@@ -43,8 +43,10 @@ public static class Kit
     public static SolidColorBrush Ink => B(Dark ? "#F2F3F8" : "#161A22");
     public static SolidColorBrush Muted => B(Dark ? "#C9CEDD" : "#454C5C");
     public static SolidColorBrush Faint => B(Dark ? "#9AA2B8" : "#6B7383");
-    public static Color Accent => C(Dark ? "#A5B4FC" : "#5154D9");
-    public static SolidColorBrush OnAccent => B(Dark ? "#0B0E16" : "#FFFFFF");
+    // The accent of the theme the user picked (Iris until the engine says otherwise), dark and light.
+    public static string AccentDarkHex = "#FFA5B4FC", OnAccentDarkHex = "#FF1E1B4B", AccentLightHex = "#FF5154D9", OnAccentLightHex = "#FFFFFFFF";
+    public static Color Accent => C(Dark ? AccentDarkHex : AccentLightHex);
+    public static SolidColorBrush OnAccent => B(Dark ? OnAccentDarkHex : OnAccentLightHex);
     public static SolidColorBrush Glass => B(Dark ? "#8C141A30" : "#ADFFFFFF");
     public static SolidColorBrush Glass2 => B(Dark ? "#8C2A3160" : "#75FFFFFF");
     public static SolidColorBrush Line => B(Dark ? "#1FFFFFFF" : "#14161A22");
@@ -135,10 +137,31 @@ public static class Kit
     };
 
     /// <summary>A tile for something with a name: its brand colour and first letter when known, else its kind's.</summary>
-    public static Border NameTile(string kind, string name, string brandHex, double size = 28)
+    public static Border NameTile(string kind, string name, string brandHex, double size = 28, string? logo = null)
     {
+        if (!string.IsNullOrEmpty(brandHex) && !string.IsNullOrEmpty(logo) && Mark(logo, size * 0.54) is { } mark)
+        {
+            // The brand's own mark in white on its colour (dark on a light brand), as the phone's logo tiles.
+            var c = C(brandHex);
+            mark.Fill = (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255 > 0.62 ? B("#161A22") : B("#FFFFFF");
+            return new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.28), Background = new SolidColorBrush(c), Child = mark };
+        }
         if (!string.IsNullOrEmpty(brandHex)) return Tile("", C(brandHex), size, string.IsNullOrEmpty(name) ? "?" : name[..1].ToUpperInvariant());
         return Tile(Glyph(kind), Solid(kind), size);
+    }
+
+    /// <summary>A brand mark from SVG path data (a 24-unit box), fitted to a size; null if WinUI can't read it.</summary>
+    public static Microsoft.UI.Xaml.Shapes.Path? Mark(string data, double size)
+    {
+        try
+        {
+            return new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), data),
+                Stretch = Stretch.Uniform, Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+        catch (Exception) { return null; }
     }
 
     public static Button Btn(string text, string? glyph = null, bool primary = false, Action? click = null)

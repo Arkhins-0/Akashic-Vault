@@ -90,7 +90,7 @@ private fun PasswordUnlock(state: AppState, onForgot: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val focus = remember { FocusRequester() }
     val bio = state.platform.biometrics?.takeIf { it.isOn() }
-    val count = state.vault.itemCount
+    val count = state.vault.shownCount
     val c = MaterialTheme.colorScheme
 
     fun unlock() {

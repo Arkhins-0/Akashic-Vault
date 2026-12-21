@@ -43,6 +43,20 @@ class FreeLimitsTest {
         assertEquals("plain value", sameValueKey("  plain value "))
     }
 
+    @Test fun aDatabaseAddressWithOrWithoutSslSettingsIsOneDatabase() {
+        val bare = "postgres://zz:zz@ep-zz.zz-example.com/zzdb"
+        val full = "postgresql://zz:zz@ep-zz.zz-example.com/zzdb?sslmode=require&channel_binding=require"
+        assertEquals(sameValueKey(bare), sameValueKey(full))
+        assertEquals(sameValueKey(bare), sameValueKey("$bare?sslmode=require"))
+        // Other settings still count, in any order; another database or host is another value.
+        assertEquals(sameValueKey("$bare?application_name=zz&sslmode=require"), sameValueKey("$full&application_name=zz"))
+        assertNotEquals(sameValueKey(bare), sameValueKey("$bare?application_name=zz"))
+        assertNotEquals(sameValueKey(bare), sameValueKey(bare.replace("/zzdb", "/zzbeta")))
+        assertNotEquals(sameValueKey(bare), sameValueKey(bare.replace("ep-zz.", "ep-zz-pooler.")))
+        // Only database addresses lose their SSL settings.
+        assertNotEquals(sameValueKey("https://zz.example.com/a"), sameValueKey("https://zz.example.com/a?sslmode=require"))
+    }
+
     @Test fun aBucketEndpointIsReadAsItsHost() {
         assertEquals("zz.r2.cloudflarestorage.com", S3Place.host("https://zz.r2.cloudflarestorage.com/"))
         assertEquals("R2 · zz-zips", S3Place("zz.r2.cloudflarestorage.com", "auto", "zz-zips", "k", "s").label)

@@ -158,7 +158,7 @@ public sealed class HomeView : View
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(Kit.NameTile(kind, r["title"]!.GetValue<string>(), r["color"]?.GetValue<string>() ?? "", 26));
+            row.Children.Add(Kit.NameTile(kind, r["title"]!.GetValue<string>(), r["color"]?.GetValue<string>() ?? "", 26, r["logo"]?.GetValue<string>()));
             var t = Kit.T(r["title"]!.GetValue<string>(), 13, Kit.Semi);
             SetColumn(t, 1); row.Children.Add(t);
             var when = Kit.T(Kit.Ago(r["updated"]?.GetValue<long>() ?? 0), 11.5, null, Kit.Muted);

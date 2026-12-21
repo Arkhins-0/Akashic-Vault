@@ -140,6 +140,7 @@ import com.arkhins.akashic.dev.EnvFormat
 import com.arkhins.akashic.ui.components.Brands
 import com.arkhins.akashic.dev.envFormat
 import com.arkhins.akashic.dev.fileLabel
+import com.arkhins.akashic.vault.appName
 import com.arkhins.akashic.dev.SigningFiles
 import com.arkhins.akashic.dev.signing
 import com.arkhins.akashic.vault.Site
@@ -397,7 +398,7 @@ private fun Found.because(why: String) = Found(id, category, title, detail, icon
 /** Which copy a set is, so two of the same project tell apart: "Production", "Preview · beta", "alpha", "Android app", with its app or repo. */
 private fun envPlace(f: com.arkhins.akashic.vault.EnvFile): String {
     val scope = f.scopeName().ifBlank { if (f.serviceKind == com.arkhins.akashic.dev.Service.ENV) "No environment" else "" }
-    return listOf(scope.replaceFirstChar { it.uppercase() }, f.repo.substringAfter('/').takeIf { it.isNotBlank() && !f.project.equals(it, true) }.orEmpty())
+    return listOf(scope.replaceFirstChar { it.uppercase() }, f.repo.substringAfter('/').takeIf { it.isNotBlank() && !f.project.equals(it, true) && !it.equals(f.appName(), true) }.orEmpty())
         .filter { it.isNotBlank() }.joinToString(" · ")
 }
 
@@ -1278,13 +1279,8 @@ private fun attentionTitle(set: com.arkhins.akashic.vault.EnvFile): String =
 private fun TodayTiles(state: AppState, attention: List<Attention>, onLook: () -> Unit) {
     val settings by state.settings.state.collectAsState()
     val account by state.account.state.collectAsState()
-    val sets by state.vault.envFiles.collectAsState()
-    val keys by state.vault.apiKeys.collectAsState()
-    val stores by state.vault.keystores.collectAsState()
-    val issues = remember(sets, keys, stores, settings.ignoredChecks) {
-        com.arkhins.akashic.dev.Checkup.run(sets, keys, stores, emptyList())
-            .count { it.level != com.arkhins.akashic.dev.Level.INFO && it.id !in settings.ignoredChecks }
-    }
+    // The same count as the Checkup page: its ignored list (kept in the vault), its kept copies and sync state.
+    val issues = rememberCheckupTodo(state)
     val on = account is com.arkhins.akashic.sync.AccountState.SignedIn
     val backedUp = settings.lastBackupAt > 0
     BentoGroup(listOf(

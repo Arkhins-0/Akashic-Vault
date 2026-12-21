@@ -3,6 +3,7 @@ package com.arkhins.akashic.dev
 import com.arkhins.akashic.keystore.decodeBase64Loose
 import com.arkhins.akashic.vault.ApiKeyItem
 import com.arkhins.akashic.vault.EnvFile
+import com.arkhins.akashic.vault.appName
 import com.arkhins.akashic.vault.KeystoreItem
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -82,7 +83,9 @@ object ValueLinks {
 
     fun setPlace(set: EnvFile, key: String): ValuePlace {
         val service = if (set.serviceKind == Service.GITHUB) "GitHub" else set.serviceShort
-        return ValuePlace(PlaceKind.SET, set.id, key, set.project, listOf(service, set.scopeName()).filter { it.isNotBlank() }.joinToString(" · "),
+        // Two .env files of one project are told apart by their app and their environment; one with none says so.
+        val scope = set.scopeName().ifBlank { if (set.serviceKind == Service.ENV) "no environment" else "" }
+        return ValuePlace(PlaceKind.SET, set.id, key, set.project, listOf(set.appName(), service, scope).filter { it.isNotBlank() }.distinct().joinToString(" · "),
             set.projectId, set.serviceKind, set.updatedAt, set.environment)
     }
 

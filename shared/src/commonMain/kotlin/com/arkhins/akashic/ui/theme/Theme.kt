@@ -34,6 +34,9 @@ private data class Accent(
 
 private data class Palette(val dark: Accent, val light: Accent)
 
+/** A theme's accent and the colour on it, dark then light, as ARGB: for the Windows app, which draws its own windows. */
+internal fun accentColors(id: ThemeId): List<Long> = palettes.getValue(id).let { listOf(it.dark.primary, it.dark.onPrimary, it.light.primary, it.light.onPrimary) }
+
 private val palettes = mapOf(
     // Calm's own accent: a soft iris, deep enough for white text in light, pale in dark.
     ThemeId.IRIS to Palette(

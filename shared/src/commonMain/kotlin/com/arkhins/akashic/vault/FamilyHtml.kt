@@ -14,10 +14,11 @@ object FamilyHtml {
     private fun gender(g: String) = when (g) { "m" -> "m"; "f" -> "f"; "t" -> "t"; else -> "u" }
 
     fun page(people: List<FamilyPerson>, faces: Map<String, Face>, today: IntArray, madeOn: String): String {
-        val map = FamilyLayout.laySafe(people)
+        val map = FamilyLayout.layTrees(people)
         val index = Family.Index(people)
         val line = Family.myLine(index)
-        val rels = people.associate { it.id to runCatching { Family.relation(index, it.id) }.getOrNull() }
+        val joined = Family.Joined(people)
+        val rels = people.associate { it.id to runCatching { joined.relation(it.id) }.getOrNull() }
         val cell = FamilyLayout.CELL
         val photo = FamilyLayout.PHOTO
         fun down(x1: Float, y1: Float, lane: Float, x2: Float, y2: Float): String {

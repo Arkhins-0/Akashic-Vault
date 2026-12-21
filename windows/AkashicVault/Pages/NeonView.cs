@@ -109,7 +109,7 @@ public sealed class AlertsView : View
 
     public AlertsView(MainWindow w) : base(w)
     {
-        var (pane, inside, _) = Pane("Alerts", "");
+        var (pane, inside, _) = Pane("Alerts", "", false);
         SetRow(_host, 1);
         inside.Children.Add(_host);
         Children.Add(pane);

@@ -165,6 +165,20 @@ internal class Api(private val state: AppState) {
         put("exists", v.exists)
         put("unlocked", v.unlocked.value)
         put("version", com.arkhins.akashic.update.AppInfo.full())
+        put("theme", theme())
+    }
+
+    /** The look the user picked on any device: accent, light or dark, OLED black, and the sky. */
+    private fun theme() = buildJsonObject {
+        val set = state.settings.state.value
+        fun hex(c: Long) = "#" + (c and 0xFFFFFFFF).toString(16).padStart(8, '0').uppercase()
+        val a = com.arkhins.akashic.ui.theme.accentColors(set.theme)
+        put("name", set.theme.name)
+        put("accentDark", hex(a[0])); put("onAccentDark", hex(a[1])); put("accentLight", hex(a[2])); put("onAccentLight", hex(a[3]))
+        put("dark", set.darkMode.name)
+        put("oled", set.oled)
+        put("sky", set.sky)
+        put("skyMinute", set.skyMinute)
     }
 
     private fun counts() = buildJsonObject {
@@ -201,6 +215,7 @@ internal class Api(private val state: AppState) {
                         put("period", e.period)
                     }
                     put("color", Lists.brandColor(e.issuer))
+                    put("logo", brandLogo(e.issuer))
                     put("recovery", e.backupLeft)
                     put("tags", JsonArray(e.tags.map(::JsonPrimitive)))
                 })
@@ -276,4 +291,7 @@ internal fun EnvFile.placeLabel(): String = where().ifBlank { environment.ifBlan
 internal fun same(a: String, b: String) = sameValueKey(a) == sameValueKey(b)
 
 /** "#RRGGBB" of a known brand, or "". */
+/** A brand's mark as SVG path data (24-unit box), or "" when the app has none for the name. */
+internal fun brandLogo(name: String): String = Brands.find(name)?.path.orEmpty()
+
 internal fun brandHex(name: String): String = Brands.find(name)?.hex?.let { "#" + (it and 0xFFFFFF).toString(16).padStart(6, '0') }.orEmpty()

@@ -94,7 +94,8 @@ public sealed class ItemsView : View
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition());
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var tile = Kit.NameTile(kind, r["title"]!.GetValue<string>(), r["color"]?.GetValue<string>() ?? "", 36);
+        var tile = Kit.NameTile(kind, r["title"]!.GetValue<string>(), r["color"]?.GetValue<string>() ?? "", 36, r["logo"]?.GetValue<string>());
+        _brands[r["id"]!.GetValue<string>()] = (r["color"]?.GetValue<string>() ?? "", r["logo"]?.GetValue<string>());
         tile.VerticalAlignment = VerticalAlignment.Center;
         g.Children.Add(tile);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
@@ -127,6 +128,8 @@ public sealed class ItemsView : View
     // ---- the detail ----
 
     private readonly Dictionary<string, string> _shown = [];
+    /// <summary>Each row's brand colour and logo, so its page shows the same tile.</summary>
+    private readonly Dictionary<string, (string Color, string? Logo)> _brands = [];
 
     private async Task ShowDetail(string kind, string id)
     {
@@ -146,7 +149,8 @@ public sealed class ItemsView : View
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition());
         var title = d["title"]!.GetValue<string>();
-        head.Children.Add(Kit.NameTile(kind, title, d["color"]?.GetValue<string>() ?? "", 44));
+        var brand = _brands.GetValueOrDefault(id);
+        head.Children.Add(Kit.NameTile(kind, title, d["color"]?.GetValue<string>() is { Length: > 0 } c ? c : brand.Color ?? "", 44, brand.Logo));
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         names.Children.Add(Kit.T(title, 16, Kit.Heavy));
         var sub = d["sub"]?.GetValue<string>() ?? "";
@@ -203,7 +207,8 @@ public sealed class ItemsView : View
         {
             if (link && Uri.TryCreate(plain.Contains("://") ? plain : "https://" + plain, UriKind.Absolute, out var uri))
                 acts.Children.Add(Kit.IconBtn(Kit.G.Open, "Open", () => _ = Windows.System.Launcher.LaunchUriAsync(uri), 30));
-            acts.Children.Add(Kit.IconBtn(Kit.G.Copy, "Copy", () => W.CopyPlain(plain, label), 30));
+            // A fact the app works out (how strong a password is) has nothing worth copying.
+            if (label != "Strength") acts.Children.Add(Kit.IconBtn(Kit.G.Copy, "Copy", () => W.CopyPlain(plain, label), 30));
         }
         SetColumn(acts, 1);
         g.Children.Add(acts);

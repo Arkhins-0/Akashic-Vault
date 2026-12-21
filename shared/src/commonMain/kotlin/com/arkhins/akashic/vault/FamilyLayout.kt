@@ -21,7 +21,12 @@ class FamilyMap(
     val rows: Int,
     val width: Float,
     val height: Float,
+    /** Where each tree stands, when there's more than one: "" for yours. */
+    val areas: Map<String, TreeArea> = emptyMap(),
 )
+
+/** The part of the map one tree takes, in dp. */
+data class TreeArea(val x0: Float, val x1: Float, val y0: Float, val y1: Float)
 
 /**
  * Lays the tree out as rows of generations, centred on you: grandparents above, children below. Brothers and
@@ -57,6 +62,50 @@ object FamilyLayout {
         return if (whole) map!! else rows(people)
     }
 
+    /** The space between two trees. */
+    const val GAP = 150f
+    /** Room over the trees for their names. */
+    const val LABEL = 34f
+
+    /**
+     * Every tree on one map: yours first, the others to its right in the order they were started, each laid out on its
+     * own. Someone standing in two trees is at the same height in both, so the line between them runs across.
+     */
+    fun layTrees(people: List<FamilyPerson>): FamilyMap {
+        val trees = Family.trees(people)
+        if (trees.size <= 1) return laySafe(people)
+        val spots = mutableMapOf<String, FamilySpot>()
+        val couples = mutableListOf<Pair<String, String>>()
+        val buses = mutableListOf<FamilyBus>()
+        val areas = mutableMapOf<String, TreeArea>()
+        var right = 0f
+        for (t in trees) {
+            val part = people.filter { it.tree == t }
+            val m = laySafe(part)
+            // Level with where the one they're the same as already stands.
+            val dy = part.firstNotNullOfOrNull { p -> spots[p.sameAs]?.let { a -> m.spots[p.id]?.let { b -> a.y - b.y } } }
+                ?: people.firstNotNullOfOrNull { o -> part.firstOrNull { it.id == o.sameAs }?.let { p -> spots[o.id]?.let { a -> m.spots[p.id]?.let { b -> a.y - b.y } } } }
+                ?: 0f
+            val dx = if (right == 0f) 0f else right + GAP - PAD
+            val dr = kotlin.math.round(dy / ROW).toInt()
+            m.spots.forEach { (id, s) -> spots[id] = FamilySpot(s.x + dx, s.y + dy, s.row + dr) }
+            couples += m.couples
+            m.buses.forEach { buses += it.copy(laneY = it.laneY + dy) }
+            areas[t] = TreeArea(dx, dx + m.width, (m.spots.values.minOfOrNull { it.y } ?: TOP) + dy, dy + m.height)
+            right = dx + m.width
+        }
+        // Nobody above the top, and room there for each tree's name: everything moved down as far as that needs.
+        val lift = (TOP + LABEL - (spots.values.minOfOrNull { it.y } ?: TOP)).coerceAtLeast(0f)
+        if (lift > 0f) {
+            spots.replaceAll { _, s -> s.copy(y = s.y + lift) }
+            buses.replaceAll { it.copy(laneY = it.laneY + lift) }
+            areas.replaceAll { _, a -> a.copy(y0 = a.y0 + lift, y1 = a.y1 + lift) }
+        }
+        val height = (spots.values.maxOfOrNull { it.y } ?: 0f) + ROW
+        val rows = spots.values.map { it.row }.let { r -> if (r.isEmpty()) 0 else r.max() - r.min() + 1 }
+        return FamilyMap(spots, couples, buses, rows, right, height, areas)
+    }
+
     private fun rows(people: List<FamilyPerson>): FamilyMap {
         val across = kotlin.math.ceil(kotlin.math.sqrt(people.size.toDouble())).toInt().coerceAtLeast(1)
         val spots = people.distinctBy { it.id }.withIndex().associate { (i, p) -> p.id to FamilySpot(PAD + (i % across) * STEP, TOP + (i / across) * ROW, i / across) }
@@ -84,8 +133,12 @@ object FamilyLayout {
                 if (p.id in placed) return
                 val wed = index.marriages(p.id).filter { gen[it.id] == g && it.id !in placed }
                 if (wed.size >= 2) {
-                    // Married more than once: the first on their left, the others on their right, in order.
-                    put(wed[0].id, into); put(p.id, into); wed.drop(1).forEach { put(it.id, into) }
+                    // Married more than once: the first on their left, the others on their right, in order. Each of
+                    // those spouses' own other marriages stand on that spouse's far side, so every couple is side by side.
+                    fun others(s: FamilyPerson) = index.marriages(s.id).filter { gen[it.id] == g && it.id !in placed && it.id != p.id && wed.none { w -> w.id == it.id } }
+                    others(wed[0]).reversed().forEach { put(it.id, into) }
+                    put(wed[0].id, into); put(p.id, into)
+                    wed.drop(1).forEach { s -> put(s.id, into); others(s).forEach { put(it.id, into) } }
                     return
                 }
                 put(p.id, into)
@@ -112,11 +165,8 @@ object FamilyLayout {
             rows[g] = groups
             placeRow(groups, x, fromParents = true)
         }
-        // Parents over their children, then the children again under where their parents ended up.
-        repeat(2) {
-            for (g in maxG - 1 downTo minG) centreOverChildren(rows[g].orEmpty(), index, x)
-            for (g in minG + 1..maxG) placeRow(rows[g].orEmpty(), x, fromParents = true)
-        }
+        // From the bottom up: each couple centred over their own children, each family's block kept whole.
+        centred(rows, minG, maxG, index, x)
 
         val shift = PAD - (x.values.minOrNull() ?: 0f)
         val spots = people.filter { it.id in x }.associate { p ->
@@ -177,6 +227,76 @@ object FamilyLayout {
                 val at = if (cursor == Float.NEGATIVE_INFINITY) want else maxOf(want, cursor + STEP)
                 x[id] = at
                 cursor = at
+            }
+        }
+    }
+
+    /** The extra room between two families' blocks in a row, so each family reads as its own. */
+    private const val APART = 28f
+
+    /**
+     * The tree as a centred hierarchy, row by row from the bottom: a row's people stand in units (a person with the
+     * husbands and wives beside them), each unit centred over the children it has, the units in their order with a
+     * step between and a little more between two families. A unit that has to stand further right than its children
+     * takes them, and everyone under and right of them, along, so the children stay centred under it.
+     */
+    private fun centred(rows: Map<Int, List<Pair<List<String>, List<String>>>>, minG: Int, maxG: Int, index: Family.Index, x: MutableMap<String, Float>) {
+        val rowOf = mutableMapOf<String, Int>()
+        rows.forEach { (g, groups) -> groups.forEach { (run, _) -> run.forEach { rowOf[it] = g } } }
+        val inRow = rowOf.entries.groupBy({ it.value }, { it.key })
+        val kids = rowOf.keys.associateWith { id ->
+            val g = rowOf.getValue(id)
+            index.childrenOf(id).filter { k -> rowOf[k.id] == g + 1 && id in home(index, k) { it in rowOf } }.map { it.id }
+        }
+        fun units(run: List<String>): List<List<String>> {
+            val out = mutableListOf<MutableList<String>>()
+            for (id in run) {
+                val last = out.lastOrNull()?.last()
+                if (last != null && index.marriages(id).any { it.id == last }) out.last() += id else out += mutableListOf(id)
+            }
+            return out
+        }
+        // Each person's unit's first member: a move takes a couple whole, never one of the two.
+        val head = mutableMapOf<String, String>()
+        rows.values.forEach { groups -> groups.forEach { (run, _) -> units(run).forEach { u -> u.forEach { head[it] = u.first() } } } }
+        /** Where a unit's left end wants to be: each couple in it over the middle of their children. */
+        fun wanted(u: List<String>): Float? {
+            val families = u.flatMap { kids.getValue(it) }.distinct().groupBy { k -> home(index, index.byId.getValue(k)) { it in rowOf }.filter { it in u } }
+            if (families.isEmpty()) return null
+            return families.map { (parents, ks) ->
+                val xs = ks.map { x.getValue(it) }
+                (xs.min() + xs.max()) / 2 - parents.map { u.indexOf(it) }.average().toFloat() * STEP
+            }.average().toFloat()
+        }
+        /** Everyone under [u], and everyone right of them in each row, moved [d] to the right. */
+        fun push(u: List<String>, d: Float) {
+            val under = mutableSetOf<String>()
+            val q = ArrayDeque(u.flatMap { kids.getValue(it) })
+            while (q.isNotEmpty()) { val k = q.removeFirst(); if (under.add(k)) q += kids.getValue(k) }
+            for ((_, ids) in under.groupBy { rowOf.getValue(it) }) {
+                val from = ids.minOf { x.getValue(head[it] ?: it) }
+                inRow.getValue(rowOf.getValue(ids.first())).forEach { id -> if (x.getValue(id) >= from - 0.5f) x[id] = x.getValue(id) + d }
+            }
+        }
+        for (g in maxG downTo minG) {
+            var cursor = Float.NEGATIVE_INFINITY
+            for ((run, _) in rows[g].orEmpty()) {
+                val us = units(run)
+                val wants = us.map { wanted(it) }
+                val firstKin = wants.indexOfFirst { it != null }
+                us.forEachIndexed { i, u ->
+                    val least = if (cursor == Float.NEGATIVE_INFINITY) null else cursor + if (i == 0) STEP + APART else STEP
+                    // Brothers and sisters before the first one with children stand packed up to them.
+                    val want = wants[i] ?: if (i < firstKin) wants[firstKin]!! - STEP * (i until firstKin).sumOf { us[it].size } else null
+                    val left = when {
+                        want == null -> least ?: 0f
+                        least == null -> want
+                        else -> maxOf(want, least)
+                    }
+                    if (wants[i] != null && left > wants[i]!! + 0.5f) push(u, left - wants[i]!!)
+                    u.forEachIndexed { j, id -> x[id] = left + j * STEP }
+                    cursor = left + (u.size - 1) * STEP
+                }
             }
         }
     }

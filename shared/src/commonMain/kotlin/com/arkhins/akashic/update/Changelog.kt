@@ -18,6 +18,41 @@ object Changelog {
     private val next = release("Next", "") { "" }
 
     private val releases = listOf(
+        release("1.4.1", "20 Dec 2026") {
+            """
+            Values
+            - A database URL with or without its SSL settings (sslmode, channel_binding) counts as the same database, and the order of its settings no longer matters anywhere in a project.
+            Check-up
+            - Home's Check-up number is now the same as the Check-up page's: it leaves out what you ignored.
+            - Where a value lives names each place in full: the app of a project with several apps, and the environment of a .env file, or "no environment" when it has none.
+            Yggdrasil
+            - A person opens in a panel that rests at their birth date, with the map above it; pull it up for the rest. The person moves to the middle of the map, and the way from you to them is drawn in green.
+            - Back goes to the person opened before, and before that, one by one.
+            - Tapping someone in a person's small family tree opens them the same way.
+            - The panel is plain rows instead of cards and tiles; photos are a strip, and a long way to someone gets its own row.
+            - Husband and wife always stand side by side, also when one of them married more than once.
+            - A child added as one parent's alone stays theirs alone, and "Child of" on a person's page changes whose child they are.
+            - A birthday can be a day and month without the year, and linking a contact brings its birthday in.
+            - Searching contacts keeps the list at the top of the sheet.
+            - Start a relative's own family tree beside yours: they stand in both, joined by a faint line that turns clear when they're opened, and "See both" zooms out to show the two trees.
+            - Move a relative's family already in your tree to their own tree, picking who goes; anyone married into both sides stays unless picked.
+            - Unlink someone from the other tree, link two people as the same person, or tap a tree's name to take the whole tree out.
+            - Personal IDs show as rows like the cards, or as the real-looking cards stacked in a wallet to swipe through.
+            - Moving a relative's family can take their own spouse and children too.
+            - Coming back from editing someone keeps the map where you left it.
+            - A small map in the corner when the tree is bigger than the screen: drag its box, tap to jump, double-tap to see everyone. It can be turned off in the ⋯ menu.
+            - Friends, business partners, colleagues, neighbours and mentors stand beside the person they belong to, shown with the Friends and Work chips. Tags mark people, and a tag's chip dims the rest.
+            - Circles: you in the middle, with rings for close family, the wider family, friends and work.
+            - Tree check-up from the ✓ at the top: missing photos, birthdays, genders, phones, unknown people, birth order, a contact's different birthday and possible duplicates, filled in one by one. "Not known" goes to an ignore list, with rules such as no phone asked for people who have died.
+            - Save the tree as GEDZIP with its photos, as an Akashic family file locked with a password, or as a spreadsheet, for everyone, one side or one tag.
+            - Bring in GEDCOM, GEDZIP, a family file or the contacts' relation fields, with a look at what's new and a pick where a detail differs before anything changes.
+            - The eye, add and edit buttons on a person's panel line up at the right again.
+            - The tree is centred: each couple stands over the middle of their own children, and each family's children keep together, with a little room between families.
+            - Moving someone's family has All and None for each group. For an aunt, uncle or cousin only their own husband or wife and children are offered, never your own family or you.
+            Also
+            - The lock screen's count is the same as Home's: contact labels aren't counted as items.
+            """
+        },
         release("1.4.0", "19 Dec 2026") {
             """
             Zips in your own storage

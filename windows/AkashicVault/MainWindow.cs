@@ -123,10 +123,15 @@ public sealed class MainWindow : Window
             Engine.Changed += ev => DispatcherQueue.TryEnqueue(() => OnEvent(ev));
             Engine.Stopped += why => DispatcherQueue.TryEnqueue(() => Show(new Problem(this, why)));
             var status = await Engine.Call("status", timeout: TimeSpan.FromSeconds(90)) as JsonObject;
+            ApplyTheme(status?["theme"] as JsonObject);
             _unlocked = status?["unlocked"]?.GetValue<bool>() == true;
             if (_unlocked) await Opened(); else ShowUnlock(status?["exists"]?.GetValue<bool>() != false);
         }
-        catch (Exception e) { Show(new Problem(this, e.Message)); }
+        catch (Exception e)
+        {
+            try { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "akashic-ui-trace.txt"), e.ToString()); } catch { }
+            Show(new Problem(this, e.Message));
+        }
     }
 
     private void OnEvent(string ev)
@@ -299,23 +304,64 @@ public sealed class MainWindow : Window
 
     // ---- the title bar ----
 
+    private bool _skyOn = true;
+    private string _darkSetting = "SYSTEM";
+    private bool _oled;
+
+    /// <summary>The look the user picked on any device: its accent, the sky on or off (or held at one hour), light, dark or OLED.</summary>
+    private void ApplyTheme(JsonObject? t)
+    {
+        if (t == null) return;
+        Kit.AccentDarkHex = t["accentDark"]?.GetValue<string>() ?? Kit.AccentDarkHex;
+        Kit.OnAccentDarkHex = t["onAccentDark"]?.GetValue<string>() ?? Kit.OnAccentDarkHex;
+        Kit.AccentLightHex = t["accentLight"]?.GetValue<string>() ?? Kit.AccentLightHex;
+        Kit.OnAccentLightHex = t["onAccentLight"]?.GetValue<string>() ?? Kit.OnAccentLightHex;
+        _skyOn = t["sky"]?.GetValue<bool>() != false;
+        _darkSetting = t["dark"]?.GetValue<string>() ?? "SYSTEM";
+        _oled = t["oled"]?.GetValue<bool>() == true;
+        var minute = t["skyMinute"]?.GetValue<int>() ?? -1;
+        _sky.FixedMinute = minute >= 0 ? minute : null;
+        _sky.Visibility = _skyOn ? Visibility.Visible : Visibility.Collapsed;
+        Kit.Dark = DarkNow();
+        Restyle(reopen: _unlocked);
+    }
+
+    /// <summary>Over the sky, text follows the sky; with the sky off, the user's light or dark (or Windows' own).</summary>
+    private bool DarkNow() => _skyOn ? Sky.DarkText(_sky.Hour) : _darkSetting switch
+    {
+        "DARK" => true,
+        "LIGHT" => false,
+        _ => Application.Current.RequestedTheme == ApplicationTheme.Dark,
+    };
+
     /// <summary>At dusk and dawn the sky crosses over: text and glass flip with it and the window redraws.</summary>
     private void FollowSky()
     {
-        var dark = Sky.DarkText(_sky.Hour);
+        var dark = DarkNow();
         if (dark == Kit.Dark || !_unlocked) return;
         Kit.Dark = dark;
+        Restyle(reopen: true);
+    }
+
+    private void Restyle(bool reopen)
+    {
+        var dark = Kit.Dark;
         _root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         AppWindow.TitleBar.ButtonForegroundColor = Kit.Ink.Color;
         _toast.Background = Kit.B(dark ? "#EEF0F6" : "#161A22");
+        // With the sky off: the page's own colour, pure black for OLED.
+        _root.Background = _skyOn ? null : Kit.B(dark ? (_oled ? "#000000" : "#121318") : "#F4F0F8");
         var query = _search.Text;
+        var enabled = _search.IsEnabled;
         BuildTitle();
         _search.Text = query;
-        Open(Section);
+        _search.IsEnabled = enabled;
+        if (reopen) { DrawNav(); Open(Section); }
     }
 
     private void BuildTitle()
     {
+        foreach (var c in _title.Children.ToList()) if (c is Panel p && !ReferenceEquals(c, _search)) Empty(p);
         _title.Children.Clear();
         _title.ColumnDefinitions.Clear();
         _passthrough.Clear();
@@ -352,6 +398,8 @@ public sealed class MainWindow : Window
         _passthrough.Add(_search);
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        Detach(_sync);
+        Detach(_bellDot);
         right.Children.Add(_sync);
         _sync.Margin = new Thickness(0, 0, 10, 0);
         var bell = new Grid();
@@ -363,6 +411,16 @@ public sealed class MainWindow : Window
         Grid.SetColumn(right, 2);
         _title.Children.Add(right);
         _passthrough.Add(right);
+    }
+
+    /// <summary>A kept element leaves the panel it sat in, so a rebuilt title can hold it again.</summary>
+    private static void Detach(FrameworkElement e) { if ((e.Parent ?? VisualTreeHelper.GetParent(e)) is Panel p) p.Children.Remove(e); }
+
+    /// <summary>Empties a panel and every panel inside it, so the elements the window keeps are free to sit somewhere new.</summary>
+    private static void Empty(Panel p)
+    {
+        foreach (var c in p.Children.ToList()) if (c is Panel inner) Empty(inner);
+        p.Children.Clear();
     }
 
     /// <summary>The search box and buttons in the title bar take clicks; the rest of it drags the window.</summary>

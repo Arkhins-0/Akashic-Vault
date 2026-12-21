@@ -25,7 +25,11 @@ object Gedcom {
         }
     }
 
-    fun write(people: List<FamilyPerson>): String {
+    /**
+     * [media] says each person's pictures as (file path, caption), by person id: they're written as OBJE records
+     * pointing at those paths. With none, the text is the same as ever.
+     */
+    fun write(people: List<FamilyPerson>, media: Map<String, List<Pair<String, String>>> = emptyMap()): String {
         val index = Family.Index(people)
         val ref = people.withIndex().associate { (i, p) -> p.id to "@I${i + 1}@" }
         // A family: two people married, or the parents some children share.
@@ -46,6 +50,10 @@ object Gedcom {
                 if (p.born.known) append("1 BIRT\n2 DATE ${date(p.born, p.bornAbout)}\n")
                 if (p.died) { if (p.diedOn.known) append("1 DEAT\n2 DATE ${date(p.diedOn, false)}\n") else append("1 DEAT Y\n") }
                 if (p.notes.isNotBlank()) text(1, "NOTE", p.notes.trim())
+                for ((path, caption) in media[p.id].orEmpty()) {
+                    append("1 OBJE\n2 FILE $path\n3 FORM ${path.substringAfterLast('.', "jpg").lowercase()}\n")
+                    if (caption.isNotBlank()) append("2 TITL ${caption.replace("\r", " ").replace("\n", " ").trim()}\n")
+                }
                 if (!p.known) append("1 _UNKNOWN Y\n")
                 if (p.me) append("1 _ME Y\n")
                 if (p.birthOrder > 0) append("1 _ORDER ${p.birthOrder}\n")
@@ -107,7 +115,8 @@ object Gedcom {
         return FamilyDate(year.coerceIn(0, 9999), month, day) to (about && year > 0)
     }
 
-    class Read(val people: List<FamilyPerson>, val skipped: Int)
+    /** [media]: the pictures each person has in the file, as (file path, caption), by the new id of the person. */
+    class Read(val people: List<FamilyPerson>, val skipped: Int, val media: Map<String, List<Pair<String, String>>> = emptyMap())
 
     /**
      * The people in a GEDCOM file, with new ids, tied to each other as the file says. Null when it isn't GEDCOM.
@@ -126,6 +135,7 @@ object Gedcom {
         val homes = mutableMapOf<String, Pair<String, Int>>()   // who each child lives with (the file's name for them), and since when
         val fams = mutableListOf<Fam>()
         val asked = mutableMapOf<String, Int>()   // the place in the line each was given by hand
+        val media = mutableMapOf<String, MutableList<Pair<String, String>>>()
         var skipped = 0
         var i = 0
         var stamp = now
@@ -167,6 +177,9 @@ object Gedcom {
                             "_HOME" -> homes[p.id] = l.value.trim() to (dated()?.first?.year ?: 0)
                             "_RELATION" -> p = p.copy(relationEn = whole(at).trim())
                             "_RELATION_TA" -> p = p.copy(relationTa = whole(at).trim())
+                            "OBJE" -> sub.firstOrNull { it.tag == "FILE" }?.let { f ->
+                                media.getOrPut(p.id) { mutableListOf() } += f.value.trim() to sub.firstOrNull { it.tag == "TITL" }?.value?.trim().orEmpty()
+                            }
                             "FAMC", "FAMS", "CHAN", "RIN", "REFN", "_UID" -> {}
                             else -> skipped += 1 + sub.size
                         }
@@ -198,6 +211,7 @@ object Gedcom {
             }
             i = j
         }
+        val single = mutableListOf<String>()
         for (f in fams) {
             val pair = listOfNotNull(f.husband, f.wife).mapNotNull { people[it] }.distinctBy { it.id }
             if (pair.size == 2) people.entries.first { it.value.id == pair[0].id }.let { e -> e.setValue(e.value.copy(spouses = (e.value.spouses + pair[1].id).distinct())) }
@@ -214,12 +228,18 @@ object Gedcom {
             kids.forEachIndexed { n, (r, kid) ->
                 if (pair.isEmpty() || kid.parents.isNotEmpty()) return@forEachIndexed
                 people[r] = kid.copy(parents = pair.map { it.id }, birthOrder = (if (byHand || ours) places[n] else if (kids.size > 1) n + 1 else 0).coerceIn(0, FamilyEdits.MOST))
+                if (pair.size == 1) single += r
             }
+        }
+        // A family with one parent says so: that parent's husband or wife, if they have one, isn't the other.
+        for (r in single) people[r]?.let { kid ->
+            val parent = kid.parents.singleOrNull() ?: return@let
+            if (people.values.any { (it.id == parent && it.spouses.isNotEmpty()) || parent in it.spouses }) people[r] = kid.copy(oneParent = true)
         }
         for ((child, home) in homes) {
             val parent = people[home.first]?.id ?: continue
             people.entries.firstOrNull { it.value.id == child && parent in it.value.parents }?.let { e -> e.setValue(e.value.copy(livesWith = parent, livesSince = home.second.coerceIn(0, 9999))) }
         }
-        return Read(people.values.toList(), skipped)
+        return Read(people.values.toList(), skipped, media)
     }
 }

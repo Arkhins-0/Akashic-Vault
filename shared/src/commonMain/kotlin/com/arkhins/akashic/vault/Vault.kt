@@ -34,6 +34,17 @@ data class KdfParams(val salt: String, val memoryKiB: Int, val iterations: Int, 
 @Serializable
 data class KeySlot(val kdf: KdfParams, val wrappedKey: String)
 
+/**
+ * The name of an app of a project, for the labels of the configs that belong to it ("" when its project has
+ * one app, or none is known). The open vault sets it; anything can read it without the vault at hand.
+ */
+object AppNames {
+    var of: (projectId: String, appId: String) -> String = { _, _ -> "" }
+}
+
+/** The app of its project this config belongs to, by name: "" when it has none or the project has only one. */
+fun EnvFile.appName(): String = if (app.isBlank() || projectId.isBlank()) "" else AppNames.of(projectId, app)
+
 @Serializable
 data class SealedItem(val id: String, val type: String, val blob: String, val updatedAt: Long)
 
@@ -101,6 +112,13 @@ class Vault(private val files: FileStore) {
     private val _projects = MutableStateFlow<List<ProjectItem>>(emptyList())
     val projects: StateFlow<List<ProjectItem>> = _projects.asStateFlow()
 
+    init {
+        // Labels of configs name their app; the names come from this vault's projects as they are now.
+        AppNames.of = { projectId, appId ->
+            _projects.value.firstOrNull { it.id == projectId }?.takeIf { it.apps.size > 1 }?.apps?.firstOrNull { it.id == appId }?.name.orEmpty()
+        }
+    }
+
     private val _apiKeys = MutableStateFlow<List<ApiKeyItem>>(emptyList())
     val apiKeys: StateFlow<List<ApiKeyItem>> = _apiKeys.asStateFlow()
 
@@ -166,6 +184,12 @@ class Vault(private val files: FileStore) {
 
     /** Saved things, not counting the custom icons stored beside them. */
     val itemCount: Int get() = file?.items?.count { it.type != TYPE_ICON && it.type != TYPE_PREFS } ?: 0
+
+    /**
+     * What the lock screen says while the vault is shut: the same kinds of things [savedCount] counts once it
+     * opens, so the two numbers agree. Contact labels and types from a newer version aren't counted.
+     */
+    val shownCount: Int get() = file?.items?.count { it.type in COUNTED_TYPES } ?: 0
 
     /** Makes a new vault. Returns the recovery code to show once. */
     suspend fun create(password: CharArray): String {
@@ -1403,6 +1427,10 @@ class Vault(private val files: FileStore) {
         const val TYPE_FAMILY = "family"
         const val TYPE_ICON = "icon"
         const val TYPE_PREFS = "prefs"
+
+        /** The kinds of things the vault's count is made of, one list for the lock screen and Home. */
+        val COUNTED_TYPES = setOf(TYPE_OTP, TYPE_LOGIN, TYPE_ENV, TYPE_KEYSTORE, TYPE_APIKEY, TYPE_PROJECT, TYPE_CARD, TYPE_BANK,
+            TYPE_UPI, TYPE_PASSCODE, TYPE_IDDOC, TYPE_VEHICLE, TYPE_CONTACT, TYPE_FAMILY)
         /** The vault holds one prefs item, always under this id. */
         const val PREFS_ID = "prefs"
         // Argon2id cost. Stored with each slot, so it can be raised later without breaking old vaults.

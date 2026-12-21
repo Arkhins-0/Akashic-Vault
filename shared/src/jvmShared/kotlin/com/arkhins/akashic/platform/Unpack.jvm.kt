@@ -26,4 +26,21 @@ actual object Unpack {
             out.toByteArray()
         }
     }.getOrNull()
+
+    actual fun inflate(raw: ByteArray): ByteArray? = runCatching {
+        val inflater = java.util.zip.Inflater(true)
+        try {
+            // A raw stream wants one spare byte after its end.
+            inflater.setInput(raw + byteArrayOf(0))
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (!inflater.finished()) {
+                val n = inflater.inflate(buf)
+                if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) return@runCatching null
+                out.write(buf, 0, n)
+                if (out.size() > 200_000_000) return@runCatching null
+            }
+            out.toByteArray()
+        } finally { inflater.end() }
+    }.getOrNull()
 }

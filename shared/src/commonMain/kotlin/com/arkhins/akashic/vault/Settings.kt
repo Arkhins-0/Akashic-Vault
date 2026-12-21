@@ -124,6 +124,10 @@ data class AppSettings(
     val contactChat: String = "whatsapp",
     /** The words the family tree uses for relations: "en", "ta" (Tamil) or "both". */
     val familyWords: String = "en",
+    /** The tree check-up's rules that switch a whole question off for a group ("photo-old", "phone-dead"). */
+    val familyRules: List<String> = emptyList(),
+    /** The minimap in the corner of a tree wider or taller than the screen. */
+    val familyMinimap: Boolean = true,
     /** Whether Akashic reminds you of birthdays. */
     val birthdayReminders: Boolean = false,
     /** The days before a birthday it reminds you: 0 is the day itself. */

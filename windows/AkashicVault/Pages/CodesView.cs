@@ -47,15 +47,14 @@ public sealed class CodeCard : Button
         {
             try
             {
-                var mark = new Microsoft.UI.Xaml.Shapes.Path
+                if (Kit.Mark(logo, height * 0.78) is { } mark)
                 {
-                    Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), logo),
-                    Fill = Kit.B(on, 0.16), Stretch = Stretch.Uniform, Width = height * 0.78, Height = height * 0.78,
-                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-                    Margin = new Thickness(0, 0, -height * 0.12, -height * 0.2), IsHitTestVisible = false,
-                };
-                Grid.SetRowSpan(mark, 3);
-                g.Children.Add(mark);
+                    mark.Fill = Kit.B(on, 0.16);
+                    mark.HorizontalAlignment = HorizontalAlignment.Right; mark.VerticalAlignment = VerticalAlignment.Bottom;
+                    mark.Margin = new Thickness(0, 0, -height * 0.12, -height * 0.2); mark.IsHitTestVisible = false;
+                    Grid.SetRowSpan(mark, 3);
+                    g.Children.Add(mark);
+                }
             }
             catch (Exception) { /* a mark WinUI can't read: the card goes without it */ }
         }
@@ -104,7 +103,7 @@ public sealed class CodesView : View
 
     public CodesView(MainWindow w) : base(w)
     {
-        var (pane, inside, count) = Pane("2FA codes", "", _filter);
+        var (pane, inside, count) = Pane("2FA codes", "", false, _filter);
         _count = count;
         SetRow(_host, 1);
         inside.Children.Add(_host);

@@ -2,6 +2,7 @@ package com.arkhins.akashic.dev
 
 import com.arkhins.akashic.vault.EnvEntry
 import com.arkhins.akashic.vault.EnvFile
+import com.arkhins.akashic.vault.appName
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -191,7 +192,8 @@ val EnvFile.serviceShort: String get() = when (serviceKind) {
 }
 
 /** What a set is called everywhere, the thing first and then the service: "owner/repo · Actions", "akashic-web · Vercel". */
-fun EnvFile.fullName(): String = listOf(project, serviceShort).filter { it.isNotBlank() }.joinToString(" · ")
+// The app comes after the project when the project has several, so two apps' .env files read apart.
+fun EnvFile.fullName(): String = listOf(project, appName().takeIf { !it.equals(project, true) }.orEmpty(), serviceShort).filter { it.isNotBlank() }.joinToString(" · ")
 
 /** Which part of it this set holds: "Repository", "production environment", "Preview", "Android app", "prod". "" when there is only one. */
 fun EnvFile.scopeName(): String = when (serviceKind) {

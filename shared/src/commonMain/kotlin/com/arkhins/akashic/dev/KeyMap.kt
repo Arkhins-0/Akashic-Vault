@@ -9,16 +9,25 @@ enum class Stage(val label: String) { DEVELOPMENT("development"), PREVIEW("previ
 /**
  * A value as it is compared: trimmed, and an address's query in a fixed order, so
  * `?sslmode=require&channel_binding=require` and `?channel_binding=require&sslmode=require` are one value.
+ * A Postgres address is the database it reaches: `postgres://` and `postgresql://` are one scheme, and how
+ * the connection is secured (`sslmode`, `channel_binding`) doesn't make it another database.
  */
 fun sameValueKey(value: String): String {
     val v = value.trim()
-    val q = v.indexOf('?')
-    if (q < 0 || !v.contains("://") || v.any { it.isWhitespace() }) return v
-    val hash = v.indexOf('#', q).let { if (it < 0) v.length else it }
-    val params = v.substring(q + 1, hash).split('&').filter { it.isNotEmpty() }
-    if (params.size < 2) return v
-    return v.substring(0, q + 1) + params.sorted().joinToString("&") + v.substring(hash)
+    if (!v.contains("://") || v.any { it.isWhitespace() }) return v
+    val pg = PG_SCHEME.find(v)
+    val s = if (pg != null) "postgres://" + v.substring(pg.range.last + 1) else v
+    val q = s.indexOf('?')
+    if (q < 0) return s
+    val hash = s.indexOf('#', q).let { if (it < 0) s.length else it }
+    val params = s.substring(q + 1, hash).split('&')
+        .filter { it.isNotEmpty() && (pg == null || it.substringBefore('=').lowercase() !in PG_TRANSPORT) }
+    val base = s.substring(0, q)
+    return (if (params.isEmpty()) base else base + "?" + params.sorted().joinToString("&")) + s.substring(hash)
 }
+
+private val PG_SCHEME = Regex("^postgres(ql)?://", RegexOption.IGNORE_CASE)
+private val PG_TRANSPORT = setOf("sslmode", "channel_binding")
 
 /** dev, local → development; staging, preview, test → preview; prod, live, main → production. Anything else has no stage. The one list every check reads. */
 fun stageOf(name: String): Stage? = when (name.trim().lowercase()) {
@@ -121,7 +130,7 @@ object KeyMap {
         Service.ENV -> entries.map { e ->
             val build = set.isBuildFile
             // A file with a name of its own goes by it; a .env by its stage.
-            val label = if (build || EnvFormats.customName(set).isNotEmpty()) set.fileLabel else ".env.${set.environment}"
+            val label = if (build || EnvFormats.customName(set).isNotEmpty()) set.fileLabel else if (set.environment.isBlank()) ".env" else ".env.${set.environment}"
             e.key to KeyPlace(set.id, label, stageOf(set.environment), e.value, true, e.local, Service.ENV, localLooking = !e.local && !build && e.only.isEmpty() && OnlyHere.looksLocal(e), build = build, githubOnly = e.only == com.arkhins.akashic.vault.EnvEntry.GITHUB, hostingOnly = e.only == com.arkhins.akashic.vault.EnvEntry.HOSTING)
         }
         Service.GITHUB -> {

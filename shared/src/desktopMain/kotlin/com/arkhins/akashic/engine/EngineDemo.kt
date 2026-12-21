@@ -21,17 +21,17 @@ internal object EngineDemo {
         check(v.unlocked.value) { "Unlock the test vault first" }
         check(v.entries.value.isEmpty() && v.logins.value.isEmpty() && v.projects.value.isEmpty()) { "This vault already has items" }
         v.add(listOf(
-            OtpDraft("ZZ GitHub", "sam@example.com", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"),
-            OtpDraft("ZZ Google", "you@example.com", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
-            OtpDraft("ZZ Cloudflare", "team@example.com", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"),
-            OtpDraft("ZZ Discord", "sam@example.com", "ONSWG4TFORSXG5DJN5XGC3LFMVXGC3LF"),
-            OtpDraft("ZZ Vercel", "sam@example.com", "KRUGS4ZANFZSAYJAORSXG5BAONSWG4TF"),
+            OtpDraft("GitHub", "zz.sam@example.com", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"),
+            OtpDraft("Google", "zz.you@example.com", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+            OtpDraft("Cloudflare", "zz.team@example.com", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"),
+            OtpDraft("Discord", "zz.sam@example.com", "ONSWG4TFORSXG5DJN5XGC3LFMVXGC3LF"),
+            OtpDraft("Vercel", "zz.sam@example.com", "KRUGS4ZANFZSAYJAORSXG5BAONSWG4TF"),
         ))
-        v.entries.value.firstOrNull { it.issuer == "ZZ GitHub" }?.let { g ->
+        v.entries.value.firstOrNull { it.issuer == "GitHub" }?.let { g ->
             v.update(g.copy(backupCodes = (1..10).map { BackupCode("zz1b2-c3d4$it", usedAt = if (it <= 3) 1L else 0L) }))
         }
         v.saveLogin(LoginItem(name = "ZZ Example Bank", url = "https://bank.example.com", username = "sam.rivera", password = "x8#Lq2!vRt9@pZ"))
-        v.saveLogin(LoginItem(name = "ZZ Mail", url = "https://mail.example.com", username = "you@example.com", password = "hunter2hunter2"))
+        v.saveLogin(LoginItem(name = "Google", url = "https://accounts.google.com", username = "you@example.com", password = "hunter2hunter2"))
         v.saveLogin(LoginItem(name = "ZZ Forum", url = "https://forum.example.com", username = "sam", password = "hunter2hunter2"))
         val p = v.saveProject(ProjectItem(name = "zz-demo-app", repo = "sam/zz-demo-app"))
         fun e(k: String, value: String, secret: Boolean = true) = EnvEntry(k, value, secret = secret)

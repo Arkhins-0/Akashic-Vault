@@ -11,6 +11,9 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.geometry.Offset
@@ -749,16 +752,60 @@ internal fun LazyListScope.idList(state: AppState, query: String, rows: Boolean,
         when {
             all.isEmpty() -> EmptyState(Category.IDS.icon, "No IDs yet", "Keep your Aadhaar, PAN, licence, passport and certificates: read from their QR or typed in.")
             shown.isEmpty() -> EmptyState(Icons.Rounded.Search, "Nothing found", "No document matches \"$q\".")
-            else -> VaultEntries(shown.map { d ->
-                VaultEntry(
-                    title = d.title, line = d.line().ifBlank { d.kindInfo.label },
-                    warn = dueWord(d.validTill),
-                    logo = { IdMark(d, it) },
-                    onClick = { state.push(Screen.IdView(d.id)) },
-                )
-            }, rows)
+            rows -> Group { shown.forEach { d -> row { IdRow(d) { state.push(Screen.IdView(d.id)) } } } }
+            else -> IdWallet(state, shown)
         }
     }
+}
+
+/** An ID as a row: the name on it first, the kind after it in the ID colour, the number as lists show it under them. */
+@Composable
+private fun IdRow(d: IdDocItem, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val cs = MaterialTheme.colorScheme
+    val who = d.name.ifBlank { d.title }
+    val kind = d.title.takeIf { !it.equals(who, true) }
+    Row(
+        Modifier.fillMaxWidth().clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() }.padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IdMiniCard(d)
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(who, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (kind != null) Text(
+                    kind, style = MaterialTheme.typography.labelLarge, color = Tint.ID.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp).weight(1f, fill = false),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(d.maskedNumber.ifBlank { d.kindInfo.label }, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                dueWord(d.validTill)?.let { ExpiryPill(it) }
+            }
+        }
+        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = cs.outline)
+    }
+}
+
+/** The IDs drawn as the real cards, stacked as in a wallet like the payment cards; the open one's moves under them. */
+@Composable
+private fun IdWallet(state: AppState, docs: List<IdDocItem>) {
+    val scope = rememberCoroutineScope()
+    val shape = RoundedCornerShape(20.dp)
+    val front = WalletStack(docs, { it.id }, maxWidth = 460.dp, onOpen = { state.push(Screen.IdView(it.id)) }) { d, m, tap ->
+        IdRealCard(
+            d, rememberFace(d), shown = false,
+            modifier = m.shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.32f)),
+            onTap = tap,
+        ) {}
+    }
+    Spacer(Modifier.height(8.dp))
+    QuickActions(Tint.ID, listOfNotNull(
+        QuickAction(Icons.Rounded.ContentCopy, "Number", "Copies the ${front.kindInfo.numberLabel.lowercase()}") { state.copy(scope, front.kindInfo.numberLabel, front.number) }.takeIf { front.number.isNotEmpty() },
+        QuickAction(Icons.Rounded.Visibility, "Details", "Opens the document's page") { state.push(Screen.IdView(front.id)) },
+        QuickAction(Icons.Rounded.Edit, "Edit", "Change its details") { state.push(Screen.IdEdit(front.id)) },
+        QuickAction(Icons.Rounded.Print, "A4 copy", "Its photos on one page to print") { state.push(Screen.PrintIds(front.id)) }.takeIf { front.hasPhotos },
+    ))
 }
 
 // ---- a document's page ----

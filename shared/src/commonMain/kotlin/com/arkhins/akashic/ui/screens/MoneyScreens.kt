@@ -233,7 +233,7 @@ internal fun CardItem.expiryWarning(now: Long): String? = when (expiryTag(now)) 
 
 /** A small "Soon" (amber) or "Expired" (red) pill beside an expiry. */
 @Composable
-private fun ExpiryPill(tag: String, onCard: Boolean = false) {
+internal fun ExpiryPill(tag: String, onCard: Boolean = false) {
     val red = tag == "Expired"
     Text(
         tag, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold), maxLines = 1,
@@ -451,20 +451,39 @@ private fun SortChip(sort: CardSort, onPick: (CardSort) -> Unit) {
     }
 }
 
-/**
- * The cards stacked as in a wallet. Scrolling inside the stack opens one card at a time; the others stay as
- * strips above and below it, and the page above stays where it is. A tap on a strip opens that card, a tap
- * on the open card opens its page.
- */
+/** The cards stacked as in a wallet, with the open card's quick moves under them. */
 @Composable
 private fun CardWallet(state: AppState, cards: List<CardItem>, now: Long) {
-    val n = cards.size
+    val scope = rememberCoroutineScope()
+    val front = WalletStack(cards, { it.id }, onOpen = { state.push(Screen.CardView(it.id)) }) { c, m, tap ->
+        CardFace(state, c, m, now = now) { tap() }
+    }
+    Spacer(Modifier.height(8.dp))
+    QuickActions(Tint.CARD, listOfNotNull(
+        QuickAction(Icons.Rounded.ContentCopy, "Number", "Copies the whole card number") { state.copy(scope, "Card number", front.number) }.takeIf { front.number.isNotEmpty() },
+        QuickAction(Icons.Rounded.Visibility, "Details", "Opens the card's page") { state.push(Screen.CardView(front.id)) },
+        QuickAction(Icons.Rounded.Edit, "Edit", "Change the card's details") { state.push(Screen.CardEdit(front.id)) },
+        state.platform.shareText?.let { share -> QuickAction(Icons.Rounded.IosShare, "Share", "The bank, name, number and dates; never the CVV or PIN") { share(front.title, shareLines(front)) } },
+    ))
+}
+
+/**
+ * Things drawn as cards, stacked as in a wallet. Scrolling inside the stack opens one card at a time; the
+ * others stay as strips above and below it, and the page above stays where it is. A tap on a strip opens
+ * that card, a tap on the open card calls [onOpen]. Gives back the card that is open.
+ */
+@Composable
+internal fun <T> WalletStack(
+    items: List<T>, keyOf: (T) -> String, maxWidth: Dp = 420.dp, ratio: Float = 1.586f, onOpen: (T) -> Unit,
+    face: @Composable (item: T, modifier: Modifier, onTap: () -> Unit) -> Unit,
+): T {
+    val n = items.size
     val density = androidx.compose.ui.platform.LocalDensity.current
     val window = androidx.compose.ui.platform.LocalWindowInfo.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     // Which card is open, as a number: 1.5 is half way from the second card to the third.
-    var pos by remember(cards.map { it.id }) { mutableStateOf(0f) }
+    var pos by remember(items.map(keyOf)) { mutableStateOf(0f) }
     val last = (n - 1).toFloat()
     val stepPx = with(density) { 150.dp.toPx() }
     val scroll = androidx.compose.foundation.gestures.rememberScrollableState { d ->
@@ -481,11 +500,11 @@ private fun CardWallet(state: AppState, cards: List<CardItem>, now: Long) {
             if (target.toInt() != settledAt) { settledAt = target.toInt(); haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
         }
     }
-    val front = cards[kotlin.math.round(pos).toInt().coerceIn(0, n - 1)]
+    val front = items[kotlin.math.round(pos).toInt().coerceIn(0, n - 1)]
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), contentAlignment = Alignment.TopCenter) {
-        val w = if (maxWidth < 420.dp) maxWidth else 420.dp
+        val w = if (this.maxWidth < maxWidth) this.maxWidth else maxWidth
         val band = 56.dp
-        val h = w / 1.586f
+        val h = w / ratio
         val total = band * (n - 1) + h
         // The stack takes what's left of the screen under the page's top, so only the cards move.
         val screen = with(density) { window.containerSize.height.toDp() }
@@ -498,24 +517,18 @@ private fun CardWallet(state: AppState, cards: List<CardItem>, now: Long) {
                 .scrollable(scroll, androidx.compose.foundation.gestures.Orientation.Vertical),
         ) {
             var y = 0f
-            cards.forEachIndexed { i, c ->
+            items.forEachIndexed { i, c ->
                 val open = (1f - kotlin.math.abs(pos - i)).coerceIn(0f, 1f)
                 val top = y - shift
-                CardFace(state, c, Modifier.offset { androidx.compose.ui.unit.IntOffset(0, top.toInt()) }, now = now) {
-                    if (kotlin.math.abs(pos - i) < 0.5f) state.push(Screen.CardView(c.id))
+                face(c, Modifier.offset { androidx.compose.ui.unit.IntOffset(0, top.toInt()) }) {
+                    if (kotlin.math.abs(pos - i) < 0.5f) onOpen(c)
                     else scope.launch { androidx.compose.animation.core.animate(pos, i.toFloat()) { v, _ -> pos = v } }
                 }
                 y += bandPx + (hPx - bandPx) * open
             }
         }
     }
-    Spacer(Modifier.height(8.dp))
-    QuickActions(Tint.CARD, listOfNotNull(
-        QuickAction(Icons.Rounded.ContentCopy, "Number", "Copies the whole card number") { state.copy(scope, "Card number", front.number) }.takeIf { front.number.isNotEmpty() },
-        QuickAction(Icons.Rounded.Visibility, "Details", "Opens the card's page") { state.push(Screen.CardView(front.id)) },
-        QuickAction(Icons.Rounded.Edit, "Edit", "Change the card's details") { state.push(Screen.CardEdit(front.id)) },
-        state.platform.shareText?.let { share -> QuickAction(Icons.Rounded.IosShare, "Share", "The bank, name, number and dates; never the CVV or PIN") { share(front.title, shareLines(front)) } },
-    ))
+    return front
 }
 
 /** The cards as rows: the name on the card first, the bank after it in the card colour; under headings when sorted by kind or bank. */
