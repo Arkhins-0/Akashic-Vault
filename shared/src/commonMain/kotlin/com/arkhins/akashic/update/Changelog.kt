@@ -18,6 +18,16 @@ object Changelog {
     private val next = release("Next", "") { "" }
 
     private val releases = listOf(
+        release("1.4.3", "22 Dec 2026") {
+            """
+            Windows (beta)
+            - A new Windows app, with a window made for a big screen: a sidebar, each list with its details beside it, and sheets that rise from the foot.
+            - Add, change and delete everything the vault keeps. What you delete goes to the Bin, and Undo brings it straight back.
+            - Yggdrasil is a map to drag and zoom, with a minimap. Add, edit and marry people on it, and undo the last change.
+            - Settings: the theme and the sky, sync, auto-lock, the master password and the recovery code.
+            - It is a beta for now, a zip on the website and with the beta release on GitHub: unzip it and run AkashicVault.exe.
+            """
+        },
         release("1.4.2", "22 Dec 2026") {
             """
             Yggdrasil

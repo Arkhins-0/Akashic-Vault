@@ -19,6 +19,12 @@ public partial class App : Application
         var at = Array.IndexOf(argv, "--data");
         var data = at >= 0 && at + 1 < argv.Length ? argv[at + 1] : Environment.GetEnvironmentVariable("AKASHIC_DATA");
         _window = new MainWindow(data);
-        _window.Activate();
+        // --behind: a test run's window opens under the others and takes no focus, so it stays out of the way of work.
+        if (Array.IndexOf(argv, "--behind") >= 0)
+        {
+            _window.AppWindow.Show(false);
+            _window.AppWindow.MoveInZOrderAtBottom();
+        }
+        else _window.Activate();
     }
 }

@@ -30,11 +30,13 @@ public sealed class MainWindow : Window
     private bool _searchWired;
     private readonly Grid _body = new();
     private readonly StackPanel _nav = new() { Spacing = 1 };
+    private Border _side = new();
     private readonly Grid _content = new();
     private readonly TextBox _search = new();
     private readonly TextBlock _sync = Kit.T("", 12, null, Kit.Muted);
     private readonly Border _bellDot = new() { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Kit.Tint("danger")), Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 7, 0) };
     private readonly Border _toast = new() { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 24), Padding = new Thickness(16, 10, 16, 10), CornerRadius = new CornerRadius(10) };
+    private readonly Grid _sheets = new() { Visibility = Visibility.Collapsed };
     private readonly List<FrameworkElement> _passthrough = [];
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) };
     private View? _view;
@@ -48,10 +50,10 @@ public sealed class MainWindow : Window
     [
         ("home", "Home", ""), ("codes", "2FA codes", ""), ("logins", "Passwords", ""), ("recovery", "Recovery codes", ""),
         ("cards", "Cards", ""), ("banks", "Bank accounts", ""), ("upi", "UPI apps", ""), ("passcodes", "Passcodes", ""),
-        ("contacts", "Contacts", "People"), ("ids", "IDs", "People"), ("vehicles", "Vehicles", "People"),
+        ("contacts", "Contacts", "People"), ("ids", "IDs", "People"), ("vehicles", "Vehicles", "People"), ("family", "Yggdrasil", "People"),
         ("projects", "Projects", "Developer"), ("sets", "Env sets", "Developer"), ("keys", "API keys", "Developer"), ("keystores", "Keystores", "Developer"),
         ("neon", "Neon", "Services"),
-        ("alerts", "Alerts", "Vault"),
+        ("alerts", "Alerts", "Vault"), ("bin", "Bin", "Vault"), ("settings", "Settings", "Vault"),
     ];
 
     public MainWindow(string? dataDir)
@@ -81,6 +83,8 @@ public sealed class MainWindow : Window
         _root.Children.Add(_title);
         Grid.SetRow(_body, 1);
         _root.Children.Add(_body);
+        Grid.SetRowSpan(_sheets, 2);
+        _root.Children.Add(_sheets);
         _toast.Background = Kit.B(Kit.Dark ? "#EEF0F6" : "#161A22");
         Grid.SetRowSpan(_toast, 2);
         _root.Children.Add(_toast);
@@ -90,6 +94,10 @@ public sealed class MainWindow : Window
 
         _root.KeyboardAccelerators.Add(Accel(VirtualKey.K, () => { _search.Focus(FocusState.Keyboard); _search.SelectAll(); }));
         _root.KeyboardAccelerators.Add(Accel(VirtualKey.L, () => _ = Lock()));
+        // Esc leaves a sheet.
+        var esc = new KeyboardAccelerator { Key = VirtualKey.Escape };
+        esc.Invoked += (_, e) => { if (_sheets.Visibility == Visibility.Visible) { e.Handled = true; CloseSheet(); } };
+        _root.KeyboardAccelerators.Add(esc);
         foreach (var (i, key) in new[] { VirtualKey.Number1, VirtualKey.Number2, VirtualKey.Number3, VirtualKey.Number4, VirtualKey.Number5, VirtualKey.Number6, VirtualKey.Number7, VirtualKey.Number8, VirtualKey.Number9 }.Select((k, i) => (i, k)))
             _root.KeyboardAccelerators.Add(Accel(key, () => { if (_unlocked && i < Sections.Length) Open(Sections[i].Key); }));
 
@@ -157,6 +165,7 @@ public sealed class MainWindow : Window
     public void ShowUnlock(bool exists)
     {
         _unlocked = false;
+        CloseSheet();
         _search.Text = "";
         _search.IsEnabled = false;
         _body.Children.Clear();
@@ -174,8 +183,11 @@ public sealed class MainWindow : Window
         _body.ColumnDefinitions.Clear();
         _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(236) });
         _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var side = new ScrollViewer { Content = _nav, Padding = new Thickness(10, 2, 10, 12), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        _body.Children.Add(side);
+        var list = new ScrollViewer { Content = _nav, Padding = new Thickness(4, 6, 4, 8), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        // A light pane of glass under the list: its words stay readable where the sky is bright near the horizon.
+        _side.Child = null;
+        _side = new Border { Child = list, Margin = new Thickness(6, 0, 6, 12), CornerRadius = new CornerRadius(18), Background = SideGlass() };
+        _body.Children.Add(_side);
         Grid.SetColumn(_content, 1);
         _content.Margin = new Thickness(0, 0, 12, 12);
         _body.Children.Add(_content);
@@ -204,6 +216,9 @@ public sealed class MainWindow : Window
             "projects" => new ProjectsView(this, select),
             "neon" => new NeonView(this),
             "alerts" => new AlertsView(this),
+            "family" => new FamilyView(this, select),
+            "bin" => new BinView(this),
+            "settings" => new SettingsView(this),
             _ => new ItemsView(this, section, Sections.First(s => s.Key == section).Label, select),
         };
         Show(view);
@@ -343,14 +358,19 @@ public sealed class MainWindow : Window
         Restyle(reopen: true);
     }
 
+    /// <summary>The sidebar's glass over the sky, in the sky's own light or dark; nothing with the sky off.</summary>
+    private Brush? SideGlass() => _skyOn ? Kit.B(Kit.Dark ? "#59141A30" : "#52FFFFFF") : null;
+
     private void Restyle(bool reopen)
     {
         var dark = Kit.Dark;
+        CloseSheet();
         _root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         AppWindow.TitleBar.ButtonForegroundColor = Kit.Ink.Color;
         _toast.Background = Kit.B(dark ? "#EEF0F6" : "#161A22");
         // With the sky off: the page's own colour, pure black for OLED.
         _root.Background = _skyOn ? null : Kit.B(dark ? (_oled ? "#000000" : "#121318") : "#F4F0F8");
+        _side.Background = SideGlass();
         var query = _search.Text;
         var enabled = _search.IsEnabled;
         BuildTitle();
@@ -402,6 +422,8 @@ public sealed class MainWindow : Window
         Detach(_bellDot);
         right.Children.Add(_sync);
         _sync.Margin = new Thickness(0, 0, 10, 0);
+        // Made once, before the theme is known: its colour follows each restyle.
+        _sync.Foreground = Kit.Muted;
         var bell = new Grid();
         bell.Children.Add(Kit.IconBtn(Kit.G.Bell, "Alerts", () => { if (_unlocked) { _search.Text = ""; Open("alerts"); } }, 34));
         bell.Children.Add(_bellDot);
@@ -439,15 +461,68 @@ public sealed class MainWindow : Window
         catch (Exception) { }
     }
 
-    /// <summary>A short line at the foot of the window: "Password copied · clears in 30 s".</summary>
-    public void Say(string text)
+    private DispatcherTimer? _toastTimer;
+
+    /// <summary>A short line at the foot of the window: "Password copied · clears in 30 s". With an action, a way to take it back.</summary>
+    public void Say(string text, string? action = null, Action? act = null)
     {
-        _toast.Child = Kit.T(text, 13, Kit.Semi, Kit.B(Kit.Dark ? "#0B0E16" : "#FFFFFF"));
+        var ink = Kit.B(Kit.Dark ? "#0B0E16" : "#FFFFFF");
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        row.Children.Add(Kit.T(text, 13, Kit.Semi, ink));
+        if (action != null && act != null)
+        {
+            var b = new Button
+            {
+                Content = Kit.T(action, 13, Kit.Bold, new SolidColorBrush(Kit.C(Kit.Dark ? Kit.AccentLightHex : Kit.AccentDarkHex))), Padding = new Thickness(8, 2, 8, 3), Margin = new Thickness(0, -3, -8, -3),
+                Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(6),
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, action);
+            b.Click += (_, _) => { _toast.Visibility = Visibility.Collapsed; act(); };
+            row.Children.Add(b);
+        }
+        _toast.Child = row;
         _toast.Visibility = Visibility.Visible;
-        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.6) };
-        t.Tick += (_, _) => { t.Stop(); _toast.Visibility = Visibility.Collapsed; };
+        _toastTimer?.Stop();
+        var t = _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(action != null ? 7 : 2.6) };
+        t.Tick += (_, _) => { t.Stop(); if (ReferenceEquals(t, _toastTimer)) _toast.Visibility = Visibility.Collapsed; };
         t.Start();
     }
+
+    // ---- sheets ----
+
+    /// <summary>
+    /// Something asked or shown over the page: a sheet that rises from the foot of the window, firm
+    /// where the page behind is glass. A click beside it, or Esc, leaves it.
+    /// </summary>
+    public void Sheet(Func<Action, UIElement> build, double width = 480)
+    {
+        CloseSheet();
+        var scrim = new Border { Background = Kit.B("#70000000") };
+        scrim.Tapped += (_, _) => CloseSheet();
+        var panel = new Border
+        {
+            Width = Math.Max(320, Math.Min(width, _root.ActualWidth - 48)), MaxHeight = Math.Max(260, _root.ActualHeight - 64),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(24, 24, 0, 0),
+            Background = Kit.B(Kit.Dark ? (_oled && !_skyOn ? "#0C0D12" : "#1A1F33") : "#FBFAFE"), BorderBrush = Kit.Line, BorderThickness = new Thickness(1, 1, 1, 0),
+            Transitions = [new Microsoft.UI.Xaml.Media.Animation.EdgeUIThemeTransition { Edge = Microsoft.UI.Xaml.Controls.Primitives.EdgeTransitionLocation.Bottom }],
+        };
+        panel.Child = build(CloseSheet);
+        _sheets.Children.Add(scrim);
+        _sheets.Children.Add(panel);
+        _sheets.Visibility = Visibility.Visible;
+    }
+
+    public void CloseSheet()
+    {
+        _sheets.Children.Clear();
+        _sheets.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>The look changed in Settings: the engine's status says what it is now.</summary>
+    public void Themed(JsonObject? status) => ApplyTheme(status?["theme"] as JsonObject);
+
+    /// <summary>The sidebar's counts, after something this window did.</summary>
+    public Task Recount() => Counts();
 
     /// <summary>Copies a secret from the engine, which clears the clipboard after the app's time.</summary>
     public async Task Copy(string kind, string id, string field, string label)

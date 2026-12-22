@@ -44,7 +44,7 @@ public sealed class EngineClient : IDisposable
     /// </summary>
     public static EngineClient Start(string? dataDir)
     {
-        var exe = Find() ?? throw new FileNotFoundException("The Akashic engine isn't beside the app. Build desktopApp's distributable or set AKASHIC_ENGINE.");
+        var exe = Find() ?? throw new FileNotFoundException("The \"engine\" folder isn't beside AkashicVault.exe: keep the whole Akashic Vault folder together. From source, run :desktopApp:createDistributable or set AKASHIC_ENGINE.");
         var info = new ProcessStartInfo(exe)
         {
             UseShellExecute = false,

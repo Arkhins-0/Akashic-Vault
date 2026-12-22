@@ -1,9 +1,14 @@
-# Builds the Android app and publishes it on GitHub Releases, where the in-app updater and the
-# website's download page find it.
+# Builds the Android app and the Windows app and publishes them on GitHub Releases, where the
+# in-app updater and the website's download page find them.
 #
 #   Push a tag v1.0.0     -> the main app: a normal release with akashic-release.apk
-#   Push a tag beta-1.0.0 -> the beta app: a pre-release with akashic-beta.apk
+#   Push a tag beta-1.0.0 -> the beta app: a pre-release with akashic-beta.apk and, while the
+#                            Windows app is a beta, akashic-windows-beta.zip
 #   Or run it by hand (Actions > Release > Run workflow) and pick main or beta and the version.
+#
+# The Windows zip holds the C# app (windowsApp) with the Kotlin engine (desktopApp) in "engine"
+# beside it: unzip anywhere and run AkashicVault.exe. Its job runs for beta tags only, after the
+# Android one, which makes the release, and only adds its files to it.
 #
 # Before tagging, raise versionCode and versionName in androidApp/build.gradle.kts: the updater
 # only offers a build whose VERSION_CODE is higher than the one installed.
@@ -43,6 +48,10 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.what.outputs.tag }}
+      version: ${{ steps.what.outputs.version }}
+      dir: ${{ steps.what.outputs.dir }}
     steps:
       - name: Work out main or beta
         id: what
@@ -155,3 +164,79 @@ jobs:
       - name: Remove the key
         if: always()
         run: rm -f akashic-release.jks local.properties androidApp/google-services.json
+
+  windows:
+    needs: android
+    # The Windows app is a beta: it goes out with the beta release only.
+    if: needs.android.outputs.dir == 'beta'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.android.outputs.version }}
+      TAG: ${{ needs.android.outputs.tag }}
+      ZIP: akashic-windows-beta.zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      # Sign-in and sync need the Firebase settings in the engine; without them it still builds.
+      - name: Write the Firebase settings
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | head -c 1 | grep -q '{'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > androidApp/google-services.json
+            else
+              echo "$GOOGLE_SERVICES_JSON" | base64 -d > androidApp/google-services.json
+            fi
+          fi
+
+      - name: Build the engine
+        run: ./gradlew "-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC" :desktopApp:createDistributable
+
+      - name: Build the app
+        run: dotnet publish windowsApp/AkashicVault.csproj -c Release "-p:Version=$VERSION" -o "out/Akashic Vault"
+
+      # The engine is asked for its status on an empty folder: a zip whose engine doesn't start
+      # or carries another version isn't published.
+      - name: Put the engine beside the app and check it answers
+        run: |
+          cp -r "desktopApp/build/compose/binaries/main/app/Akashic Vault" "out/Akashic Vault/engine"
+          rm -f "out/Akashic Vault/AkashicVault.pdb"
+          mkdir check
+          answer=$(printf '%s\n' '{"id":1,"m":"status","p":{}}' | "out/Akashic Vault/engine/Akashic Vault.exe" --engine --data check)
+          echo "$answer"
+          rm -rf check
+          if ! echo "$answer" | grep -q "\"version\":\"$VERSION+w"; then
+            echo "The packaged engine didn't answer with version $VERSION."
+            exit 1
+          fi
+
+      - name: Zip it and add its checksum
+        run: |
+          cd out
+          7z a -tzip -mx=7 "$ZIP" "Akashic Vault" > /dev/null
+          sha256sum "$ZIP" > SHA256SUMS-windows
+
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "out/$ZIP" out/SHA256SUMS-windows --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Remove the Firebase settings
+        if: always()
+        run: rm -f androidApp/google-services.json

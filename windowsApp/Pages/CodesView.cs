@@ -103,7 +103,7 @@ public sealed class CodesView : View
 
     public CodesView(MainWindow w) : base(w)
     {
-        var (pane, inside, count) = Pane("2FA codes", "", false, _filter);
+        var (pane, inside, count) = Pane("2FA codes", "", false, _filter, Kit.Btn("New", Kit.G.Add, true, () => Edit("")));
         _count = count;
         SetRow(_host, 1);
         inside.Children.Add(_host);
@@ -126,16 +126,44 @@ public sealed class CodesView : View
         _host.Children.Clear();
         var q = _filter.Text.Trim();
         var shown = _codes.OfType<JsonObject>().Where(c => q.Length == 0 || (c["title"]!.GetValue<string>() + " " + c["account"]!.GetValue<string>()).Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
-        _count.Text = $"{_codes.Count} · click to copy";
+        _count.Text = $"{_codes.Count}";
         if (shown.Count == 0) { _host.Children.Add(Empty(Kit.G.Shield, "codes", q.Length > 0 ? "No code matches" : "No codes yet")); return; }
         var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 250, ItemHeight = 130, Margin = new Thickness(14, 0, 14, 14) };
         foreach (var c in shown)
         {
             var card = new CodeCard(W, c, true) { Margin = new Thickness(5), Height = 120 };
+            var id = card.Id;
+            var name = c["title"]!.GetValue<string>();
+            var menu = new MenuFlyout();
+            var edit = new MenuFlyoutItem { Text = "Edit", Icon = new FontIcon { Glyph = Kit.G.Edit, FontFamily = Kit.Icons } };
+            edit.Click += (_, _) => Edit(id);
+            var delete = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = Kit.G.Bin, FontFamily = Kit.Icons } };
+            delete.Click += (_, _) => _ = Delete(id, name);
+            menu.Items.Add(edit);
+            menu.Items.Add(delete);
+            card.ContextFlyout = menu;
             _cards[card.Id] = card;
             grid.Children.Add(card);
         }
         _host.Children.Add(new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+    }
+
+    /// <summary>The form for a code, in a sheet: a new one from its setup link or key, or one to change.</summary>
+    private void Edit(string id) => W.Sheet(close => new FormPane(W, "codes", id, saved =>
+    {
+        close();
+        if (saved != null) { _ = Load(); _ = W.Recount(); }
+    }), 500);
+
+    private async Task Delete(string id, string name)
+    {
+        try { await Ask("delete", new { kind = "codes", ids = new[] { id } }); }
+        catch (EngineException e) { W.Say(e.Message); return; }
+        W.Say($"{name} moved to the bin", "Undo", async () =>
+        {
+            try { await Ask("restore", new { ids = new[] { id } }); }
+            catch (EngineException e) { W.Say(e.Message); }
+        });
     }
 
     public override async void Tick()

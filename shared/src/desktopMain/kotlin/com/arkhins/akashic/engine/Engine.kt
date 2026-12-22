@@ -8,11 +8,9 @@ import com.arkhins.akashic.platform.DesktopPlatform
 import com.arkhins.akashic.platform.nowMillis
 import com.arkhins.akashic.sync.AccountState
 import com.arkhins.akashic.sync.KeyState
-import com.arkhins.akashic.sync.SyncState
 import com.arkhins.akashic.sync.UsageLog
 import com.arkhins.akashic.ui.AppState
 import com.arkhins.akashic.ui.components.Brands
-import com.arkhins.akashic.ui.desktop.where
 import com.arkhins.akashic.ui.screens.neonFree
 import com.arkhins.akashic.vault.EnvFile
 import kotlinx.coroutines.CoroutineScope
@@ -154,12 +152,41 @@ internal class Api(private val state: AppState) {
         "alerts" -> alerts()
         "seen" -> { state.unread = 0; JsonPrimitive(true) }
         "checkup" -> checkup()
-        "sync" -> sync()
-        "syncNow" -> { state.sync.syncNow(); sync() }
+        "sync" -> Setup.sync(state)
+        "syncNow" -> { state.sync.syncNow(); Setup.sync(state) }
         "project" -> Projects.of(state, p.s("id")) ?: JsonNull
         "neon" -> neon()
+        // Adding, changing and deleting items.
+        "form" -> Forms.of(state, p.s("kind"), p.s("id"))
+        "save" -> JsonPrimitive(Forms.save(state, p.s("kind"), p.s("id"), Given(p["v"] as? JsonObject ?: JsonObject(emptyMap()))))
+        "delete" -> JsonPrimitive(Forms.delete(state, p.s("kind"), ids(p)))
+        "bin" -> Forms.bin(state)
+        "restore" -> JsonPrimitive(v.restoreFromBin(ids(p)))
+        "binDelete" -> { v.deleteFromBin(ids(p)); JsonPrimitive(true) }
+        "binEmpty" -> { v.emptyBin(); JsonPrimitive(true) }
+        // Settings, the account and sync.
+        "settings" -> Setup.settings(state)
+        "setSettings" -> { Setup.change(state, p); status() }
+        "account" -> Setup.account(state, p.s("do"), p)
+        "changePassword" -> JsonPrimitive(Setup.changePassword(state, p.s("current"), p.s("next")))
+        "newRecoveryCode" -> JsonPrimitive(Setup.newRecoveryCode(state, p.s("password")))
+        "changelog" -> Setup.changelog()
+        // Yggdrasil.
+        "family" -> Tree.map(state)
+        "face" -> Tree.face(state, p.s("id"))
+        "person" -> Tree.person(state, p.s("id"))
+        "personSave" -> JsonPrimitive(Tree.save(state, p))
+        "personAdd" -> JsonPrimitive(Tree.add(state, p))
+        "personFind" -> Tree.find(state, p.s("q"), p.s("of"))
+        "personClose" -> JsonPrimitive(Tree.close(state, p.s("a"), p.s("b")))
+        "personDisconnect" -> { Tree.disconnect(state, p.s("a"), p.s("b")); JsonPrimitive(true) }
+        "personMarriage" -> { Tree.marriage(state, p); JsonPrimitive(true) }
+        "personRemove" -> { Tree.remove(state, p.s("id")); JsonPrimitive(true) }
+        "familyUndo" -> JsonPrimitive(Tree.undo(state))
         else -> throw IllegalArgumentException("No such request: $m")
     }
+
+    private fun ids(p: JsonObject): List<String> = (p["ids"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.filter { it.isNotEmpty() }
 
     private fun status() = buildJsonObject {
         put("exists", v.exists)
@@ -243,17 +270,6 @@ internal class Api(private val state: AppState) {
         put("findings", findings.size)
     }
 
-    private fun sync() = buildJsonObject {
-        val account = state.account.state.value
-        put("signedIn", account is AccountState.SignedIn)
-        when (val s = state.sync.state.value) {
-            is SyncState.Synced -> { put("state", "synced"); put("at", s.at) }
-            SyncState.Working -> put("state", "working")
-            is SyncState.Failed -> put("state", "failed")
-            else -> put("state", "idle")
-        }
-    }
-
     private suspend fun neon(): JsonObject {
         state.neon.load()
         val s = state.neon.state.value
@@ -283,6 +299,13 @@ internal class Api(private val state: AppState) {
 }
 
 internal fun JsonObject.s(k: String): String = (this[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+/** "GitHub Actions · production", ".env file · dev": what a set is and its part. */
+internal fun EnvFile.where(): String {
+    val known = com.arkhins.akashic.dev.Service.of(kind)
+    val name = if (kind == "other" && service.isNotBlank()) service else known.label
+    return listOf(name, label.ifBlank { environment }).filter { it.isNotBlank() }.joinToString(" · ")
+}
 
 /** A set's place in a project's grid: what it is and its part. */
 internal fun EnvFile.placeLabel(): String = where().ifBlank { environment.ifBlank { "Set" } }

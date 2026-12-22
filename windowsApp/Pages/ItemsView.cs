@@ -22,6 +22,12 @@ public sealed class ItemsView : View
     private readonly Grid _listHost = new();
     private readonly TextBlock _count;
     private List<JsonObject> _rows = [];
+    /// <summary>The form is open beside the list: what the vault says meanwhile leaves it alone.</summary>
+    private bool _editing;
+    private bool _filling;
+
+    /// <summary>The kinds this page can add to: every one but the results of a search, and recovery codes (they belong to a 2FA code).</summary>
+    private bool CanAdd => _kind is not ("search" or "recovery");
 
     public ItemsView(MainWindow w, string kind, string label, string? select, string? query = null) : base(w)
     {
@@ -30,7 +36,7 @@ public sealed class ItemsView : View
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(380) });
         ColumnSpacing = 12;
 
-        var (pane, inside, count) = Pane(label, "", false);
+        var (pane, inside, count) = CanAdd ? Pane(label, "", false, Kit.Btn("New", Kit.G.Add, true, () => Edit(_kind, ""))) : Pane(label, "", false);
         _count = count;
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -49,6 +55,9 @@ public sealed class ItemsView : View
         _list.SelectionChanged += (_, _) =>
         {
             if (_list.SelectedIndex < 0 || _list.SelectedIndex >= _rows.Count) return;
+            // A list redrawn under an open form keeps the form; a row the user picks leaves it.
+            if (_editing && _filling) return;
+            _editing = false;
             var r = _rows[_list.SelectedIndex];
             _select = r["id"]!.GetValue<string>();
             _ = ShowDetail(r["kind"]!.GetValue<string>(), _select);
@@ -78,12 +87,14 @@ public sealed class ItemsView : View
         {
             _listHost.Children.Clear();
             _listHost.Children.Add(Empty(Kit.Glyph(_kind == "search" ? "logins" : _kind), _kind == "search" ? "neutral" : _kind, _kind == "search" ? $"Nothing matches \"{_query}\"" : "Nothing here yet"));
-            _detail.Children.Clear();
+            if (!_editing) _detail.Children.Clear();
             return;
         }
+        if (!_listHost.Children.Contains(_list)) { _listHost.Children.Clear(); _listHost.Children.Add(_list); }
         foreach (var r in _rows) _list.Items.Add(RowView(r));
         var at = _select == null ? 0 : Math.Max(0, _rows.FindIndex(r => r["id"]?.GetValue<string>() == _select));
-        _list.SelectedIndex = at;
+        _filling = true;
+        try { _list.SelectedIndex = at; } finally { _filling = false; }
     }
 
     /// <summary>One item as a floating glass row: its tile, its name and one quiet line, and at the right what matters most.</summary>
@@ -145,9 +156,10 @@ public sealed class ItemsView : View
     {
         _detail.Children.Clear();
         var s = new StackPanel();
-        var head = new Grid { Padding = new Thickness(18) , ColumnSpacing = 12 };
+        var head = new Grid { Padding = new Thickness(18, 18, 10, 18), ColumnSpacing = 12 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition());
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = d["title"]!.GetValue<string>();
         var brand = _brands.GetValueOrDefault(id);
         head.Children.Add(Kit.NameTile(kind, title, d["color"]?.GetValue<string>() is { Length: > 0 } c ? c : brand.Color ?? "", 44, brand.Logo));
@@ -158,9 +170,46 @@ public sealed class ItemsView : View
         names.Children.Add(Kit.T(string.Join(" · ", new[] { sub, when.Length > 0 ? "Changed " + when : "" }.Where(x => x.Length > 0)), 12, null, Kit.Muted));
         SetColumn(names, 1);
         head.Children.Add(names);
+        var acts = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        acts.Children.Add(Kit.IconBtn(Kit.G.Edit, "Edit", () => Edit(kind, id)));
+        // A project goes from its own page, where what it leaves behind is said.
+        if (kind != "projects") acts.Children.Add(Kit.IconBtn(Kit.G.Bin, "Delete", () => _ = Delete(kind, id, title), 32, new SolidColorBrush(Kit.Tint("danger"))));
+        SetColumn(acts, 2);
+        head.Children.Add(acts);
         s.Children.Add(head);
         foreach (var f in (d["fields"] as JsonArray)?.OfType<JsonObject>() ?? []) s.Children.Add(FieldRow(kind, id, f));
         _detail.Children.Add(new ScrollViewer { Content = s, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+    }
+
+    // ---- adding, changing, deleting ----
+
+    /// <summary>The form in place of the details: an empty one for a new item, a filled one to change it.</summary>
+    private void Edit(string kind, string id)
+    {
+        _editing = true;
+        _shown.Clear();
+        _detail.Children.Clear();
+        _detail.Children.Add(new FormPane(W, kind, id, saved =>
+        {
+            _editing = false;
+            if (saved != null) { _select = saved; _ = Load(); _ = W.Recount(); return; }
+            _detail.Children.Clear();
+            if (_select != null && _rows.FirstOrDefault(r => r["id"]?.GetValue<string>() == _select) is { } row) _ = ShowDetail(row["kind"]!.GetValue<string>(), _select);
+        }));
+    }
+
+    /// <summary>To the bin, with a moment to take it back.</summary>
+    private async Task Delete(string kind, string id, string title)
+    {
+        try { await Ask("delete", new { kind, ids = new[] { id } }); }
+        catch (EngineException e) { W.Say(e.Message); return; }
+        _select = null;
+        _detail.Children.Clear();
+        W.Say($"{title} moved to the bin", "Undo", async () =>
+        {
+            try { await Ask("restore", new { ids = new[] { id } }); _select = id; }
+            catch (EngineException e) { W.Say(e.Message); }
+        });
     }
 
     private UIElement FieldRow(string kind, string id, JsonObject f)

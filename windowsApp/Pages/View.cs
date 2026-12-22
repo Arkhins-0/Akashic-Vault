@@ -68,7 +68,7 @@ public abstract class View : Grid
         return s;
     }
 
-    protected static UIElement Busy() => new ProgressRing { IsActive = true, Width = 28, Height = 28, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    protected static UIElement Busy() => new ProgressRing { IsActive = true, Width = 28, Height = 28, Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Kit.Accent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 
     /// <summary>A problem in red, with its real reason.</summary>
     protected static UIElement Note(string text, string kind = "danger")

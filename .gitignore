@@ -53,5 +53,5 @@ desktop.ini
 .wrangler/
 
 # The C# Windows app's build output
-windows/**/bin/
-windows/**/obj/
+windowsApp/bin/
+windowsApp/obj/

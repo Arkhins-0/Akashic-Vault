@@ -89,14 +89,16 @@ public static class Kit
             Doc = "\uE8A5", Key = "\uE192", Keystore = "\uE8D7", Cloud = "\uE753", Db = "\uE1D3", Health = "\uE95E", Bin = "\uE74D",
             Settings = "\uE713", Search = "\uE721", Bell = "\uEA8F", Lock = "\uE72E", Add = "\uE710", Copy = "\uE8C8", Eye = "\uE890",
             EyeOff = "\uED1A", Open = "\uE8A7", Refresh = "\uE72C", Sync = "\uE895", Check = "\uE73E", Warning = "\uE7BA", Chevron = "\uE76C",
-            Globe = "\uE774", Zip = "\uF012", Code = "\uE943", Web = "\uE774", Phone = "\uE8EA", Server = "\uE968", Chart = "\uE9D9", Close = "\uE711";
+            Globe = "\uE774", Zip = "\uF012", Code = "\uE943", Web = "\uE774", Phone = "\uE8EA", Server = "\uE968", Chart = "\uE9D9", Close = "\uE711",
+            Edit = "\uE70F", Undo = "\uE7A7", More = "\uE712", Person = "\uE77B", Heart = "\uEB51", Unlink = "\uE8CD", ZoomIn = "\uE8A3", ZoomOut = "\uE71F",
+            Fit = "\uE9A6", Target = "\uE81D", Mail = "\uE715", Info = "\uE946", Palette = "\uE790", Clock = "\uE823", Clipboard = "\uE77F", Restore = "\uE777";
     }
 
     public static string Glyph(string kind) => kind switch
     {
         "home" => G.Home, "codes" => G.Shield, "logins" => G.Password, "recovery" => G.Recovery, "cards" => G.Card, "banks" => G.Bank,
         "upi" => G.Pay, "passcodes" => G.Dial, "contacts" => G.Contact, "ids" => G.Id, "vehicles" => G.Car, "family" => G.Tree,
-        "projects" => G.Folder, "sets" => G.Doc, "keys" => G.Key, "keystores" => G.Keystore, "neon" => G.Db, "alerts" => G.Bell,
+        "projects" => G.Folder, "sets" => G.Doc, "keys" => G.Key, "keystores" => G.Keystore, "neon" => G.Db, "alerts" => G.Bell, "bin" => G.Bin, "settings" => G.Settings,
         _ => G.Folder,
     };
 

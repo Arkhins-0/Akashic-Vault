@@ -10,22 +10,24 @@ Akashic Vault keeps your 2FA codes, passwords and developer secrets (.env files,
 
 | Folder | What it holds |
 |---|---|
-| `shared/` | The app itself: vault, sync and every screen, in Kotlin Multiplatform with Compose |
+| `shared/` | The vault, sync and every service, and the Android screens, in Kotlin Multiplatform with Compose |
 | `androidApp/` | The Android app: autofill, the updater, the hourly check |
-| `desktopApp/` | The Windows app |
+| `desktopApp/` | The engine of the Windows app: the same Kotlin core, run hidden beside the window |
+| `windowsApp/` | The Windows app's window, in C# with WinUI 3 |
 | `site/` | The website, plain HTML, CSS and JavaScript, plus the feedback inbox in `site/api/` |
 
 ## Build it
 
-You need JDK 17 and the Android SDK. Put the SDK's path in `local.properties` as `sdk.dir=…`.
+You need JDK 17 and the Android SDK. Put the SDK's path in `local.properties` as `sdk.dir=…`. The Windows app also needs the .NET 10 SDK.
 
 | Command | Result |
 |---|---|
 | `./gradlew :androidApp:assembleDebug` | The alpha app, `androidApp/build/outputs/apk/debug/akashic-debug.apk` |
 | `./gradlew :androidApp:assembleBeta` | The beta app |
 | `./gradlew :androidApp:assembleRelease` | The main app |
-| `./gradlew :desktopApp:run` | The Windows app, run from source |
-| `./gradlew :desktopApp:packageMsi` | The Windows installer |
+| `./gradlew :desktopApp:createDistributable` | The Windows app's engine, in `desktopApp/build/compose/binaries/main/app/` |
+| `dotnet build windowsApp` | The Windows app; it finds the engine built above |
+| `dotnet publish windowsApp -c Release -o out` | The Windows app as shipped; the engine's `Akashic Vault` folder goes beside it as `out/engine` |
 | `./gradlew :shared:desktopTest` | The tests |
 
 The alpha, beta and main apps install side by side. R8 needs a large heap for the beta and main builds: `-Dorg.gradle.jvmargs=-Xmx2200m`.

@@ -28,7 +28,7 @@ public sealed class ProjectsView : View
         ColumnDefinitions.Add(new ColumnDefinition());
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
 
-        var (pane, inside, _) = Pane("Projects", "");
+        var (pane, inside, _) = Pane("Projects", "", Kit.IconBtn(Kit.G.Add, "New project", () => Edit(""), 32, new SolidColorBrush(Kit.Accent)));
         SetRow(_list, 1);
         inside.Children.Add(_list);
         Children.Add(pane);
@@ -54,7 +54,7 @@ public sealed class ProjectsView : View
         try { _rows = (await Ask("list", new { kind = "projects" }) as JsonArray)?.OfType<JsonObject>().ToList() ?? []; }
         catch (EngineException e) { _project.Children.Clear(); _project.Children.Add(Note(e.Message)); return; }
         _list.Items.Clear();
-        if (_rows.Count == 0) { _project.Children.Clear(); _project.Children.Add(Empty(Kit.G.Folder, "projects", "No projects yet")); return; }
+        if (_rows.Count == 0) { _project.Children.Clear(); _side.Children.Clear(); _project.Children.Add(Empty(Kit.G.Folder, "projects", "No projects yet")); return; }
         foreach (var r in _rows)
         {
             var row = new Grid { ColumnSpacing = 10, Height = 46 };
@@ -73,6 +73,12 @@ public sealed class ProjectsView : View
 
     public override void OnEvent(string ev) { if (ev == "vault") _ = Load(); }
 
+    private void Edit(string id) => W.Sheet(close => new FormPane(W, "projects", id, saved =>
+    {
+        close();
+        if (saved != null) { _select = saved; _ = Load(); _ = W.Recount(); }
+    }), 500);
+
     private async Task Show(string id)
     {
         JsonObject? p;
@@ -90,10 +96,23 @@ public sealed class ProjectsView : View
         _project.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _project.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _project.RowDefinitions.Add(new RowDefinition());
-        var head = new Grid { Padding = new Thickness(18, 16, 18, 10), ColumnSpacing = 12 };
+        var head = new Grid { Padding = new Thickness(18, 16, 10, 10), ColumnSpacing = 12 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition());
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(Kit.Tile(Kit.G.Folder, Kit.Solid("projects"), 40));
+        var open = _select ?? "";
+        var called = p["name"]!.GetValue<string>();
+        var acts = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        acts.Children.Add(Kit.IconBtn(Kit.G.Edit, "Edit", () => Edit(open)));
+        acts.Children.Add(Kit.IconBtn(Kit.G.Bin, "Delete", () => Sheets.Confirm(W, $"Delete {called}?", "Its env sets, keys and keystores stay in the vault, without a project.", "Delete", async () =>
+        {
+            await Ask("delete", new { kind = "projects", ids = new[] { open } });
+            _select = null;
+            _ = W.Recount();
+        }), 32, new SolidColorBrush(Kit.Tint("danger"))));
+        SetColumn(acts, 2);
+        head.Children.Add(acts);
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         names.Children.Add(Kit.T(p["name"]!.GetValue<string>(), 20, Kit.Heavy));
         var apps = (p["apps"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];

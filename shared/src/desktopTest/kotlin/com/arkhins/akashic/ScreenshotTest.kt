@@ -1,8 +1,5 @@
 package com.arkhins.akashic
 
-import com.arkhins.akashic.ui.desktop.DesktopApp
-import com.arkhins.akashic.ui.desktop.DesktopUi
-import com.arkhins.akashic.ui.desktop.Section
 import com.arkhins.akashic.vault.withRepos
 import androidx.compose.material3.ColorScheme
 import androidx.compose.foundation.background
@@ -335,15 +332,6 @@ class ScreenshotTest {
                 com.arkhins.akashic.ui.screens.CompareBody(set, "Vercel", rows, "Checked just now · Synced 1 h ago")
             }
         }
-        // Windows.
-        fun win(name: String, dark: DarkMode = DarkMode.LIGHT, open: (DesktopUi) -> Unit = {}) {
-            val w = v(dark, phone = false); val ui = DesktopUi(w); open(ui)
-            shoot("site-$name", w, 1280, 820, density = 1f) { DesktopApp(w, ui) }
-        }
-        win("windows")
-        win("win-passwords") { it.open(Section.LOGINS) }
-        win("win-codes", DarkMode.DARK) { it.open(Section.CODES) }
-        win("win-sets") { it.open(Section.SETS) }
     }
 
     @Test fun eachTabKeepsItsOwnPages() {
@@ -448,34 +436,6 @@ class ScreenshotTest {
         // No vault yet: what Akashic is on one side, the ways in on the other.
         shoot("190-desktop-welcome-dark", AppState(FakePlatform(MemoryStore(), false)), widthDp = 1280, heightDp = 820)
         shoot("191-phone-welcome-light", AppState(FakePlatform(MemoryStore(), true)).also { s -> s.settings.update { it.copy(darkMode = DarkMode.LIGHT) } })
-    }
-
-    @Test fun desktopShell() {
-        // The Windows shell: sidebar, list and the item beside it, at a laptop window and a full HD one.
-        fun win(name: String, dark: DarkMode, w: Int = 1280, h: Int = 820, set: (AppState, DesktopUi) -> Unit) {
-            val s = sampleVault(phone = false, dark = dark)
-            val ui = DesktopUi(s)
-            set(s, ui)
-            shoot(name, s, w, h, density = 1f) { DesktopApp(s, ui) }
-        }
-        win("200-win-home-light", DarkMode.LIGHT) { _, _ -> }
-        win("201-win-passwords-light", DarkMode.LIGHT) { _, ui -> ui.open(Section.LOGINS) }
-        win("202-win-codes-dark", DarkMode.DARK) { _, ui -> ui.open(Section.CODES) }
-        win("203-win-sets-light", DarkMode.LIGHT) { _, ui -> ui.open(Section.SETS) }
-        win("204-win-api-dark", DarkMode.DARK) { _, ui -> ui.open(Section.API) }
-        win("205-win-keystores-light", DarkMode.LIGHT) { _, ui -> ui.open(Section.KEYSTORES) }
-        win("206-win-projects-light", DarkMode.LIGHT) { _, ui -> ui.open(Section.PROJECTS) }
-        win("207-win-search-light", DarkMode.LIGHT) { _, ui -> ui.search("git") }
-        win("208-win-sets-1080-dark", DarkMode.DARK, 1920, 1080) { _, ui -> ui.open(Section.SETS) }
-        win("209-win-settings-light", DarkMode.LIGHT) { _, ui -> ui.open(Section.SETTINGS) }
-        win("210-win-page-over-light", DarkMode.LIGHT) { s, ui -> ui.open(Section.LOGINS); s.push(Screen.LoginEdit(null)) }
-        // The keyboard: Ctrl+3 opens the third sidebar item, the arrows move the chosen row.
-        val s = sampleVault(phone = false)
-        val ui = DesktopUi(s)
-        ui.open(Section.entries[2])
-        kotlin.test.assertEquals(Section.LOGINS, ui.section)
-        ui.forget()
-        kotlin.test.assertEquals(null, ui.selected)
     }
 
     /** Uploaded pictures: on codes they fill the circle and wear the service's logo; a tap opens them large. */

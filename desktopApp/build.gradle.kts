@@ -1,5 +1,3 @@
-import org.jetbrains.compose.desktop.application.dsl.TargetFormat
-
 plugins {
     kotlin("jvm")
     kotlin("plugin.compose")
@@ -26,21 +24,16 @@ val appVersion = Regex("versionName = \"([0-9.]+)").find(rootProject.file("andro
 compose.desktop {
     application {
         mainClass = "com.arkhins.akashic.desktop.MainKt"
-        // For a test run: -Pakashic.data=<folder> keeps it away from the real vault, -Pakashic.ui=old opens the phone layout.
-        listOf("akashic.data", "akashic.ui").forEach { name -> (findProperty(name) as String?)?.let { jvmArgs += "-D$name=$it" } }
+        // For a test run: -Pakashic.data=<folder> keeps it away from the real vault.
+        listOf("akashic.data").forEach { name -> (findProperty(name) as String?)?.let { jvmArgs += "-D$name=$it" } }
         jvmArgs += "-Dakashic.version=$appVersion+w$commit"
         nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             // DesktopHttp (GitHub's PATCH requests) uses java.net.http, which isn't in the default runtime.
             // PDFBox (drawing a kept PDF for the A4 copies) logs through java.logging.
             modules("java.net.http", "java.logging")
             packageName = "Akashic Vault"
             packageVersion = appVersion
             vendor = "Arkhins"
-            windows {
-                menuGroup = "Akashic Vault"
-                upgradeUuid = "6b0b7c1e-2f7d-4c47-9a7e-5d3b1b3e7a11"
-            }
         }
     }
 }
