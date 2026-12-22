@@ -7,6 +7,7 @@ package com.arkhins.akashic.vault
  *
  * The rules [tidy] keeps, whatever was done:
  *  - nobody points at someone who isn't in the tree, at themselves, or at their own descendant as a parent;
+ *  - anyone may be married to anyone else in their tree, a parent or a child included: the tree records, it doesn't judge;
  *  - one person at most is "you";
  *  - someone's only husband or wife is the other parent of their children, unless another parent is known or
  *    the child is said to be that parent's alone: a couple and their children are one family, whichever of them
@@ -109,7 +110,7 @@ object FamilyEdits {
                     else p.copy(parents = emptyList(), spouses = emptyList(), birthOrder = 0, sameAs = "", me = false, oneParent = false, tieOf = of)
             }
             val parents = p.parents.filter { it in kinIds && it != p.id && treeOf[it] == p.tree }.distinct().take(2)
-            val spouses = p.spouses.filter { it in kinIds && it != p.id && it !in parents && treeOf[it] == p.tree }.distinct()
+            val spouses = p.spouses.filter { it in kinIds && it != p.id && treeOf[it] == p.tree }.distinct()
             val one = p.oneParent && parents.size == 1
             val same = p.sameAs.takeIf { it in kinIds && it != p.id && treeOf[it] != p.tree }.orEmpty()
             if (parents == p.parents && spouses == p.spouses && one == p.oneParent && same == p.sameAs && p.tieOf.isEmpty()) p
@@ -643,6 +644,81 @@ object FamilyEdits {
         if (parent.isNotEmpty() && parent !in c.parents) throw Refused("That isn't one of their parents any more.")
         val year = if (parent.isEmpty()) 0 else since
         return people.map { if (it.id == child && (it.livesWith != parent || it.livesSince != year)) it.copy(livesWith = parent, livesSince = year, updatedAt = now) else it }
+    }
+
+    /**
+     * [a] and [b], both already in the tree, married. Anyone may marry anyone: a sister's husband, a mother's brother,
+     * a father. [wed] is which of [a]'s marriages this is (0 for the latest). With [shareKids] off, the children each
+     * has alone stay theirs alone; on, the tree's usual rule holds and an only husband or wife is their other parent.
+     */
+    fun marry(people: List<FamilyPerson>, a: String, b: String, wed: Int = 0, shareKids: Boolean = true, newId: () -> String, now: Long): List<FamilyPerson> {
+        val x = people.firstOrNull { it.id == a } ?: throw Refused("The person this was added to isn't in the tree any more.")
+        val y = people.firstOrNull { it.id == b } ?: throw Refused("They aren't in the tree any more.")
+        if (a == b) throw Refused("Nobody is married to themselves.")
+        if (!x.kin || !y.kin) throw Refused("${(if (x.kin) y else x).shown} stands beside the family, not in it. Add them as family first.")
+        if (x.tree != y.tree) throw Refused("${x.shown} and ${y.shown} stand in different trees.")
+        val index = Family.Index(people)
+        if (index.spousesOf(a).any { it.id == b }) throw Refused("${x.shown} and ${y.shown} are already married in the tree.")
+        // Each one's marriages so far keep their order; this one comes after them unless a place is asked for.
+        val mine = index.marriages(a).map { it.id }
+        val theirs = index.marriages(b).map { it.id }
+        val alone = if (shareKids) emptySet() else people.filter { c -> c.parents.size == 1 && (c.parents[0] == a || c.parents[0] == b) }.map { it.id }.toSet()
+        var list = people.map { p ->
+            when {
+                p.id == a -> p.copy(spouses = (p.spouses + b).distinct(), updatedAt = now)
+                p.id == b -> p.copy(updatedAt = now)
+                p.id in alone -> p.copy(oneParent = true, updatedAt = now)
+                else -> p
+            }
+        }
+        /** [who]'s husbands or wives numbered in [order]: each one's place among [who]'s marriages. */
+        fun number(order: List<String>) { list = list.map { p -> order.indexOf(p.id).takeIf { it >= 0 }?.let { i -> if (p.wedOrder != i + 1) p.copy(wedOrder = i + 1) else p } ?: p } }
+        if (theirs.isNotEmpty()) number(theirs + a)
+        if (mine.isNotEmpty()) number(mine.toMutableList().also { it.add((if (wed in 1..mine.size) wed else mine.size + 1) - 1, b) })
+        return tidy(list, a, newId, now)
+    }
+
+    /** How two people are tied directly, for [disconnect]: married, or parent and child. */
+    enum class Link { SPOUSE, PARENT, CHILD }
+
+    /** Everyone [id] is tied to directly, and how: their husbands and wives, their parents, their children. */
+    fun links(people: List<FamilyPerson>, id: String): List<Pair<FamilyPerson, Link>> {
+        val index = Family.Index(people)
+        val p = index.byId[id] ?: return emptyList()
+        return index.marriages(id).map { it to Link.SPOUSE } + index.parents(p).map { it to Link.PARENT } + index.childrenOf(id).map { it to Link.CHILD }
+    }
+
+    /**
+     * The tie between [a] and [b] undone, both of them staying in the tree: no longer husband and wife, or no longer
+     * parent and child. For a tie that was never true; a marriage that ended is a divorce, said on the marriage.
+     * Their children stay the children of both. A child let go of one parent stays the other's alone.
+     */
+    fun disconnect(people: List<FamilyPerson>, a: String, b: String, newId: () -> String, now: Long): List<FamilyPerson> {
+        val x = people.firstOrNull { it.id == a } ?: throw Refused("They aren't in the tree any more.")
+        val y = people.firstOrNull { it.id == b } ?: throw Refused("They aren't in the tree any more.")
+        val wed = b in x.spouses || a in y.spouses
+        val child = when { b in x.parents -> x; a in y.parents -> y; else -> null }
+        if (!wed && child == null) throw Refused("${x.shown} and ${y.shown} aren't tied to each other directly.")
+        var list = people
+        if (wed) list = list.map { p ->
+            val other = when (p.id) { a -> b; b -> a; else -> return@map p }
+            p.copy(spouses = p.spouses - other, marriages = p.marriages.filter { it.with != other }, updatedAt = now)
+        }
+        // Married and parent and child at once: the marriage goes first, the other tie on a second ask.
+        if (!wed && child != null) {
+            val parent = if (child.id == a) b else a
+            val key = child.parents.sorted()
+            val left = child.parents - parent
+            list = list.map { q ->
+                when {
+                    q.id == child.id -> q.copy(parents = left, oneParent = left.size == 1, birthOrder = 0, livesWith = "", livesSince = 0, updatedAt = now)
+                    // The ones born after them in the line they leave move up a place.
+                    child.birthOrder > 0 && q.parents.sorted() == key && q.birthOrder > child.birthOrder -> q.copy(birthOrder = q.birthOrder - 1, updatedAt = now)
+                    else -> q
+                }
+            }
+        }
+        return tidy(list, null, newId, now)
     }
 
     /** Makes [id] the [place]th marriage of [partner], the others keeping their order around it. */

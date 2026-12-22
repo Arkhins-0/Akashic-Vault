@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -110,6 +111,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 
 // ---- shared bits ----
 
@@ -295,6 +297,7 @@ private fun FamilyPlan(
     val today = remember { ymd() }
     val green = Tint.CONTACT.color
     val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    val amber = Tint.FAMILY.color
     val me = words.index.people.firstOrNull { it.me }?.id
     // A clear line between trees flows, so the eye follows it from one to the other.
     val phase = if (links.any { it.on }) rememberInfiniteTransition().animateFloat(0f, 13f, infiniteRepeatable(tween(1000, easing = LinearEasing))).value else 0f
@@ -322,19 +325,26 @@ private fun FamilyPlan(
             // The faint lines from a parent to a child who lives with the other one.
             val aways = mutableMapOf<Float, Path>()
             fun path(mine: Boolean, fade: Float) = paths.getOrPut(mine to fade) { Path() }
-            /** From (x1, y1) down to [lane], along it and down to (x2, y2), with the corners rounded. */
-            fun down(to: Path, x1: Float, y1: Float, lane: Float, x2: Float, y2: Float) {
-                to.moveTo(x1 * d, y1 * d)
-                val across = abs(x2 - x1)
-                if (across >= 0.5f) {
-                    val r = minOf(12f, across / 2, lane - y1, y2 - lane).coerceAtLeast(0f)
-                    val way = if (x2 > x1) 1f else -1f
-                    to.lineTo(x1 * d, (lane - r) * d)
-                    to.quadraticTo(x1 * d, lane * d, (x1 + way * r) * d, lane * d)
-                    to.lineTo((x2 - way * r) * d, lane * d)
-                    to.quadraticTo(x2 * d, lane * d, x2 * d, (lane + r) * d)
+            /** Through [pts] corner by corner, the turns rounded, with a small step over each line crossed ([hops], stretch by stretch). */
+            fun trace(to: Path, pts: List<Pair<Float, Float>>, hops: List<List<Float>> = emptyList()) {
+                val hop = FamilyLayout.HOP
+                to.moveTo(pts[0].first * d, pts[0].second * d)
+                for (i in 0 until pts.size - 1) {
+                    val (ax, ay) = pts[i]
+                    val (bx, by) = pts[i + 1]
+                    val ux = sign(bx - ax); val uy = sign(by - ay)
+                    for (h in hops.getOrNull(i).orEmpty()) {
+                        val hx = if (uy == 0f) h else ax
+                        val hy = if (uy == 0f) ay else h
+                        to.lineTo((hx - ux * hop) * d, (hy - uy * hop) * d)
+                        to.arcTo(Rect(Offset(hx * d, hy * d), hop * d), if (uy == 0f) (if (ux > 0) 180f else 0f) else (if (uy > 0) 270f else 90f), if (ux + uy > 0) 180f else -180f, false)
+                    }
+                    val next = pts.getOrNull(i + 2)
+                    if (next == null) { to.lineTo(bx * d, by * d); continue }
+                    val r = minOf(10f, (abs(bx - ax) + abs(by - ay)) / 2, (abs(next.first - bx) + abs(next.second - by)) / 2)
+                    to.lineTo((bx - ux * r) * d, (by - uy * r) * d)
+                    to.quadraticTo(bx * d, by * d, (bx + sign(next.first - bx) * r) * d, (by + sign(next.second - by) * r) * d)
                 }
-                to.lineTo(x2 * d, y2 * d)
             }
             for ((a, b) in map.couples) {
                 val sa = map.spots[a] ?: continue
@@ -354,18 +364,6 @@ private fun FamilyPlan(
                         half.moveTo(if (a in line) x1 else mid, y)
                         half.lineTo(if (a in line) mid else x2, y)
                     }
-                } else {
-                    // Not side by side: over the heads of the people between.
-                    val top = sa.y - FamilyLayout.TAG - 8
-                    val xa = sa.x + cell / 2 + photo / 2 - 4
-                    val xb = sb.x + cell / 2 - photo / 2 + 4
-                    val r = 10f
-                    to.moveTo(xa * d, (sa.y - 5) * d)
-                    to.lineTo(xa * d, (top + r) * d)
-                    to.quadraticTo(xa * d, top * d, (xa + r) * d, top * d)
-                    to.lineTo((xb - r) * d, top * d)
-                    to.quadraticTo(xb * d, top * d, xb * d, (top + r) * d)
-                    to.lineTo(xb * d, (sb.y - 5) * d)
                 }
             }
             for (bus in map.buses) {
@@ -374,25 +372,32 @@ private fun FamilyPlan(
                 if (ps.isEmpty() || kids.isEmpty()) continue
                 val parentsMine = ps.any { it.first in line }
                 val fade = (ps.map { dim(it.first) } + kids.map { dim(it.first) }).max()
-                val couple = ps.size == 2 && ps[0].second.row == ps[1].second.row && abs(ps[0].second.x - ps[1].second.x) <= FamilyLayout.STEP + 1
                 // A couple's children hang from the middle of their line; one parent's from under their name.
-                val trunks = if (couple) listOf(ps.map { it.second.x + cell / 2 }.average().toFloat() to ps[0].second.y + photo / 2)
-                else ps.map { (_, s) -> (s.x + cell / 2) to (s.y + photo + 52) }
-                for ((tx, ty) in trunks) for ((id, s) in kids) {
-                    down(path(false, fade), tx, ty, bus.laneY, s.x + cell / 2, s.y - 5)
-                    if (parentsMine && id in line) down(path(true, fade), tx, ty, bus.laneY, s.x + cell / 2, s.y - 5)
+                val trunks = FamilyLayout.trunks(bus, map.spots)
+                for (from in trunks) for ((id, s) in kids) {
+                    val way = FamilyLayout.drop(bus, from, id, s)
+                    trace(path(false, fade), way)
+                    if (parentsMine && id in line) trace(path(true, fade), way)
                 }
-                if (couple) joins += Triple(Offset(trunks[0].first * d, trunks[0].second * d), parentsMine && kids.any { it.first in line }, fade)
+                if (FamilyLayout.dotted(bus, map.spots)) joins += Triple(Offset(trunks[0].first * d, trunks[0].second * d), parentsMine && kids.any { it.first in line }, fade)
                 for ((kid, parent) in bus.away) {
                     val k = map.spots[kid] ?: continue
                     val a = map.spots[parent] ?: continue
-                    down(aways.getOrPut(min(dim(kid), dim(parent))) { Path() }, a.x + cell / 2, a.y + photo + 52, bus.laneY, k.x + cell / 2, k.y - 5)
+                    trace(aways.getOrPut(min(dim(kid), dim(parent))) { Path() }, FamilyLayout.drop(bus.copy(via = emptyMap()), (a.x + cell / 2) to (a.y + photo + 52), kid, k))
                 }
+            }
+            // The marriage lines that go round: their own colour, so they read apart from the families' lines they cross.
+            val rounds = mutableMapOf<Triple<Boolean, Float, Boolean>, Path>()
+            for (w in map.wires) {
+                val ended = words.index.ended(w.a, w.b)
+                trace(rounds.getOrPut(Triple(w.a in line && w.b in line, min(dim(w.a), dim(w.b)), ended)) { Path() }, w.points, w.hops)
             }
             val dashes = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())))
             aways.forEach { (fade, p) -> drawPath(p, grey.copy(alpha = 0.3f * fade), style = dashes) }
             fun ink(mine: Boolean, fade: Float) = if (mine) green.copy(alpha = fade) else grey.copy(alpha = 0.4f * fade)
             paths.entries.sortedBy { it.key.first }.forEach { (k, p) -> drawPath(p, ink(k.first, k.second), style = pen) }
+            val broken = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())))
+            rounds.entries.sortedBy { it.key.first }.forEach { (k, p) -> drawPath(p, if (k.first) green.copy(alpha = k.second) else amber.copy(alpha = 0.85f * k.second), style = if (k.third) broken else pen) }
             joins.sortedBy { it.second }.forEach { (at, mine, fade) -> drawCircle(if (mine) green.copy(alpha = fade) else grey.copy(alpha = 0.75f * fade), 3.5.dp.toPx(), at) }
         }
         // A marriage that ended, or two living apart: a small mark on their line, which opens what's said about it.
@@ -401,11 +406,17 @@ private fun FamilyPlan(
             if (!m.apart) continue
             val sa = map.spots[a] ?: continue
             val sb = map.spots[b] ?: continue
-            val near = abs(sb.x - sa.x) <= FamilyLayout.STEP + 1
+            if (!FamilyLayout.beside(sa, sb)) continue
             val cx = (sa.x + sb.x) / 2 + FamilyLayout.CELL / 2
-            val cy = if (near) sa.y + FamilyLayout.PHOTO / 2 else sa.y - FamilyLayout.TAG - 8
+            val cy = sa.y + FamilyLayout.PHOTO / 2
             val fade = min(dim(a), dim(b))
             BondBadge(m, Modifier.offset((cx - 11).dp, (cy - 11).dp).graphicsLayer { alpha = fade }, onBond?.let { open -> { open(a, b) } })
+        }
+        for (w in map.wires) {
+            val m = words.index.marriage(w.a, w.b)
+            if (!m.apart) continue
+            val fade = min(dim(w.a), dim(w.b))
+            BondBadge(m, Modifier.offset((w.mark.first - 11).dp, (w.mark.second - 11).dp).graphicsLayer { alpha = fade }, onBond?.let { open -> { open(w.a, w.b) } })
         }
         labels.forEach { l ->
             val tap = onLabel?.takeIf { l.tree.isNotEmpty() }
@@ -1328,6 +1339,8 @@ private fun PersonPanel(
     var confirm by remember(p.id) { mutableStateOf(false) }
     var bond by remember(p.id) { mutableStateOf<String?>(null) }
     var homing by remember(p.id) { mutableStateOf(false) }
+    var linksOpen by remember(p.id) { mutableStateOf(false) }
+    val tied = remember(people, p.id) { if (p.kin) FamilyEdits.links(people, p.id).size else 0 }
     val rel = words.rels[p.id]
     val parents = words.index.parents(p)
     val siblings = words.index.siblings(p)
@@ -1509,6 +1522,7 @@ private fun PersonPanel(
                         }
                     }
                 }
+                if (tied > 0) FactRow(Icons.Rounded.Hub, Tint.FAMILY, "Links", value = "$tied") { linksOpen = true }
                 if (treeAction != null) FactRow(Icons.Rounded.AccountTree, Tint.FAMILY, treeAction.first) { treeAction.second() }
                 if (unlink != null) FactRow(Icons.Rounded.LinkOff, Tint.NEUTRAL, unlink.first, "Each keeps their own place") { unlink.second() }
                 if (onLink != null) FactRow(Icons.Rounded.Link, Tint.FAMILY, "Same person as someone in another tree") { onLink() }
@@ -1540,6 +1554,7 @@ private fun PersonPanel(
     if (confirm) TakeOut(state, p, people, onCancel = { confirm = false }) { confirm = false; onDismiss() }
     bond?.let { other -> MarriageSheet(state, people, p.id, other) { bond = null } }
     if (homing) HomeSheet(state, people, p.id) { homing = false }
+    if (linksOpen) LinksSheet(state, people, p) { linksOpen = false }
 }
 
 @Composable
@@ -1576,23 +1591,82 @@ private fun AddRelativeSheet(state: AppState, base: FamilyPerson, words: String,
     KitSheet("Add to ${base.shown}", Tint.FAMILY, Icons.Rounded.PersonAdd, onDismiss, subtitle = words.ifBlank { null }) { close ->
         fun go(how: String) = close { state.push(Screen.FamilyEdit(null, base.id, how)) }
         val index = Family.Index(state.vault.family.value)
-        // A parent kept as "?" is filled in, not added again beside itself.
         val unknown = index.parents(base).firstOrNull { !it.known }
-        TileGrid(listOfNotNull(
-            unknown?.let { u -> GridTile(Icons.Rounded.PersonSearch, Tint.FAMILY, "Fill in the ?", "The parent not known yet") { close { state.push(Screen.FamilyEdit(u.id)) } } },
-            GridTile(Icons.Rounded.Elderly, Tint.FAMILY, if (base.parents.isEmpty()) "Parent" else "Other parent", "Father or mother") { go("parent") }.takeIf { base.parents.size < 2 },
-            run {
-                val n = index.spousesOf(base.id).size
-                val who = when (base.gender) { "m" -> "wife"; "f" -> "husband"; else -> "husband or wife" }
-                GridTile(Icons.Rounded.Favorite, Tint.FAMILY, if (n == 0) "Spouse" else "Another spouse", if (n == 0) "Husband or wife" else "${Family.ordinal(n + 1)} $who") { go("spouse") }
-            },
-            GridTile(Icons.Rounded.ChildCare, Tint.FAMILY, "Child", "Son or daughter") { go("child") },
-            GridTile(Icons.Rounded.Group, Tint.FAMILY, "Brother or sister", "Same parents") { go("sibling") },
-        ))
+        PanelLabel("Family")
+        // A parent kept as "?" is filled in, not added again beside itself.
+        if (unknown != null) AddRow(Icons.Rounded.PersonSearch, Tint.FAMILY, "Fill in the ?", "The parent not known yet") { close { state.push(Screen.FamilyEdit(unknown.id)) } }
+        if (base.parents.size < 2) AddRow(Icons.Rounded.Elderly, Tint.FAMILY, if (base.parents.isEmpty()) "Parent" else "Other parent", "Father or mother") { go("parent") }
+        val n = index.spousesOf(base.id).size
+        val who = when (base.gender) { "m" -> "wife"; "f" -> "husband"; else -> "husband or wife" }
+        AddRow(Icons.Rounded.Favorite, Tint.FAMILY, if (n == 0) "Spouse" else "Another spouse", if (n == 0) "Husband or wife" else "${Family.ordinal(n + 1)} $who") { go("spouse") }
+        AddRow(Icons.Rounded.ChildCare, Tint.FAMILY, "Child", "Son or daughter") { go("child") }
+        AddRow(Icons.Rounded.Group, Tint.FAMILY, "Brother or sister", "Same parents") { go("sibling") }
         // Someone who isn't family: a tie beside them, never in the rows.
         PanelLabel("Not family")
-        TileGrid(TIE_KINDS.map { k -> GridTile(k.icon, k.tint, k.label, k.detail) { go("tie:${k.id}") } } +
-            GridTile(Icons.Rounded.Star, Tint.CLOUD, "Your own…", "Any other tie") { go("tie:own") })
+        TIE_KINDS.forEach { k -> AddRow(k.icon, k.tint, k.label, k.detail) { go("tie:${k.id}") } }
+        AddRow(Icons.Rounded.Star, Tint.CLOUD, "Your own…", "Any other tie") { go("tie:own") }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** One way to add someone: a small tile, what they'd be, and a quiet word for it at the right. */
+@Composable
+private fun AddRow(icon: ImageVector, tint: Tint, title: String, detail: String, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val c = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() }
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tint.soft), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(19.dp), tint = tint.ink) }
+        Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 14.dp))
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.weight(1f).padding(start = 12.dp, end = 4.dp))
+        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = c.outline)
+    }
+}
+
+/**
+ * Who someone is tied to in the tree, each tie with a way to undo it: for one that was never true. Both of them stay
+ * in the tree; a marriage that ended is said on the marriage instead.
+ */
+@Composable
+private fun LinksSheet(state: AppState, people: List<FamilyPerson>, p: FamilyPerson, onDismiss: () -> Unit) {
+    val tied = remember(people, p.id) { FamilyEdits.links(people, p.id) }
+    var asking by remember { mutableStateOf<String?>(null) }
+    fun word(q: FamilyPerson, m: String, f: String, other: String) = when (q.gender) { "m" -> m; "f" -> f; else -> other }
+    KitSheet("Links", Tint.FAMILY, Icons.Rounded.Hub, onDismiss, subtitle = p.shown) { close ->
+        tied.forEach { (q, link) ->
+            val key = q.id + "|" + link.name
+            val what = when (link) {
+                FamilyEdits.Link.SPOUSE -> word(q, "Husband", "Wife", "Spouse")
+                FamilyEdits.Link.PARENT -> word(q, "Father", "Mother", "Parent")
+                FamilyEdits.Link.CHILD -> word(q, "Son", "Daughter", "Child")
+            }
+            PersonRow(q, what, Tint.FAMILY, trailing = {
+                MiniAction(Icons.Rounded.LinkOff, "Disconnect ${q.shown}", Tint.DANGER.ink, Tint.DANGER.soft) { asking = if (asking == key) null else key }
+            }) { asking = if (asking == key) null else key }
+            if (asking == key) Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(Tint.DANGER.soft).padding(12.dp)) {
+                Text(
+                    when (link) {
+                        FamilyEdits.Link.SPOUSE -> "${p.shown} and ${q.shown} will no longer be married in the tree."
+                        FamilyEdits.Link.PARENT -> "${q.shown} will no longer be ${p.shown}'s ${what.lowercase()}."
+                        FamilyEdits.Link.CHILD -> "${q.shown} will no longer be ${p.shown}'s ${what.lowercase()}."
+                    } + " Both stay in the tree.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ asking = null }, Modifier.weight(1f)) { Text("Cancel", fontWeight = FontWeight.Bold) }
+                    MainButton("Disconnect", Modifier.weight(1f), destructive = true) {
+                        close {
+                            if (state.changeFamily { newId, now -> FamilyEdits.disconnect(people, p.id, q.id, newId, now) })
+                                state.sayUndo("${q.shown} disconnected") { state.vault.setFamily(people); "Back as they were" }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -1838,6 +1912,30 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
     var cropping by remember { mutableStateOf<Int?>(null) }
     var linking by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    // A husband or wife who is already in the tree: found under the name as it's typed, and married, not added again.
+    var pick by remember { mutableStateOf<String?>(null) }
+    var asking by remember { mutableStateOf<String?>(null) }
+    var asNew by remember { mutableStateOf("") }
+    var shareKids by remember { mutableStateOf(true) }
+    val picked = pick?.let { index.byId[it] }
+    val treeWords = rememberTreeWords(state, people)
+    val matches = remember(people, p.name, pick, asNew) {
+        val of = base?.takeIf { how == "spouse" && existing == null } ?: return@remember emptyList<FamilyPerson>()
+        val q = p.name.trim()
+        if (pick != null || q.isEmpty() || p.name == asNew) return@remember emptyList<FamilyPerson>()
+        val wed = index.spousesOf(of.id).map { it.id }.toSet()
+        people.filter { it.kin && it.known && it.id != of.id && it.tree == of.tree && it.id !in wed && it.shown.contains(q, ignoreCase = true) }
+            .sortedWith(compareBy<FamilyPerson> { !it.shown.startsWith(q, ignoreCase = true) }.thenBy { it.shown.lowercase() }).take(6)
+    }
+    val whose = when (base?.gender) { "m" -> "his"; "f" -> "her"; else -> "their" }
+    // Their children with nobody else: the two of them can be both parents, when that's how it is.
+    val soleKids = remember(people, pick) {
+        val of = base ?: return@remember emptyList<FamilyPerson>()
+        val other = pick ?: return@remember emptyList<FamilyPerson>()
+        if (Family.closeKin(index, of.id, other) != null) return@remember emptyList<FamilyPerson>()
+        people.filter { c -> c.parents.size == 1 && !c.oneParent && c.id != of.id && c.id != other &&
+            ((c.parents[0] == of.id && index.spousesOf(of.id).isEmpty()) || (c.parents[0] == other && index.spousesOf(other).isEmpty())) }
+    }
 
     val bornParsed = parseFamilyDay(bornDay)
     val diedParsed = parseFamilyDay(diedDay)
@@ -1876,6 +1974,15 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
         if (state.changeFamily { newId, _ -> outcome(existing?.id ?: newId(), newId) }) state.pop()
     }
 
+    fun marry(other: FamilyPerson) {
+        val of = base ?: return
+        val share = shareKids && soleKids.isNotEmpty()
+        if (state.changeFamily { newId, now -> FamilyEdits.marry(people, of.id, other.id, if (partner != null) wed else 0, share, newId, now) }) {
+            state.pop()
+            state.sayUndo("${of.shown} and ${other.shown} married") { state.vault.setFamily(saved); "Back as they were" }
+        }
+    }
+
     // Brothers and sisters as they'll stand after the save: nothing is guessed, it's the save run on a copy.
     val lineUp = remember(people, p.known, p.name, p.gender, order, inAll, otherParent, childOf, showOrder) {
         if (!showOrder) emptyList() else runCatching {
@@ -1885,7 +1992,7 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
         }.getOrDefault(emptyList())
     }
 
-    Page(bottomBar = { MainButton("Save", Modifier.fillMaxWidth(), enabled = canSave) { save() } }) {
+    Page(bottomBar = { MainButton(if (picked != null) "Marry ${picked.shown}" else "Save", Modifier.fillMaxWidth(), enabled = picked != null || canSave) { if (picked != null) marry(picked) else save() } }) {
         TopBar({ state.pop() }) {
             if (existing != null) ToolbarAction(Icons.Rounded.DeleteOutline, "Take out of the tree", danger = true) { confirm = true }
         }
@@ -1893,7 +2000,8 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
             "me" -> "You"; "parent" -> "A parent"; "spouse" -> "A spouse"; "child" -> "A child"; "sibling" -> "A brother or sister"; else -> "Someone new"
         }
         PageHeader(title, subtitle = base?.let { "Of ${it.shown}" } ?: if (existing == null) "Yggdrasil" else "Edit") {
-            FamilyFace(p.copy(born = born), 60.dp, Family.tag(p.copy(born = born, bornAbout = bornMode == "age", diedOn = diedOn), ymd()), null, p.contactId.isNotBlank())
+            if (picked != null) FamilyFace(picked, 60.dp, Family.tag(picked, ymd()), null, picked.contactId.isNotBlank())
+            else FamilyFace(p.copy(born = born), 60.dp, Family.tag(p.copy(born = born, bornAbout = bornMode == "age", diedOn = diedOn), ymd()), null, p.contactId.isNotBlank())
         }
         if (tieMode) {
             Section("Who they are")
@@ -1903,9 +2011,26 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
             }
             if (TIE_KINDS.none { it.id == tieKind }) Group { row { FormField(Icons.Rounded.Star, Tint.CLOUD, "Kind of tie", tieKind, { tieKind = it }, "Teacher, landlord, doctor…", capitalize = true) } }
         }
-        Group {
+        if (picked != null) Group {
+            row {
+                Box(Modifier.padding(horizontal = 10.dp, vertical = 3.dp)) {
+                    PersonRow(picked, treeWords.of(picked), Tint.FAMILY, trailing = { MiniAction(Icons.Rounded.Close, "Choose someone else", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant) { pick = null } }) { pick = null }
+                }
+            }
+        }
+        else Group {
             if (!tieMode) row { FormToggle(Icons.Rounded.PersonSearch, Tint.FAMILY, "Known", p.known) { p = p.copy(known = it) } }
             if (p.known) row { FormField(Icons.Rounded.Badge, Tint.FAMILY, "Name", p.name, { p = p.copy(name = it) }, capitalize = true) }
+            // Already in the tree under that name: a tap marries them, and nobody is added twice.
+            matches.forEach { q ->
+                val kin = base?.let { Family.closeKin(index, it.id, q.id) }
+                row {
+                    Box(Modifier.padding(horizontal = 10.dp, vertical = 1.dp)) {
+                        PersonRow(q, treeWords.of(q), Tint.FAMILY, trailing = kin?.let { k -> { Chip("${whose.replaceFirstChar { it.uppercaseChar() }} $k", Tint.API) } }) { if (kin != null) asking = q.id else pick = q.id }
+                    }
+                }
+            }
+            if (matches.isNotEmpty()) row { LinkRow(Icons.Rounded.PersonAdd, Tint.NEUTRAL, "Add “${p.name.trim()}” as someone new") { asNew = p.name } }
             row {
                 FormRow(Icons.Rounded.Wc, Tint.FAMILY, "Gender") {
                     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1918,13 +2043,16 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
         }
         if (partner != null && !tieMode) {
             val count = index.marriages(partner.id).size + if (existing == null) 1 else 0
-            val who = when (p.gender) { "m" -> "husband"; "f" -> "wife"; else -> "spouse" }
+            val who = when ((picked ?: p).gender) { "m" -> "husband"; "f" -> "wife"; else -> "spouse" }
             Section("Marriage")
             Group {
                 row {
                     Stepper(Icons.Rounded.Favorite, if (wed > 0) "${Family.ordinal(wed)} $who of ${partner.shown}" else "Order not set", "$count marriages", wed, 1) { wed = it.coerceAtMost(count) }
                 }
             }
+        }
+        if (picked != null && soleKids.isNotEmpty()) Group {
+            row { FormToggle(Icons.Rounded.ChildCare, Tint.FAMILY, "Children of both", shareKids, detail = soleKids.joinToString(", ") { it.shown }) { shareKids = it } }
         }
         if (how == "child" && spouses.isNotEmpty() && existing == null) {
             Section("Child of")
@@ -1947,92 +2075,94 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
                 }
             }
         }
-        if (showOrder && !tieMode) {
-            Section("Born as")
+        if (picked == null) {
+            if (showOrder && !tieMode) {
+                Section("Born as")
+                Group {
+                    row {
+                        val child = when (p.gender) { "m" -> "son"; "f" -> "daughter"; else -> "child" }
+                        Stepper(Icons.Rounded.FormatListNumbered, if (order > 0) "${Family.ordinal(order)} $child" else "Place not known",
+                            if (lineUp.size > 1) "Of ${lineUp.size} children" else "", order, 0) { order = it.coerceAtMost(FamilyEdits.MOST) }
+                    }
+                    if (existing == null) row {
+                        Stepper(Icons.Rounded.Groups, if (inAll > 0) "$inAll children in all" else "Children in all", if (inAll > 0) "" else "Not set", inAll, 0) { inAll = it.coerceAtMost(FamilyEdits.MOST) }
+                    }
+                }
+                // Everyone in their place as it will be; a tap on a place takes it.
+                if (lineUp.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    lineUp.forEach { (q, self) ->
+                        val name = if (self) p.name.trim().ifBlank { if (p.known) "New" else "?" } else if (q.known) q.shown else "?"
+                        Chip((if (q.birthOrder > 0) "${q.birthOrder}  " else "") + name, Tint.FAMILY, selected = self, onClick = if (self || q.birthOrder <= 0) null else ({ order = q.birthOrder }))
+                    }
+                }
+            }
+            Section("Born")
             Group {
                 row {
-                    val child = when (p.gender) { "m" -> "son"; "f" -> "daughter"; else -> "child" }
-                    Stepper(Icons.Rounded.FormatListNumbered, if (order > 0) "${Family.ordinal(order)} $child" else "Place not known",
-                        if (lineUp.size > 1) "Of ${lineUp.size} children" else "", order, 0) { order = it.coerceAtMost(FamilyEdits.MOST) }
+                    FormRow(Icons.Rounded.Cake, Tint.FAMILY, "Born") {
+                        FormChips {
+                            listOf("day" to "Birthday", "age" to "Age", "year" to "Year only", "none" to "Not known").forEach { (k, label) -> Chip(label, selected = bornMode == k, onClick = { bornMode = k }) }
+                        }
+                    }
                 }
-                if (existing == null) row {
-                    Stepper(Icons.Rounded.Groups, if (inAll > 0) "$inAll children in all" else "Children in all", if (inAll > 0) "" else "Not set", inAll, 0) { inAll = it.coerceAtMost(FamilyEdits.MOST) }
-                }
-            }
-            // Everyone in their place as it will be; a tap on a place takes it.
-            if (lineUp.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                lineUp.forEach { (q, self) ->
-                    val name = if (self) p.name.trim().ifBlank { if (p.known) "New" else "?" } else if (q.known) q.shown else "?"
-                    Chip((if (q.birthOrder > 0) "${q.birthOrder}  " else "") + name, Tint.FAMILY, selected = self, onClick = if (self || q.birthOrder <= 0) null else ({ order = q.birthOrder }))
+                when (bornMode) {
+                    "day" -> row { FormField(Icons.Rounded.Event, Tint.FAMILY, "Birthday", dayDigits(bornDay), { v -> bornDay = slashed(v.filter { it.isDigit() }.take(8)) }, "DD-MM-YYYY or DD-MM", keyboardType = KeyboardType.Number, visualTransformation = DayDashes, error = if (dayDigits(bornDay).length == 8 && bornParsed == null) "Not a real day" else null, trailing = { DayPick(bornParsed, Tint.FAMILY, "birthday") { bornDay = it } }) }
+                    "age" -> row { Stepper(Icons.Rounded.Cake, if (bornAge > 0) "About $bornAge" else "Age not set", if (bornAge > 0) "Set in $year · ${bornAge + 1} next year" else "Type only the number; it grows each year", bornAge, 0, typed = true) { bornAge = it } }
+                    "year" -> row { FormField(Icons.Rounded.Event, Tint.FAMILY, "Year", bornYear, { v -> bornYear = v.filter { it.isDigit() }.take(4) }, "1968", keyboardType = KeyboardType.Number) }
                 }
             }
-        }
-        Section("Born")
-        Group {
-            row {
-                FormRow(Icons.Rounded.Cake, Tint.FAMILY, "Born") {
-                    FormChips {
-                        listOf("day" to "Birthday", "age" to "Age", "year" to "Year only", "none" to "Not known").forEach { (k, label) -> Chip(label, selected = bornMode == k, onClick = { bornMode = k }) }
+            Section("Passed away")
+            Group {
+                row { FormToggle(Icons.Rounded.LocalFlorist, Tint.NEUTRAL, "Passed away", p.died) { p = p.copy(died = it) } }
+                if (p.died) {
+                    row {
+                        FormRow(Icons.Rounded.Event, Tint.NEUTRAL, "When") {
+                            FormChips { listOf("day" to "Date", "year" to "Year only", "none" to "Don't know").forEach { (k, label) -> Chip(label, selected = diedMode == k, onClick = { diedMode = k }) } }
+                        }
+                    }
+                    when (diedMode) {
+                        "day" -> row { FormField(Icons.Rounded.Event, Tint.NEUTRAL, "Date", dayDigits(diedDay), { v -> diedDay = slashed(v.filter { it.isDigit() }.take(8)) }, "DD-MM-YYYY", keyboardType = KeyboardType.Number, visualTransformation = DayDashes, error = if (dayDigits(diedDay).length == 8 && diedParsed == null) "Not a real day" else null, trailing = { DayPick(diedParsed, Tint.NEUTRAL, "date") { diedDay = it } }) }
+                        "year" -> row { FormField(Icons.Rounded.Event, Tint.NEUTRAL, "Year", diedYear, { v -> diedYear = v.filter { it.isDigit() }.take(4) }, "2011", keyboardType = KeyboardType.Number) }
                     }
                 }
             }
-            when (bornMode) {
-                "day" -> row { FormField(Icons.Rounded.Event, Tint.FAMILY, "Birthday", dayDigits(bornDay), { v -> bornDay = slashed(v.filter { it.isDigit() }.take(8)) }, "DD-MM-YYYY or DD-MM", keyboardType = KeyboardType.Number, visualTransformation = DayDashes, error = if (dayDigits(bornDay).length == 8 && bornParsed == null) "Not a real day" else null, trailing = { DayPick(bornParsed, Tint.FAMILY, "birthday") { bornDay = it } }) }
-                "age" -> row { Stepper(Icons.Rounded.Cake, if (bornAge > 0) "About $bornAge" else "Age not set", if (bornAge > 0) "Set in $year · ${bornAge + 1} next year" else "Type only the number; it grows each year", bornAge, 0, typed = true) { bornAge = it } }
-                "year" -> row { FormField(Icons.Rounded.Event, Tint.FAMILY, "Year", bornYear, { v -> bornYear = v.filter { it.isDigit() }.take(4) }, "1968", keyboardType = KeyboardType.Number) }
-            }
-        }
-        Section("Passed away")
-        Group {
-            row { FormToggle(Icons.Rounded.LocalFlorist, Tint.NEUTRAL, "Passed away", p.died) { p = p.copy(died = it) } }
-            if (p.died) {
-                row {
-                    FormRow(Icons.Rounded.Event, Tint.NEUTRAL, "When") {
-                        FormChips { listOf("day" to "Date", "year" to "Year only", "none" to "Don't know").forEach { (k, label) -> Chip(label, selected = diedMode == k, onClick = { diedMode = k }) } }
-                    }
-                }
-                when (diedMode) {
-                    "day" -> row { FormField(Icons.Rounded.Event, Tint.NEUTRAL, "Date", dayDigits(diedDay), { v -> diedDay = slashed(v.filter { it.isDigit() }.take(8)) }, "DD-MM-YYYY", keyboardType = KeyboardType.Number, visualTransformation = DayDashes, error = if (dayDigits(diedDay).length == 8 && diedParsed == null) "Not a real day" else null, trailing = { DayPick(diedParsed, Tint.NEUTRAL, "date") { diedDay = it } }) }
-                    "year" -> row { FormField(Icons.Rounded.Event, Tint.NEUTRAL, "Year", diedYear, { v -> diedYear = v.filter { it.isDigit() }.take(4) }, "2011", keyboardType = KeyboardType.Number) }
-                }
-            }
-        }
-        if (p.known) {
-            Section("Photos") { SectionAction(Icons.Rounded.AddAPhoto, "Add a photo", Tint.FAMILY) { picking = true } }
-            if (p.photos.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                p.photos.forEachIndexed { i, ph ->
-                    val bmp = rememberPicture(ph)
-                    Box(Modifier.size(92.dp).clip(RoundedCornerShape(16.dp)).background(cardColor()).clickable { cropping = i }) {
-                        if (bmp != null) Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        if (i == 0) Text("Map", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp).clip(RoundedCornerShape(6.dp)).background(Tint.FAMILY.solid).padding(horizontal = 5.dp, vertical = 1.dp))
-                        else Text("Use", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x99000000)).clickable { cropping = i }.padding(horizontal = 5.dp, vertical = 1.dp))
-                        Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(24.dp).clip(CircleShape).background(Color(0x99000000)).clickable { p = p.copy(photos = p.photos.filterIndexed { j, _ -> j != i }) }, contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Close, "Remove", Modifier.size(15.dp), tint = Color.White)
+            if (p.known) {
+                Section("Photos") { SectionAction(Icons.Rounded.AddAPhoto, "Add a photo", Tint.FAMILY) { picking = true } }
+                if (p.photos.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    p.photos.forEachIndexed { i, ph ->
+                        val bmp = rememberPicture(ph)
+                        Box(Modifier.size(92.dp).clip(RoundedCornerShape(16.dp)).background(cardColor()).clickable { cropping = i }) {
+                            if (bmp != null) Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            if (i == 0) Text("Map", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp).clip(RoundedCornerShape(6.dp)).background(Tint.FAMILY.solid).padding(horizontal = 5.dp, vertical = 1.dp))
+                            else Text("Use", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomStart).padding(5.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x99000000)).clickable { cropping = i }.padding(horizontal = 5.dp, vertical = 1.dp))
+                            Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(24.dp).clip(CircleShape).background(Color(0x99000000)).clickable { p = p.copy(photos = p.photos.filterIndexed { j, _ -> j != i }) }, contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Close, "Remove", Modifier.size(15.dp), tint = Color.White)
+                            }
                         }
                     }
                 }
             }
-        }
-        Section("More")
-        Group {
-            val linked = contacts.firstOrNull { it.id == p.contactId }
-            row { LinkRow(Icons.Rounded.Contacts, Tint.CONTACT, linked?.name ?: "Link a contact", if (linked != null) "Call and chat from their page" else "Fills in the name, birthday and photo") { linking = true } }
-            if (!tieMode) row { FormField(Icons.Rounded.AutoAwesome, Tint.FAMILY, "Relation in English", p.relationEn, { p = p.copy(relationEn = it) }, worked?.en ?: "Worked out from the tree", capitalize = true) }
-            if (!tieMode) row { FormField(Icons.Rounded.Translate, Tint.FAMILY, "Relation in Tamil", p.relationTa, { p = p.copy(relationTa = it) }, worked?.ta ?: "Worked out from the tree", capitalize = true) }
-            row { FormRow(Icons.Rounded.Notes, Tint.FAMILY, "Notes") { BareField(p.notes, { p = p.copy(notes = it) }, "Anything to remember", singleLine = false, maxLines = 8) } }
-            if (!tieMode && (how == "me" || existing != null) && existing?.sameAs.isNullOrEmpty()) row { FormToggle(Icons.Rounded.MyLocation, Tint.CONTACT, "This is me", p.me) { p = p.copy(me = it) } }
-        }
-        // Your own marks, like a contact's labels: "Wedding guests".
-        Section("Tags")
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            p.tags.forEach { t -> Chip("$t  ×", Tint.PROJECT, selected = true) { p = p.copy(tags = p.tags - t) } }
-            allTags.filter { it !in p.tags }.forEach { t -> Chip("+ $t", Tint.PROJECT) { p = p.copy(tags = p.tags + t) } }
-        }
-        Group {
-            row {
-                FormField(Icons.Rounded.Sell, Tint.PROJECT, "New tag", tagText, { tagText = it }, "Wedding guests", capitalize = true, trailing = {
-                    if (tagText.isNotBlank()) Chip("Add", Tint.PROJECT) { val t = tagText.trim(); if (t !in p.tags) p = p.copy(tags = p.tags + t); tagText = "" }
-                })
+            Section("More")
+            Group {
+                val linked = contacts.firstOrNull { it.id == p.contactId }
+                row { LinkRow(Icons.Rounded.Contacts, Tint.CONTACT, linked?.name ?: "Link a contact", if (linked != null) "Call and chat from their page" else "Fills in the name, birthday and photo") { linking = true } }
+                if (!tieMode) row { FormField(Icons.Rounded.AutoAwesome, Tint.FAMILY, "Relation in English", p.relationEn, { p = p.copy(relationEn = it) }, worked?.en ?: "Worked out from the tree", capitalize = true) }
+                if (!tieMode) row { FormField(Icons.Rounded.Translate, Tint.FAMILY, "Relation in Tamil", p.relationTa, { p = p.copy(relationTa = it) }, worked?.ta ?: "Worked out from the tree", capitalize = true) }
+                row { FormRow(Icons.Rounded.Notes, Tint.FAMILY, "Notes") { BareField(p.notes, { p = p.copy(notes = it) }, "Anything to remember", singleLine = false, maxLines = 8) } }
+                if (!tieMode && (how == "me" || existing != null) && existing?.sameAs.isNullOrEmpty()) row { FormToggle(Icons.Rounded.MyLocation, Tint.CONTACT, "This is me", p.me) { p = p.copy(me = it) } }
+            }
+            // Your own marks, like a contact's labels: "Wedding guests".
+            Section("Tags")
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                p.tags.forEach { t -> Chip("$t  ×", Tint.PROJECT, selected = true) { p = p.copy(tags = p.tags - t) } }
+                allTags.filter { it !in p.tags }.forEach { t -> Chip("+ $t", Tint.PROJECT) { p = p.copy(tags = p.tags + t) } }
+            }
+            Group {
+                row {
+                    FormField(Icons.Rounded.Sell, Tint.PROJECT, "New tag", tagText, { tagText = it }, "Wedding guests", capitalize = true, trailing = {
+                        if (tagText.isNotBlank()) Chip("Add", Tint.PROJECT) { val t = tagText.trim(); if (t !in p.tags) p = p.copy(tags = p.tags + t); tagText = "" }
+                    })
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -2072,6 +2202,13 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
         p = next
     }
     if (confirm && existing != null) TakeOut(state, existing, people, onCancel = { confirm = false }) { confirm = false; state.pop() }
+    // Their own father, a grandchild, a sister: the tree takes it, and asks first so it isn't a slip of the thumb.
+    asking?.let { id ->
+        val q = index.byId[id]
+        val kin = base?.let { Family.closeKin(index, it.id, id) }
+        if (q == null || base == null || kin == null) asking = null
+        else ConfirmSheet("Marry $whose $kin?", "${q.shown} is ${base.shown}'s $kin.", "Choose ${q.shown}", Icons.Rounded.Favorite, danger = false, onCancel = { asking = null }) { pick = id; asking = null }
+    }
 }
 
 @Composable

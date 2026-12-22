@@ -11,7 +11,35 @@ data class FamilyBus(
     val parents: List<String>, val kids: List<String>, val laneY: Float,
     /** For a child who lives with one parent: the other one, who a faint line still reaches. Child id to parent id. */
     val away: Map<String, String> = emptyMap(),
-)
+    /** Where the line starts when the parents stand in different rows: on their marriage line beside the lower one, or under that one's name. */
+    val trunk: Pair<Float, Float>? = null,
+    /** [trunk] is on the marriage line, so it gets the dot a couple's join has. */
+    val joined: Boolean = false,
+    /** A child more than a row below: the clear way down for their line, between the people in the rows it passes. Child id to x. */
+    val via: Map<String, Float> = emptyMap(),
+) {
+    fun moved(dx: Float, dy: Float) = copy(laneY = laneY + dy, trunk = trunk?.let { (x, y) -> (x + dx) to (y + dy) }, via = via.mapValues { it.value + dx })
+}
+
+/**
+ * The marriage line of two who can't stand side by side: brothers and sisters keep their birth order, so a sister's
+ * husband may be a few places away, and a father is a row above. It goes round the people, never behind one:
+ * [points] are its square corners, and [hops] where each stretch crosses another line (for a stretch across, the x; for
+ * one down, the y), so the drawing can step over it.
+ */
+data class FamilyWire(
+    val a: String, val b: String, val points: List<Pair<Float, Float>>, val hops: List<List<Float>>,
+    /** Where a mark for a marriage that ended sits. */
+    val mark: Pair<Float, Float>,
+    /** Where their children's line starts, when it hangs from this one. */
+    val join: Pair<Float, Float>? = null,
+) {
+    fun moved(dx: Float, dy: Float) = copy(
+        points = points.map { (x, y) -> (x + dx) to (y + dy) },
+        hops = hops.mapIndexed { i, h -> val flat = points[i].second == points[i + 1].second; h.map { it + if (flat) dx else dy } },
+        mark = (mark.first + dx) to (mark.second + dy), join = join?.let { (x, y) -> (x + dx) to (y + dy) },
+    )
+}
 
 /** The whole map: each person's spot, the couples joined side by side, each family's line, and the size. */
 class FamilyMap(
@@ -23,6 +51,8 @@ class FamilyMap(
     val height: Float,
     /** Where each tree stands, when there's more than one: "" for yours. */
     val areas: Map<String, TreeArea> = emptyMap(),
+    /** The marriage lines that go round: everyone married who isn't side by side. */
+    val wires: List<FamilyWire> = emptyList(),
 )
 
 /** The part of the map one tree takes, in dp. */
@@ -78,6 +108,7 @@ object FamilyLayout {
         val couples = mutableListOf<Pair<String, String>>()
         val buses = mutableListOf<FamilyBus>()
         val areas = mutableMapOf<String, TreeArea>()
+        val wires = mutableListOf<FamilyWire>()
         var right = 0f
         for (t in trees) {
             val part = people.filter { it.tree == t }
@@ -90,7 +121,8 @@ object FamilyLayout {
             val dr = kotlin.math.round(dy / ROW).toInt()
             m.spots.forEach { (id, s) -> spots[id] = FamilySpot(s.x + dx, s.y + dy, s.row + dr) }
             couples += m.couples
-            m.buses.forEach { buses += it.copy(laneY = it.laneY + dy) }
+            m.buses.forEach { buses += it.moved(dx, dy) }
+            m.wires.forEach { wires += it.moved(dx, dy) }
             areas[t] = TreeArea(dx, dx + m.width, (m.spots.values.minOfOrNull { it.y } ?: TOP) + dy, dy + m.height)
             right = dx + m.width
         }
@@ -98,12 +130,13 @@ object FamilyLayout {
         val lift = (TOP + LABEL - (spots.values.minOfOrNull { it.y } ?: TOP)).coerceAtLeast(0f)
         if (lift > 0f) {
             spots.replaceAll { _, s -> s.copy(y = s.y + lift) }
-            buses.replaceAll { it.copy(laneY = it.laneY + lift) }
+            buses.replaceAll { it.moved(0f, lift) }
+            wires.replaceAll { it.moved(0f, lift) }
             areas.replaceAll { _, a -> a.copy(y0 = a.y0 + lift, y1 = a.y1 + lift) }
         }
         val height = (spots.values.maxOfOrNull { it.y } ?: 0f) + ROW
         val rows = spots.values.map { it.row }.let { r -> if (r.isEmpty()) 0 else r.max() - r.min() + 1 }
-        return FamilyMap(spots, couples, buses, rows, right, height, areas)
+        return FamilyMap(spots, couples, buses, rows, right, height, areas, wires)
     }
 
     private fun rows(people: List<FamilyPerson>): FamilyMap {
@@ -129,13 +162,18 @@ object FamilyLayout {
             val groups = mutableListOf<Pair<List<String>, List<String>>>()
             val here = people.filter { gen[it.id] == g }
             fun put(id: String, into: MutableList<String>) { into += id; placed += id }
-            fun take(p: FamilyPerson, into: MutableList<String>) {
+            /** Someone a row or more below where their parents' children stand: they came down to stand beside a husband or wife. */
+            fun cameDown(p: FamilyPerson) = p.parents.mapNotNull { gen[it] }.let { it.isNotEmpty() && it.max() < g - 1 }
+            // [line] is the brothers and sisters being placed: each takes their own turn, in birth order, so none of
+            // them is pulled out of it to stand beside a husband or wife they share a line with.
+            fun take(p: FamilyPerson, into: MutableList<String>, line: Set<String> = emptySet()) {
                 if (p.id in placed) return
-                val wed = index.marriages(p.id).filter { gen[it.id] == g && it.id !in placed }
+                fun free(s: FamilyPerson) = gen[s.id] == g && s.id !in placed && s.id !in line
+                val wed = index.marriages(p.id).filter(::free)
                 if (wed.size >= 2) {
                     // Married more than once: the first on their left, the others on their right, in order. Each of
                     // those spouses' own other marriages stand on that spouse's far side, so every couple is side by side.
-                    fun others(s: FamilyPerson) = index.marriages(s.id).filter { gen[it.id] == g && it.id !in placed && it.id != p.id && wed.none { w -> w.id == it.id } }
+                    fun others(s: FamilyPerson) = index.marriages(s.id).filter { free(it) && it.id != p.id && wed.none { w -> w.id == it.id } }
                     others(wed[0]).reversed().forEach { put(it.id, into) }
                     put(wed[0].id, into); put(p.id, into)
                     wed.drop(1).forEach { s -> put(s.id, into); others(s).forEach { put(it.id, into) } }
@@ -145,15 +183,18 @@ object FamilyLayout {
                 wed.sortedBy { sides[it.id] ?: 9 }.forEach { s ->
                     put(s.id, into)
                     // Their spouse's other marriages stand on the spouse's far side.
-                    index.marriages(s.id).filter { gen[it.id] == g && it.id !in placed }.forEach { put(it.id, into) }
+                    index.marriages(s.id).filter(::free).forEach { put(it.id, into) }
                 }
             }
             // Children of parents already on the map, family by family, left to right under their parents.
-            val families = here.filter { p -> p.parents.any { it in x } }.groupBy { p -> home(index, p) { it in x } }
+            // One who came down to a husband or wife here is placed beside that one, not as a line of their own.
+            val families = here.filter { p -> p.parents.any { it in x } && !(cameDown(p) && index.spousesOf(p.id).any { s -> gen[s.id] == g && !cameDown(s) }) }
+                .groupBy { p -> home(index, p) { it in x } }
             val ordered = families.entries.sortedBy { (parents, _) -> parents.mapNotNull { x[it] }.average() }
             for ((parents, kids) in ordered) {
                 val run = mutableListOf<String>()
-                Family.inOrder(kids).forEach { take(it, run) }
+                val line = kids.map { it.id }.toSet()
+                Family.inOrder(kids).forEach { take(it, run, line) }
                 if (run.isNotEmpty()) groups += run to parents
             }
             // Everyone else in the row: the top row, and people whose parents aren't in the tree.
@@ -180,13 +221,18 @@ object FamilyLayout {
                 if (seen.add(key) && spots[p.id]?.row == spots[s.id]?.row) add(if (spots.getValue(p.id).x < spots.getValue(s.id).x) p.id to s.id else s.id to p.id)
             }
         }
-        val buses = lanes(index, spots)
-        val width = (spots.values.maxOfOrNull { it.x } ?: 0f) + CELL + PAD
+        val drawn = wires(index, spots)
+        val buses = lanes(index, spots, drawn)
+        val wires = hopped(drawn, buses, couples, spots)
+        val width = maxOf((spots.values.maxOfOrNull { it.x } ?: 0f) + CELL, wires.flatMap { it.points }.maxOfOrNull { it.first } ?: 0f) + PAD
         val height = TOP + (maxG - minG + 1) * ROW
-        return FamilyMap(spots, couples, buses, maxG - minG + 1, width, height)
+        return FamilyMap(spots, couples, buses, maxG - minG + 1, width, height, wires = wires)
     }
 
-    /** Each person's generation: 0 for you, −1 for your parents, 1 for your children. */
+    /**
+     * Each person's generation: 0 for you, −1 for your parents, 1 for your children. A tree where that can't hold as
+     * it is (someone married to their sister's daughter, or to their own father) is worked out by [layered].
+     */
     private fun generations(index: Family.Index): Map<String, Int> {
         val gen = mutableMapOf<String, Int>()
         val starts = listOfNotNull(index.people.firstOrNull { it.me }) + index.people
@@ -202,7 +248,90 @@ object FamilyLayout {
                 for (q in index.spousesOf(p.id)) if (q.id !in gen) { gen[q.id] = g; queue += q }
             }
         }
-        return gen
+        val fits = index.people.all { p ->
+            val g = gen.getValue(p.id)
+            index.parents(p).all { gen.getValue(it.id) < g } && index.spousesOf(p.id).all { gen.getValue(it.id) == g }
+        }
+        return if (fits) gen else layered(index, gen)
+    }
+
+    /**
+     * The rows when a marriage crosses generations. Every child is below both parents. A husband and wife share a row
+     * when they can: the one who'd stand higher comes down, with their own family. They can't when one of them is
+     * above the other by blood (a father and his daughter, a grandmother and her grandson): then each keeps their
+     * row and their line goes round. [seed] is the plain reading, kept wherever it still holds.
+     */
+    private fun layered(index: Family.Index, seed: Map<String, Int>): Map<String, Int> {
+        val ids = index.people.map { it.id }
+        val leader = ids.associateWith { it }.toMutableMap()
+        fun find(id: String): String {
+            var r = id
+            while (leader.getValue(r) != r) r = leader.getValue(r)
+            var c = id
+            while (leader.getValue(c) != r) { val n = leader.getValue(c); leader[c] = r; c = n }
+            return r
+        }
+        fun kidsOf(id: String) = index.childrenOf(id).map { it.id }
+        /** Is anyone in [to]'s row-group below someone in [from]'s, following children down? */
+        fun above(from: String, to: String): Boolean {
+            val members = ids.groupBy { find(it) }
+            val goal = find(to)
+            val seen = mutableSetOf<String>()
+            val stack = ArrayDeque(listOf(find(from)))
+            while (stack.isNotEmpty()) {
+                val at = stack.removeLast()
+                if (at == goal) return true
+                if (!seen.add(at)) continue
+                for (m in members.getValue(at)) for (k in kidsOf(m)) stack += find(k)
+            }
+            return false
+        }
+        // Marriages that still stand first, and the ones the plain reading already had in one row before the others.
+        val pairs = buildList {
+            val seen = mutableSetOf<String>()
+            for (p in index.people) for (s in index.spousesOf(p.id)) if (seen.add(listOf(p.id, s.id).sorted().joinToString("|"))) add(p.id to s.id)
+        }.sortedWith(compareBy<Pair<String, String>> { (a, b) -> if (index.ended(a, b)) 1 else 0 }.thenBy { (a, b) -> if (seed[a] == seed[b]) 0 else 1 })
+        for ((a, b) in pairs) {
+            if (find(a) == find(b) || above(a, b) || above(b, a)) continue
+            leader[find(a)] = find(b)
+        }
+        val members = ids.groupBy { find(it) }
+        val under = members.mapValues { (g, ms) -> ms.flatMap { kidsOf(it) }.map { find(it) }.filter { it != g }.distinct() }
+        // Children before parents.
+        val order = mutableListOf<String>()
+        val state = mutableMapOf<String, Int>()
+        fun visit(g: String) {
+            if (state[g] != null) return
+            state[g] = 1
+            for (k in under.getValue(g)) visit(k)
+            order += g
+        }
+        members.keys.forEach(::visit)
+        val level = mutableMapOf<String, Int>()
+        for (g in order.asReversed()) {
+            val at = level.getOrPut(g) { 0 }
+            for (k in under.getValue(g)) level[k] = maxOf(level[k] ?: 0, at + 1)
+        }
+        // Parents stand just above their first children, not at the top of the map.
+        for (g in order) under.getValue(g).minOfOrNull { level.getValue(it) }?.let { level[g] = it - 1 }
+        // Each family that hangs together keeps its place: you at 0, anyone apart from you where they were.
+        val out = mutableMapOf<String, Int>()
+        val me = index.people.firstOrNull { it.me }?.id
+        for (start in listOfNotNull(me) + ids) {
+            if (start in out) continue
+            val part = mutableListOf<String>()
+            val queue = ArrayDeque(listOf(start))
+            val seen = mutableSetOf(start)
+            while (queue.isNotEmpty()) {
+                val id = queue.removeFirst()
+                part += id
+                val p = index.byId.getValue(id)
+                for (n in index.parents(p).map { it.id } + kidsOf(id) + index.spousesOf(id).map { it.id }) if (seen.add(n)) queue += n
+            }
+            val shift = seed.getValue(start) - level.getValue(find(start))
+            part.forEach { out[it] = level.getValue(find(it)) + shift }
+        }
+        return out
     }
 
     /** Left to right: your father's side, your own line, your mother's side, your spouse's, then anyone else. */
@@ -340,14 +469,36 @@ object FamilyLayout {
     }
 
     /** One line per family, each on a lane of its own in the gap under the parents' row. */
-    private fun lanes(index: Family.Index, spots: Map<String, FamilySpot>): List<FamilyBus> {
+    private fun lanes(index: Family.Index, spots: Map<String, FamilySpot>, wires: List<FamilyWire>): List<FamilyBus> {
         val families = index.people.filter { p -> p.parents.isNotEmpty() && p.id in spots && p.parents.any { it in spots } }
             .groupBy { p -> home(index, p) { it in spots } }
-        class Span(val parents: List<String>, val kids: List<String>, val away: Map<String, String>, val row: Int, val from: Float, val to: Float)
+        val cells = cells(index, spots)
+        // Where the marriage lines that go round run down: a child's own way down takes another gap.
+        val taken = wires.flatMap { w -> w.points.zipWithNext().filter { (a, b) -> a.first == b.first && kotlin.math.abs(a.second - b.second) > ROW / 2 }.map { (a, _) -> a.first } }
+        class Span(val parents: List<String>, val kids: List<String>, val away: Map<String, String>, val row: Int, val from: Float, val to: Float, val trunk: Pair<Float, Float>?, val joined: Boolean, val via: Map<String, Float>)
         val spans = families.map { (parents, kids) ->
             val away = kids.mapNotNull { k -> k.parents.firstOrNull { it !in parents && it in spots }?.let { k.id to it } }.toMap()
-            val xs = (parents + away.values).map { spots.getValue(it).x + CELL / 2 } + kids.map { spots.getValue(it.id).x + CELL / 2 }
-            Span(parents, kids.map { it.id }, away, parents.maxOf { spots.getValue(it).row }, xs.min(), xs.max())
+            val row = parents.maxOf { spots.getValue(it).row }
+            // Parents in two rows: the line starts on their marriage line beside the lower one, or under that one's name.
+            var trunk: Pair<Float, Float>? = null
+            var joined = false
+            if (parents.size == 2 && spots.getValue(parents[0]).row != spots.getValue(parents[1]).row) {
+                val low = spots.getValue(parents.maxBy { spots.getValue(it).row })
+                val join = wires.firstOrNull { (it.a == parents[0] && it.b == parents[1]) || (it.a == parents[1] && it.b == parents[0]) }?.join
+                trunk = join ?: ((low.x + CELL / 2) to (low.y + PHOTO + 52))
+                joined = join != null
+            }
+            // A child more than a row down: their line goes between the people in the rows it passes.
+            val via = kids.mapNotNull { k ->
+                val s = spots.getValue(k.id)
+                if (s.row <= row + 1) return@mapNotNull null
+                val mid = s.x + CELL / 2
+                val clear = cells.column(row + 1 until s.row, mid, mid) { x -> taken.any { kotlin.math.abs(it - x) < 4f } }
+                if (kotlin.math.abs(clear - mid) < 0.5f) null else k.id to clear
+            }.toMap()
+            val tops = if (trunk != null) listOf(trunk.first) else (parents + away.values).map { spots.getValue(it).x + CELL / 2 }
+            val xs = tops + kids.map { spots.getValue(it.id).x + CELL / 2 } + via.values
+            Span(parents, kids.map { it.id }, away, row, xs.min(), xs.max(), trunk, joined, via)
         }
         val out = mutableListOf<FamilyBus>()
         for ((row, inRow) in spans.groupBy { it.row }) {
@@ -356,10 +507,223 @@ object FamilyLayout {
                 var lane = ends.indexOfFirst { it < s.from - 6f }
                 if (lane < 0) { lane = ends.size; ends += s.to } else ends[lane] = s.to
                 val y = TOP + row * ROW + LANE0 + (lane % 4) * LANE
-                out += FamilyBus(s.parents, s.kids, y, s.away)
+                out += FamilyBus(s.parents, s.kids, y, s.away, s.trunk, s.joined, s.via)
             }
         }
         return out
+    }
+
+    // ---- marriage lines that go round ----
+
+    /** How far over a row's photos a marriage line runs across, and how far over that a second one does. */
+    private const val STRIP = TAG + 8f
+    private const val STRIP_STEP = 6f
+    /** How high over a child's photo their line turns in, when it came down a clear way beside them. */
+    const val ELBOW = 43f
+    /** How big the step over a crossed line is. */
+    const val HOP = 4.5f
+
+    /** Who stands where, row by row, to find a way between them. */
+    private class Cells(spots: Map<String, FamilySpot>, couples: List<Pair<FamilySpot, FamilySpot>>) {
+        val rows: Map<Int, List<FamilySpot>> = spots.values.groupBy { it.row }
+        /** The gaps a side-by-side couple's line and their children's fill, row by row: a way down keeps out of them when another is near. */
+        val held: Map<Int, List<Float>> = couples.groupBy({ it.first.row }, { (it.first.x + it.second.x) / 2 + CELL / 2 })
+        fun blocked(row: Int, x: Float): Boolean = rows[row].orEmpty().any { x > it.x - 6f && x < it.x + CELL + 6f }
+        /** A way down through [through] with nobody in it: the gap nearest to [near] and [also]. */
+        fun column(through: IntRange, near: Float, also: Float, extra: List<Float> = emptyList(), busy: (Float) -> Boolean = { false }): Float {
+            val gaps = through.flatMap { rows[it].orEmpty() }.flatMap { listOf(it.x - 8f, it.x + CELL + 8f) }
+            fun far(x: Float) = kotlin.math.abs(x - near) + kotlin.math.abs(x - also) +
+                (if (through.any { row -> held[row].orEmpty().any { kotlin.math.abs(it - x) < 2f } }) 4 * STEP else 0f) + if (busy(x)) 2.5f * STEP else 0f
+            return (listOf(near, also) + extra + gaps).distinct().filter { x -> through.none { blocked(it, x) } }.minByOrNull(::far) ?: near
+        }
+    }
+
+    private fun cells(index: Family.Index, spots: Map<String, FamilySpot>) = Cells(spots, buildList {
+        for (p in index.people) for (s in index.spousesOf(p.id)) {
+            val a = spots[p.id] ?: continue
+            val b = spots[s.id] ?: continue
+            if (a.x < b.x && beside(a, b)) add(a to b)
+        }
+    })
+
+    /** A child's line from where their parents' starts, corner by corner: down to the lane, along it, and down to them. */
+    fun drop(bus: FamilyBus, from: Pair<Float, Float>, kid: String, s: FamilySpot): List<Pair<Float, Float>> {
+        val mid = s.x + CELL / 2
+        val by = bus.via[kid]
+        val all = if (by == null) listOf(from, from.first to bus.laneY, mid to bus.laneY, mid to s.y - 5)
+        else listOf(from, from.first to bus.laneY, by to bus.laneY, by to s.y - ELBOW, mid to s.y - ELBOW, mid to s.y - 5)
+        // A corner that isn't one (straight down from the parents) is left out.
+        val out = mutableListOf(all.first())
+        for (p in all.drop(1)) if (kotlin.math.abs(p.first - out.last().first) + kotlin.math.abs(p.second - out.last().second) >= 0.5f) out += p
+        return out.filterIndexed { i, p -> i == 0 || i == out.lastIndex || !(out[i - 1].first == p.first && out[i + 1].first == p.first) && !(out[i - 1].second == p.second && out[i + 1].second == p.second) }
+    }
+
+    /** Where a family's line starts: the middle of a couple's line, a marriage line that went round, or under each parent's name. */
+    fun trunks(bus: FamilyBus, spots: Map<String, FamilySpot>): List<Pair<Float, Float>> {
+        val ps = bus.parents.mapNotNull { spots[it] }
+        return when {
+            bus.trunk != null -> listOf(bus.trunk)
+            ps.size == 2 && beside(ps[0], ps[1]) -> listOf((ps[0].x + ps[1].x) / 2 + CELL / 2 to ps[0].y + PHOTO / 2)
+            else -> ps.map { (it.x + CELL / 2) to (it.y + PHOTO + 52) }
+        }
+    }
+    /** The line starts on a marriage line, so it gets a dot there. */
+    fun dotted(bus: FamilyBus, spots: Map<String, FamilySpot>): Boolean =
+        bus.joined || (bus.trunk == null && bus.parents.mapNotNull { spots[it] }.let { it.size == 2 && beside(it[0], it[1]) })
+
+    /** A line through [points] as the path of a web page's drawing: the turns rounded, a small step over each line in [hops]. */
+    fun svg(points: List<Pair<Float, Float>>, hops: List<List<Float>> = emptyList()): String {
+        fun n(v: Float): String = ((v * 10).toInt() / 10f).toString().removeSuffix(".0")
+        val out = StringBuilder("M${n(points[0].first)} ${n(points[0].second)}")
+        for (i in 0 until points.size - 1) {
+            val (ax, ay) = points[i]
+            val (bx, by) = points[i + 1]
+            val ux = kotlin.math.sign(bx - ax); val uy = kotlin.math.sign(by - ay)
+            for (h in hops.getOrNull(i).orEmpty()) {
+                val hx = if (uy == 0f) h else ax
+                val hy = if (uy == 0f) ay else h
+                out.append("L${n(hx - ux * HOP)} ${n(hy - uy * HOP)}A$HOP $HOP 0 0 ${if (ux + uy > 0) 1 else 0} ${n(hx + ux * HOP)} ${n(hy + uy * HOP)}")
+            }
+            val next = points.getOrNull(i + 2)
+            if (next == null) { out.append("L${n(bx)} ${n(by)}"); continue }
+            val r = minOf(10f, (kotlin.math.abs(bx - ax) + kotlin.math.abs(by - ay)) / 2, (kotlin.math.abs(next.first - bx) + kotlin.math.abs(next.second - by)) / 2)
+            out.append("L${n(bx - ux * r)} ${n(by - uy * r)}Q${n(bx)} ${n(by)} ${n(bx + kotlin.math.sign(next.first - bx) * r)} ${n(by + kotlin.math.sign(next.second - by) * r)}")
+        }
+        return out.toString()
+    }
+
+    /** Side by side: one row, a step apart. */
+    fun beside(a: FamilySpot, b: FamilySpot) = a.row == b.row && kotlin.math.abs(a.x - b.x) <= STEP + 1
+
+    /**
+     * A line for every marriage whose two aren't side by side, corners only; where it crosses others is found by
+     * [hopped] once the families' lines are known. In one row it runs over the heads of the people between, as it
+     * always has. Across rows it leaves the upper one, comes down a gap with nobody in it and reaches the lower one's
+     * side: from their side when the gap is right beside them, else over their head.
+     */
+    private fun wires(index: Family.Index, spots: Map<String, FamilySpot>): List<FamilyWire> {
+        val cells = cells(index, spots)
+        val pairs = buildList {
+            val seen = mutableSetOf<String>()
+            for (p in index.people) for (s in index.spousesOf(p.id)) {
+                val a = spots[p.id] ?: continue
+                val b = spots[s.id] ?: continue
+                if (seen.add(listOf(p.id, s.id).sorted().joinToString("|")) && !beside(a, b)) add(p.id to s.id)
+            }
+        }
+        /** Someone married stands right beside [id] on that side, so their line already leaves from there. */
+        fun taken(id: String, right: Boolean): Boolean {
+            val s = spots.getValue(id)
+            return index.spousesOf(id).any { o -> spots[o.id]?.let { beside(s, it) && (it.x > s.x) == right } == true }
+        }
+        // Lines across in the same strip sit one over the other where they'd overlap.
+        val strips = mutableMapOf<Int, MutableList<Triple<Float, Float, Int>>>()
+        fun strip(row: Int, y: Float, x1: Float, x2: Float): Float {
+            val lo = minOf(x1, x2); val hi = maxOf(x1, x2)
+            val used = strips.getOrPut(row) { mutableListOf() }
+            val lane = (0..1).firstOrNull { l -> used.none { it.third == l && lo < it.second + 8f && hi > it.first - 8f } } ?: 1
+            used += Triple(lo, hi, lane)
+            return y - STRIP - lane * STRIP_STEP
+        }
+        // The stretches down that earlier lines took: a later one takes another gap when one is near, or runs beside it.
+        val runs = mutableListOf<Triple<Float, Float, Float>>()
+        fun busy(x: Float, y1: Float, y2: Float) = runs.any { kotlin.math.abs(it.first - x) < 4f && y1 < it.third && y2 > it.second }
+        val out = mutableListOf<FamilyWire>()
+        for ((p, q) in pairs) {
+            val sp = spots.getValue(p); val sq = spots.getValue(q)
+            if (sp.row == sq.row) {
+                val (left, right) = if (sp.x < sq.x) sp to sq else sq to sp
+                val xa = left.x + CELL / 2 + PHOTO / 2 - 4
+                val xb = right.x + CELL / 2 - PHOTO / 2 + 4
+                val top = strip(left.row, left.y, xa, xb)
+                out += FamilyWire(p, q, listOf(xa to left.y - 5, xa to top, xb to top, xb to right.y - 5), emptyList(), (xa + xb) / 2 to top)
+                continue
+            }
+            val (upId, lowId) = if (sp.row < sq.row) p to q else q to p
+            val up = spots.getValue(upId); val low = spots.getValue(lowId)
+            val upMid = up.x + CELL / 2; val lowMid = low.x + CELL / 2
+            // The gaps right beside each of them come first: a line that leaves or arrives from the side is the shortest to read.
+            val y1 = up.y - STRIP; val y2 = low.y + PHOTO / 2
+            val middle = cells.column(up.row until low.row, lowMid, upMid, listOf(low.x - 8f, low.x + CELL + 8f, up.x - 8f, up.x + CELL + 8f)) { busy(it, y1, y2) }
+            // Still a gap another line runs down: beside that line, on the lower one's side of it.
+            val aside = if (lowMid < middle) -5f else 5f
+            val gap = when { !busy(middle, y1, y2) -> middle; !busy(middle + aside, y1, y2) -> middle + aside; else -> middle - aside }
+            val points = mutableListOf<Pair<Float, Float>>()
+            val upRight = gap > upMid
+            val upSide = (kotlin.math.abs(middle - (up.x - 8f)) < 0.5f || kotlin.math.abs(middle - (up.x + CELL + 8f)) < 0.5f) && !taken(upId, upRight)
+            if (upSide) {
+                points += (upMid + (if (upRight) 1 else -1) * (PHOTO / 2 + 6)) to (up.y + PHOTO / 2)
+                points += gap to (up.y + PHOTO / 2)
+            } else {
+                val x = upMid + (if (upRight) 1 else -1) * (PHOTO / 2 - 4)
+                val top = strip(up.row, up.y, x, gap)
+                points += x to (up.y - 5)
+                points += x to top
+                points += gap to top
+            }
+            val lowRight = gap > lowMid
+            val nextTo = kotlin.math.abs(middle - (low.x - 8f)) < 0.5f || kotlin.math.abs(middle - (low.x + CELL + 8f)) < 0.5f
+            var join: Pair<Float, Float>? = null
+            if (nextTo && !taken(lowId, lowRight)) {
+                points += gap to (low.y + PHOTO / 2)
+                points += (lowMid + (if (lowRight) 1 else -1) * (PHOTO / 2 + 6)) to (low.y + PHOTO / 2)
+                join = gap to (low.y + PHOTO / 2)
+            } else {
+                val x = lowMid + (if (lowRight) 1 else -1) * (PHOTO / 2 - 4)
+                val top = strip(low.row, low.y, gap, x)
+                points += gap to top
+                if (kotlin.math.abs(gap - x) >= 0.5f) { points += x to top; points += x to (low.y - 5) } else points += gap to (low.y - 5)
+                // Their children hang where the line passes the gap beside the lower one, when it does and nobody is in the way.
+                val by = if (lowRight) low.x + CELL + 8f else low.x - 8f
+                if (by > minOf(gap, x) - 0.5f && by < maxOf(gap, x) + 0.5f && !taken(lowId, lowRight) && !cells.blocked(low.row, by)) join = by to top
+            }
+            val down = points.zipWithNext().filter { (a, b) -> a.first == b.first }.maxByOrNull { (a, b) -> kotlin.math.abs(a.second - b.second) }
+            val mark = down?.let { (a, b) -> a.first to (a.second + b.second) / 2 } ?: points[points.size / 2]
+            points.zipWithNext().forEach { (a, b) -> if (a.first == b.first) runs += Triple(a.first, minOf(a.second, b.second), maxOf(a.second, b.second)) }
+            // Their children's line hangs from the join, down to the lanes under the row.
+            join?.let { runs += Triple(it.first, it.second, low.y + LANE0 + 4 * LANE) }
+            out += FamilyWire(upId, lowId, points, emptyList(), mark, join)
+        }
+        return out
+    }
+
+    /** A stretch of a line, straight across or straight down. */
+    private class Seg(val x1: Float, val y1: Float, val x2: Float, val y2: Float)
+
+    /** The stretches of every family's line and every side-by-side couple's, as the map draws them. */
+    private fun drawn(buses: List<FamilyBus>, couples: List<Pair<String, String>>, spots: Map<String, FamilySpot>): List<Seg> {
+        val out = mutableListOf<Seg>()
+        for ((a, b) in couples) {
+            val sa = spots[a] ?: continue
+            val sb = spots[b] ?: continue
+            if (beside(sa, sb)) out += Seg(sa.x + CELL / 2 + PHOTO / 2 + 6, sa.y + PHOTO / 2, sb.x + CELL / 2 - PHOTO / 2 - 6, sa.y + PHOTO / 2)
+        }
+        for (bus in buses) for (from in trunks(bus, spots)) for (k in bus.kids) {
+            val spot = spots[k] ?: continue
+            drop(bus, from, k, spot).zipWithNext().forEach { (a, b) -> out += Seg(a.first, a.second, b.first, b.second) }
+        }
+        return out
+    }
+
+    /** [wires] with the places each one crosses a family's line, a couple's line, or a line that went round before it. */
+    private fun hopped(wires: List<FamilyWire>, buses: List<FamilyBus>, couples: List<Pair<String, String>>, spots: Map<String, FamilySpot>): List<FamilyWire> {
+        val others = drawn(buses, couples, spots).toMutableList()
+        fun inside(v: Float, a: Float, b: Float, pad: Float) = v > minOf(a, b) + pad && v < maxOf(a, b) - pad
+        return wires.map { w ->
+            val hops = w.points.zipWithNext().map { (a, b) ->
+                val flat = a.second == b.second
+                val at = others.filter { o ->
+                    if (flat) o.x1 == o.x2 && inside(o.x1, a.first, b.first, 15f) && inside(a.second, o.y1, o.y2, 0.5f)
+                    else o.y1 == o.y2 && inside(o.y1, a.second, b.second, 15f) && inside(a.first, o.x1, o.x2, 0.5f)
+                }.map { if (flat) it.x1 else it.y1 }.sorted()
+                // Lines that lie on each other cross at one place, and two crossings a hair apart are one step.
+                val kept = mutableListOf<Float>()
+                for (v in at) if (kept.isEmpty() || v - kept.last() > 11f) kept += v
+                if ((if (flat) b.first - a.first else b.second - a.second) < 0) kept.asReversed().toList() else kept.toList()
+            }
+            w.points.zipWithNext().forEach { (a, b) -> others += Seg(a.first, a.second, b.first, b.second) }
+            w.copy(hops = hops)
+        }
     }
 
     /** The parents on the map that [p] hangs under, in a fixed order: the one they live with, or all of them. */

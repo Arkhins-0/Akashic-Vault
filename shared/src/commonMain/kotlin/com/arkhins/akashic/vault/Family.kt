@@ -251,6 +251,36 @@ object Family {
         }
     }
 
+    /**
+     * What [b] is to [a] by blood, when they're close: "father", "grandmother", "great-grandfather", "son",
+     * "granddaughter", "brother". Null for anyone further, or not of their blood at all.
+     */
+    fun closeKin(index: Index, a: String, b: String): String? {
+        val pa = index.byId[a] ?: return null
+        val pb = index.byId[b] ?: return null
+        if (a == b) return null
+        /** How many steps up from [from] its ancestor [to] is; 0 when it isn't one. */
+        fun up(from: FamilyPerson, to: String): Int {
+            val seen = mutableSetOf(from.id)
+            var level = listOf(from)
+            var n = 0
+            while (level.isNotEmpty() && n < 12) {
+                n++
+                level = level.flatMap { parents(index, it) }.filter { seen.add(it.id) }
+                if (level.any { it.id == to }) return n
+            }
+            return 0
+        }
+        fun word(steps: Int, near: String, far: String) = when (steps) { 1 -> near; 2 -> far; else -> "great-".repeat(steps - 2) + far }
+        val above = up(pa, b)
+        if (above > 0) return word(above, g(pb, "father", "mother", "parent"), g(pb, "grandfather", "grandmother", "grandparent"))
+        val below = up(pb, a)
+        if (below > 0) return word(below, g(pb, "son", "daughter", "child"), g(pb, "grandson", "granddaughter", "grandchild"))
+        if (pa.parents.any { it in pb.parents }) return g(pb, "brother", "sister", "sibling")
+        return null
+    }
+    private fun parents(index: Index, p: FamilyPerson) = index.parents(p)
+
     /** "2nd wife", "1st husband": where someone married more than once, which marriage this one is. */
     fun marriageTag(index: Index, p: FamilyPerson): String? {
         for (s in index.spousesOf(p.id)) {

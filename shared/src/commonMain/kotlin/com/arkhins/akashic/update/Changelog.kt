@@ -18,6 +18,17 @@ object Changelog {
     private val next = release("Next", "") { "" }
 
     private val releases = listOf(
+        release("1.4.2", "22 Dec 2026") {
+            """
+            Yggdrasil
+            - Marry two people who are already in the tree: add a spouse, type the name, and pick them from the list under it. Two sisters can have the same husband, and a niece her mother's brother.
+            - Anyone can be picked, a father or a grandparent too; the app asks first for close family.
+            - Brothers and sisters keep their birth order. A husband and wife who can't stand side by side get a marriage line that goes round the others and steps over the lines it crosses; a divorced couple's is dashed.
+            - Someone married to their niece or nephew stands in that row beside them, and children are always below both parents.
+            - "Links" on a person lists their husband or wife, parents and children, each with a way to disconnect a tie that was never true. Nobody is taken out, and it can be undone.
+            - Add relative is a short list of rows.
+            """
+        },
         release("1.4.1", "20 Dec 2026") {
             """
             Values
