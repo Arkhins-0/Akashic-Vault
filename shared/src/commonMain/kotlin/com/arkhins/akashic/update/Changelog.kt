@@ -18,6 +18,12 @@ object Changelog {
     private val next = release("Next", "") { "" }
 
     private val releases = listOf(
+        release("1.4.5", "22 Dec 2026") {
+            """
+            Photos
+            - The corner button in the photo pull-up opens Android's own photo picker again, as it did before.
+            """
+        },
         release("1.4.4", "22 Dec 2026") {
             """
             Yggdrasil

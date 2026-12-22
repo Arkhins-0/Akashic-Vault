@@ -379,7 +379,7 @@ class AndroidPlatform(private val context: Context) : Platform {
     /** A photo from the camera runs to several megabytes, well past what a keystore may be. */
     override fun pickPicture(onResult: (PickedFile?) -> Unit) = photos.request(PhotoAsk("Photos", onResult))
 
-    /** The phone's own gallery app (Xiaomi's, Samsung's), for a photo the picker doesn't show. */
+    /** Android's own photo picker (Google's), for a photo Akashic's picker doesn't show. */
     fun pickFromGalleryApp(onResult: (PickedFile?) -> Unit) {
         val h = host ?: return onResult(null)
         externalScreenOpen = true
