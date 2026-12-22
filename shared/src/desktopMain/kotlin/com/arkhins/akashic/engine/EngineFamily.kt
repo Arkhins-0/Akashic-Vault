@@ -1,5 +1,6 @@
 package com.arkhins.akashic.engine
 
+import androidx.compose.ui.graphics.toArgb
 import com.arkhins.akashic.platform.localNow
 import com.arkhins.akashic.platform.nowMillis
 import com.arkhins.akashic.ui.AppState
@@ -9,6 +10,7 @@ import com.arkhins.akashic.vault.FamilyEdits
 import com.arkhins.akashic.vault.FamilyLayout
 import com.arkhins.akashic.vault.FamilyPerson
 import com.arkhins.akashic.vault.Marriage
+import com.arkhins.akashic.vault.TreeLook
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -32,13 +34,55 @@ internal object Tree {
     private fun JsonObject.flag(k: String): Boolean? = (this[k] as? JsonPrimitive)?.booleanOrNull
 
     private fun tamil(state: AppState) = state.settings.state.value.familyWords == "ta"
+    private fun hex(argb: Int): String = "#" + (argb and 0xFFFFFF).toString(16).padStart(6, '0').uppercase()
+
+    // ---- how the trees look: a name, a colour and a place of the user's own, kept in the vault ----
+
+    /** The map as it stands now, with the trees on it in their order. */
+    private fun laid(state: AppState): Pair<com.arkhins.akashic.vault.FamilyMap, List<String>> {
+        val kin = Family.withTwins(state.vault.family.value).filter { it.kin }
+        val placed = state.vault.prefs.value.trees.filter { it.placed }.associate { it.tree to (it.x to it.y) }
+        return FamilyLayout.layTrees(kin, placed) to Family.trees(kin)
+    }
+
+    private fun looks(state: AppState, trees: List<String>, change: (Map<String, TreeLook>) -> Map<String, TreeLook>) {
+        val prefs = state.vault.prefs.value
+        state.vault.savePrefs(prefs.copy(trees = TreeLook.changed(prefs.trees, trees, change)))
+    }
+
+    /** A tree's name ([name]: blank for the app's own) or its colour ([tint]: blank for the next in order); null leaves it. */
+    fun look(state: AppState, tree: String, name: String?, tint: String?) {
+        val (_, trees) = laid(state)
+        require(tree in trees) { "That tree isn't on the map any more" }
+        require(tint == null || tint.isEmpty() || com.arkhins.akashic.ui.screens.TREE_PALETTE.any { it.name == tint }) { "No such colour: $tint" }
+        looks(state, trees) { now ->
+            val l = now[tree] ?: TreeLook(tree)
+            now + (tree to l.copy(name = name?.trim()?.take(TreeLook.NAME_MAX) ?: l.name, tint = tint ?: l.tint))
+        }
+    }
+
+    /** A tree dragged [dx] and [dy] from where it stands: it lands there, or as near as it can without lying on another. */
+    fun place(state: AppState, tree: String, dx: Float, dy: Float): Boolean {
+        val (map, trees) = laid(state)
+        val at = FamilyLayout.dropped(map, tree, dx, dy) ?: return false
+        looks(state, trees) { TreeLook.put(it, at) }
+        return true
+    }
+
+    /** Every tree packed to a window [across] times as wide as it's tall. */
+    fun tidy(state: AppState, across: Float) {
+        val (map, trees) = laid(state)
+        looks(state, trees) { TreeLook.put(it, FamilyLayout.tidied(map, trees, across)) }
+    }
 
     fun map(state: AppState): JsonObject {
         val people = Family.withTwins(state.vault.family.value)
         // Friends and partners stand beside the tree, never in its rows.
         val kin = people.filter { it.kin }
         if (kin.isEmpty()) return buildJsonObject { put("empty", true) }
-        val map = FamilyLayout.layTrees(kin)
+        // Each tree where it was put, and under the name it was given, on any device.
+        val looks = state.vault.prefs.value.trees.associateBy { it.tree }
+        val map = FamilyLayout.layTrees(kin, looks.values.filter { it.placed }.associate { it.tree to (it.x to it.y) })
         val index = Family.Index(kin)
         val line = Family.myLine(index)
         val joined = Family.Joined(people)
@@ -113,11 +157,29 @@ internal object Tree {
             })
             put("grey", grey.toString()); put("mine", mine.toString()); put("faint", faint.toString())
             put("wed", JsonArray(wed)); put("dots", JsonArray(dots)); put("marks", JsonArray(marks))
+            // Each tree's name on a tab at the top of its ground: the one typed for it, else the app's own.
             put("labels", buildJsonArray {
-                if (trees.size >= 2) for (t in trees) {
+                for (t in trees) {
                     val a = map.areas[t] ?: continue
-                    val name = if (t.isEmpty()) "Your family" else (index.byId[t]?.shown ?: "Another") + "'s family"
-                    add(buildJsonObject { put("tree", t); put("name", name); put("x", n(a.x0 + FamilyLayout.PAD)); put("y", n(a.y0 - FamilyLayout.TAG - 34)) })
+                    val auto = if (t.isEmpty()) "Your family" else (index.byId[t]?.shown ?: "Another") + "'s family"
+                    val typed = looks[t]?.name.orEmpty().trim()
+                    val tint = com.arkhins.akashic.ui.screens.treeTintOf(t, trees, looks)
+                    add(buildJsonObject {
+                        put("tree", t); put("name", typed.ifEmpty { auto }); put("typed", typed); put("auto", auto)
+                        put("tint", tint.name); put("colour", hex(tint.solid.toArgb()))
+                        put("x", n(a.x0 + FamilyLayout.PAD)); put("y", n(a.y0 - FamilyLayout.TAG - 34))
+                    })
+                }
+            })
+            // The colours a tree can be given.
+            put("palette", buildJsonArray {
+                for (t in com.arkhins.akashic.ui.screens.TREE_PALETTE) add(buildJsonObject { put("tint", t.name); put("colour", hex(t.solid.toArgb())) })
+            })
+            // Each tree's ground: a soft field of its colour behind it.
+            put("grounds", buildJsonArray {
+                for (t in trees) {
+                    val g = map.areas[t]?.let { FamilyLayout.ground(it) } ?: continue
+                    add(buildJsonObject { put("tree", t); put("x", n(g.x0)); put("y", n(g.y0)); put("w", n(g.width)); put("h", n(g.height)); put("colour", hex(com.arkhins.akashic.ui.screens.treeTintOf(t, trees, looks).solid.toArgb())) })
                 }
             })
             put("ties", JsonArray(people.filter { !it.kin }.map { p ->

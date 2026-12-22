@@ -92,51 +92,151 @@ object FamilyLayout {
         return if (whole) map!! else rows(people)
     }
 
-    /** The space between two trees. */
-    const val GAP = 150f
-    /** Room over the trees for their names. */
-    const val LABEL = 34f
+    /** The space between two trees' grounds. */
+    const val GAP = 28f
+    /** Room over a tree's first row for its name: its ground starts this far above the photos. */
+    const val HEAD = 62f
+    /** How much of the empty room under a tree's last row its ground leaves out. */
+    const val FOOT = 44f
+    /** The clear edge round the whole map, and the room over it for a tree's name shown large when the map is far out. */
+    private const val EDGE = 10f
+    private const val EDGE_TOP = 48f
+
+    /** A tree's ground: the part of the map it's drawn on, in dp. */
+    data class Ground(val x0: Float, val y0: Float, val x1: Float, val y1: Float) {
+        val width: Float get() = x1 - x0
+        val height: Float get() = y1 - y0
+        /** The same ground with its top-left at ([x], [y]). */
+        fun at(x: Float, y: Float) = Ground(x, y, x + width, y + height)
+        fun near(o: Ground, gap: Float) = x0 < o.x1 + gap && x1 + gap > o.x0 && y0 < o.y1 + gap && y1 + gap > o.y0
+    }
+
+    fun ground(a: TreeArea) = Ground(a.x0, a.y0 - HEAD, a.x1, a.y1 - FOOT)
+
+    /** The place nearest to where [g] is that lies on none of [others], with the gap between them. */
+    fun clear(g: Ground, others: List<Ground>): Ground {
+        fun free(c: Ground) = others.none { c.near(it, GAP - 0.5f) }
+        if (free(g)) return g
+        var r = 14f
+        while (r < 30000f) {
+            val n = maxOf(8, (r / 12f).toInt())
+            for (i in 0 until n) {
+                val t = i * 2.0 * kotlin.math.PI / n
+                val c = g.at(g.x0 + (kotlin.math.cos(t) * r).toFloat(), g.y0 + (kotlin.math.sin(t) * r).toFloat())
+                if (free(c)) return c
+            }
+            r += 14f
+        }
+        return g
+    }
 
     /**
-     * Every tree on one map: yours first, the others to its right in the order they were started, each laid out on its
-     * own. Someone standing in two trees is at the same height in both, so the line between them runs across.
+     * Every tree's ground packed in lines, in the order given, to a screen [across] times as wide as it's tall:
+     * the top-left each one gets. [sizes] is each tree with its ground's width and height.
      */
-    fun layTrees(people: List<FamilyPerson>): FamilyMap {
+    fun tidy(sizes: List<Pair<String, Pair<Float, Float>>>, across: Float): Map<String, Pair<Float, Float>> {
+        if (sizes.isEmpty()) return emptyMap()
+        class Packed(val at: List<Pair<Float, Float>>, val w: Float, val h: Float)
+        fun shelf(limit: Float): Packed {
+            var x = 0f; var y = 0f; var tall = 0f; var wide = 0f
+            val at = mutableListOf<Pair<Float, Float>>()
+            for ((_, size) in sizes) {
+                if (x > 0f && x + size.first > limit) { x = 0f; y += tall + GAP; tall = 0f }
+                at += x to y
+                x += size.first + GAP
+                tall = maxOf(tall, size.second)
+                wide = maxOf(wide, x - GAP)
+            }
+            return Packed(at, wide, y + tall)
+        }
+        val shape = across.takeIf { it.isFinite() && it > 0.1f } ?: 1f
+        val total = sizes.sumOf { (it.second.first + GAP).toDouble() }.toFloat()
+        var best: Packed? = null
+        var fit = 0f
+        var limit = sizes.maxOf { it.second.first }
+        while (limit <= total + 40f) {
+            val p = shelf(limit)
+            // How large the whole of it shows on that screen.
+            val f = minOf(shape / p.w, 1f / p.h)
+            if (best == null || f > fit * 1.0005f) { best = p; fit = f }
+            limit += 40f
+        }
+        return sizes.mapIndexed { i, (tree, _) -> tree to best!!.at[i] }.toMap()
+    }
+
+    /**
+     * Where every tree's ground stands once [tree] is dropped [dx] and [dy] dp from where it is on [map]: there, or the
+     * nearest place that lies on no other tree. The others stay where they are. Null when it hardly moved.
+     */
+    fun dropped(map: FamilyMap, tree: String, dx: Float, dy: Float): Map<String, Pair<Float, Float>>? {
+        val a = map.areas[tree] ?: return null
+        if (!dx.isFinite() || !dy.isFinite() || kotlin.math.abs(dx) + kotlin.math.abs(dy) < 6f) return null
+        val g = ground(a)
+        val to = clear(g.at(g.x0 + dx, g.y0 + dy), map.areas.filterKeys { it != tree }.values.map { ground(it) })
+        return map.areas.mapValues { (t, area) -> (if (t == tree) to else ground(area)).let { it.x0 to it.y0 } }
+    }
+
+    /** Where every tree's ground stands once [trees], in that order, are packed to a screen [across] times as wide as it's tall. */
+    fun tidied(map: FamilyMap, trees: List<String>, across: Float): Map<String, Pair<Float, Float>> =
+        tidy(trees.mapNotNull { t -> map.areas[t]?.let { a -> ground(a).let { g -> t to (g.width to g.height) } } }, across)
+
+    /**
+     * Every tree on one map, each laid out on its own and standing on its own ground. One the user put somewhere
+     * ([placed]: the top-left of its ground) stands there. The others stand to the right of everything, in the order
+     * they were started, and someone standing in two trees is at the same height in both, so the line between them
+     * runs across. No ground ever lies on another: one that has grown onto its neighbour goes to the nearest clear place.
+     */
+    fun layTrees(people: List<FamilyPerson>, placed: Map<String, Pair<Float, Float>> = emptyMap()): FamilyMap {
         val trees = Family.trees(people)
-        if (trees.size <= 1) return laySafe(people)
+        if (trees.isEmpty()) return laySafe(people)
+        class Part(val tree: String, val people: List<FamilyPerson>, val map: FamilyMap) {
+            var dx = 0f
+            var dy = 0f
+            val top = map.spots.values.minOfOrNull { it.y } ?: TOP
+            fun ground(dx: Float = this.dx, dy: Float = this.dy) = Ground(dx, dy + top - HEAD, dx + map.width, dy + map.height - FOOT)
+        }
+        val parts = trees.map { t -> (if (trees.size == 1) people else people.filter { it.tree == t }).let { Part(t, it, laySafe(it)) } }
+        val done = mutableListOf<Part>()
+        // Where everyone already on the map stands, to bring the next tree level with whoever it shares.
+        val at = mutableMapOf<String, FamilySpot>()
+        fun put(p: Part, dx: Float, dy: Float) {
+            p.dx = dx; p.dy = dy
+            p.map.spots.forEach { (id, s) -> at[id] = FamilySpot(s.x + dx, s.y + dy, s.row) }
+            done += p
+        }
+        for (p in parts) {
+            val (x, y) = placed[p.tree]?.takeIf { it.first.isFinite() && it.second.isFinite() } ?: continue
+            val g = clear(p.ground(x, y + HEAD - p.top), done.map { it.ground() })
+            put(p, g.x0, g.y0 + HEAD - p.top)
+        }
+        for (p in parts) {
+            if (p in done) continue
+            // Level with where the one they're the same as already stands.
+            val dy = p.people.firstNotNullOfOrNull { q -> at[q.sameAs]?.let { a -> p.map.spots[q.id]?.let { b -> a.y - b.y } } }
+                ?: people.firstNotNullOfOrNull { o -> p.people.firstOrNull { it.id == o.sameAs }?.let { q -> at[o.id]?.let { a -> p.map.spots[q.id]?.let { b -> a.y - b.y } } } }
+                ?: (done.firstOrNull()?.let { it.dy + it.top - p.top } ?: 0f)
+            put(p, if (done.isEmpty()) 0f else done.maxOf { it.dx + it.map.width } + GAP, dy)
+        }
+        // Nobody left of the map or above it, and room at the top for the names.
+        val sx = EDGE - parts.minOf { it.ground().x0 }
+        val sy = EDGE_TOP - parts.minOf { it.ground().y0 }
         val spots = mutableMapOf<String, FamilySpot>()
         val couples = mutableListOf<Pair<String, String>>()
         val buses = mutableListOf<FamilyBus>()
         val areas = mutableMapOf<String, TreeArea>()
         val wires = mutableListOf<FamilyWire>()
-        var right = 0f
-        for (t in trees) {
-            val part = people.filter { it.tree == t }
-            val m = laySafe(part)
-            // Level with where the one they're the same as already stands.
-            val dy = part.firstNotNullOfOrNull { p -> spots[p.sameAs]?.let { a -> m.spots[p.id]?.let { b -> a.y - b.y } } }
-                ?: people.firstNotNullOfOrNull { o -> part.firstOrNull { it.id == o.sameAs }?.let { p -> spots[o.id]?.let { a -> m.spots[p.id]?.let { b -> a.y - b.y } } } }
-                ?: 0f
-            val dx = if (right == 0f) 0f else right + GAP - PAD
+        for (p in parts) {
+            val dx = p.dx + sx
+            val dy = p.dy + sy
             val dr = kotlin.math.round(dy / ROW).toInt()
-            m.spots.forEach { (id, s) -> spots[id] = FamilySpot(s.x + dx, s.y + dy, s.row + dr) }
-            couples += m.couples
-            m.buses.forEach { buses += it.moved(dx, dy) }
-            m.wires.forEach { wires += it.moved(dx, dy) }
-            areas[t] = TreeArea(dx, dx + m.width, (m.spots.values.minOfOrNull { it.y } ?: TOP) + dy, dy + m.height)
-            right = dx + m.width
+            p.map.spots.forEach { (id, s) -> spots[id] = FamilySpot(s.x + dx, s.y + dy, s.row + dr) }
+            couples += p.map.couples
+            p.map.buses.forEach { buses += it.moved(dx, dy) }
+            p.map.wires.forEach { wires += it.moved(dx, dy) }
+            areas[p.tree] = TreeArea(dx, dx + p.map.width, p.top + dy, dy + p.map.height)
         }
-        // Nobody above the top, and room there for each tree's name: everything moved down as far as that needs.
-        val lift = (TOP + LABEL - (spots.values.minOfOrNull { it.y } ?: TOP)).coerceAtLeast(0f)
-        if (lift > 0f) {
-            spots.replaceAll { _, s -> s.copy(y = s.y + lift) }
-            buses.replaceAll { it.moved(0f, lift) }
-            wires.replaceAll { it.moved(0f, lift) }
-            areas.replaceAll { _, a -> a.copy(y0 = a.y0 + lift, y1 = a.y1 + lift) }
-        }
-        val height = (spots.values.maxOfOrNull { it.y } ?: 0f) + ROW
         val rows = spots.values.map { it.row }.let { r -> if (r.isEmpty()) 0 else r.max() - r.min() + 1 }
-        return FamilyMap(spots, couples, buses, rows, right, height, areas, wires)
+        return FamilyMap(spots, couples, buses, rows, areas.values.maxOf { it.x1 } + EDGE, areas.values.maxOf { it.y1 } - FOOT + EDGE, areas, wires)
     }
 
     private fun rows(people: List<FamilyPerson>): FamilyMap {

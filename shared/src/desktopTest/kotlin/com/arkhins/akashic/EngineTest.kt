@@ -290,13 +290,13 @@ class EngineTest {
 
         // Her mother's own family as a tree beside hers, with a grandfather in it; then the two made one again.
         fun labels() = api.ask("family").jsonObject["labels"]!!.jsonArray.map { it.jsonObject }
-        assertTrue(labels().isEmpty())
+        assertEquals(listOf(""), labels().map { it.s("tree") })
         val there = api.ask("treeStart", "id" to mother).jsonPrimitive.content
         val grandpa = add("PARENT", there, "ZZ Mohan", "m")
         assertEquals(listOf("", there), labels().map { it.s("tree") })
         assertEquals(8, api.ask("family").jsonObject["nodes"]!!.jsonArray.size)
         api.ask("treeMerge", "tree" to there, "into" to "")
-        assertTrue(labels().isEmpty())
+        assertEquals(listOf(""), labels().map { it.s("tree") })
         val one = api.ask("family").jsonObject["nodes"]!!.jsonArray.map { it.jsonObject }
         assertEquals(setOf(me, father, mother, sister, husband, son, grandpa), one.map { it.s("id") }.toSet())
         assertTrue(one.all { it.s("tree").isEmpty() })
@@ -304,5 +304,46 @@ class EngineTest {
         // Undone: two trees again.
         assertTrue(api.ask("familyUndo").jsonPrimitive.boolean)
         assertEquals(listOf("", there), labels().map { it.s("tree") })
+
+        // A tree given a name and a colour of its own; a blank name is the app's own again.
+        fun grounds() = api.ask("family").jsonObject["grounds"]!!.jsonArray.map { it.jsonObject }.associateBy { it.s("tree") }
+        fun JsonObject.n(k: String) = this[k]!!.jsonPrimitive.double
+        fun label() = labels().first { it.s("tree") == there }
+        val auto = label().s("name")
+        api.ask("treeLook", "tree" to there, "name" to "  ZZ Hill house  ")
+        api.ask("treeLook", "tree" to there, "tint" to "LOGIN")
+        assertEquals("ZZ Hill house", label().s("name"))
+        assertEquals("LOGIN", label().s("tint"))
+        assertEquals(label().s("colour"), grounds().getValue(there).s("colour"))
+        assertTrue(api.ask("family").jsonObject["palette"]!!.jsonArray.any { it.jsonObject.s("tint") == "LOGIN" && it.jsonObject.s("colour") == label().s("colour") })
+        assertTrue("No such colour" in whyNot { api.ask("treeLook", "tree" to there, "tint" to "ZZ") })
+        assertTrue("isn't on the map" in whyNot { api.ask("treeLook", "tree" to "zz-nobody", "name" to "ZZ") })
+        api.ask("treeLook", "tree" to there, "name" to "")
+        assertEquals(auto, label().s("name"))
+        assertEquals("LOGIN", label().s("tint"))
+
+        // Dragged under yours: it stands there, and yours stays. A nudge is no move.
+        val was = grounds()
+        val dx = was.getValue("").n("x") - was.getValue(there).n("x")
+        val dy = was.getValue("").n("y") + was.getValue("").n("h") + 60 - was.getValue(there).n("y")
+        assertTrue(api.ask("treePlace", "tree" to there, "dx" to JsonPrimitive(dx), "dy" to JsonPrimitive(dy)).jsonPrimitive.boolean)
+        val now = grounds()
+        assertEquals(now.getValue("").n("x"), now.getValue(there).n("x"), 0.2)
+        assertEquals(now.getValue("").n("y") + now.getValue("").n("h") + 60, now.getValue(there).n("y"), 0.2)
+        assertEquals(was.getValue("").n("w"), now.getValue("").n("w"), 0.2)
+        assertFalse(api.ask("treePlace", "tree" to there, "dx" to 1, "dy" to 1).jsonPrimitive.boolean)
+        // Dropped onto yours: it lands beside it, never on it.
+        api.ask("treePlace", "tree" to there, "dx" to 20, "dy" to JsonPrimitive(-(now.getValue("").n("h") + 60)))
+        val apart = grounds()
+        val a = apart.getValue(""); val b = apart.getValue(there)
+        assertTrue(a.n("x") + a.n("w") <= b.n("x") || b.n("x") + b.n("w") <= a.n("x") || a.n("y") + a.n("h") <= b.n("y") || b.n("y") + b.n("h") <= a.n("y"))
+        // Tidied to a wide window: side by side again, on one line.
+        api.ask("treeTidy", "across" to 6)
+        val tidy = grounds()
+        assertEquals(tidy.getValue("").n("y"), tidy.getValue(there).n("y"), 0.2)
+        assertTrue(tidy.getValue(there).n("x") >= tidy.getValue("").n("x") + tidy.getValue("").n("w"))
+        // Merged away: its look goes with it the next time the looks are written, and the map still draws.
+        api.ask("treeMerge", "tree" to there, "into" to "")
+        assertEquals(listOf(""), grounds().keys.toList())
     }
 }

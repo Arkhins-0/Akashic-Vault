@@ -648,6 +648,31 @@ class ScreenshotTest {
         sheet("299-icon-sheet-dark", dark, heightDp = 1150) { com.arkhins.akashic.ui.components.IconSheet(dark, "", "ZZ Unknown", null, {}) {} }
     }
 
+    /** Each tree on its own ground: one alone, two as they come, and two with one dragged under the other, renamed and recoloured. */
+    @Test fun renderTreeGrounds() {
+        fun v(dark: DarkMode, trees: Int, moved: Boolean = false) = sampleVault(dark = dark).also { s ->
+            plantFamily(s, "Sam Rivera", "Alex Rivera", "Maria Rivera", "Leo Rivera", "Dan Rivera", "Rosa Rivera", "Nina Rivera", "Eva Rivera", "Mia Rivera")
+            if (trees < 2) return@also
+            val e = com.arkhins.akashic.vault.FamilyEdits
+            var n = 0
+            val newId = { "zzt${++n}" }
+            val (started, copy) = e.startTree(s.vault.family.value, s.vault.family.value.first { it.name == "Maria Rivera" }.id, newId, 9_100)
+            var t = e.add(started, com.arkhins.akashic.vault.FamilyPerson(id = "zzg1", name = "Omar Example", gender = "m"), com.arkhins.akashic.vault.FamilyEdits.How.PARENT, base = copy, newId = newId, now = 9_101)
+            t = e.add(t, com.arkhins.akashic.vault.FamilyPerson(id = "zzg2", name = "Lena Example", gender = "f"), com.arkhins.akashic.vault.FamilyEdits.How.PARENT, base = copy, newId = newId, now = 9_102)
+            t = e.add(t, com.arkhins.akashic.vault.FamilyPerson(id = "zzg3", name = "Tom Example", gender = "m"), com.arkhins.akashic.vault.FamilyEdits.How.SIBLING, base = copy, newId = newId, now = 9_103)
+            s.vault.setFamily(t)
+            if (moved) s.vault.savePrefs(s.vault.prefs.value.copy(trees = listOf(
+                com.arkhins.akashic.vault.TreeLook("", placed = true),
+                com.arkhins.akashic.vault.TreeLook(copy, name = "The Examples", tint = "LOGIN", placed = true, x = 40f, y = 620f),
+            )))
+        }
+        shoot("tree-grounds-one-light", v(DarkMode.LIGHT, 1).also { it.push(Screen.Yggdrasil()) }, heightDp = 1000)
+        shoot("tree-grounds-two-light", v(DarkMode.LIGHT, 2).also { it.push(Screen.Yggdrasil()) }, widthDp = 900, heightDp = 760)
+        shoot("tree-grounds-two-dark", v(DarkMode.DARK, 2).also { it.push(Screen.Yggdrasil()) }, widthDp = 900, heightDp = 760)
+        shoot("tree-grounds-moved-dark", v(DarkMode.DARK, 2, moved = true).also { it.push(Screen.Yggdrasil()) }, heightDp = 1200)
+        shoot("tree-grounds-moved-light", v(DarkMode.LIGHT, 2, moved = true).also { it.push(Screen.Yggdrasil()) }, heightDp = 1200)
+    }
+
     /** The tree with a marriage that ended and one that is on hold, and the page that finds people in it. */
     @Test fun renderTreeApart() {
         fun v(dark: DarkMode) = sampleVault(dark = dark).also { s ->

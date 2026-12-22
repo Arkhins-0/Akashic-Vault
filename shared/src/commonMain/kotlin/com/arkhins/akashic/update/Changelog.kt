@@ -18,6 +18,17 @@ object Changelog {
     private val next = release("Next", "") { "" }
 
     private val releases = listOf(
+        release("1.4.6", "22 Dec 2026") {
+            """
+            Yggdrasil
+            - Each tree stands on its own coloured ground, with its name on a tab at the top, and the trees stand closer together.
+            - Hold a tree's tab and drag to put the whole tree anywhere on the map: under another, beside it, wherever it reads best. It never lands on another tree, and it stays where you put it on every device.
+            - Tap a tree's tab to give it a name and a colour of your own. Your own tree can be named too. An empty name brings the app's own back.
+            - Tidy the trees, under the three dots, packs them to the shape of your screen. It can be undone.
+            - Hold a person to start their family's tree or move their family to another.
+            - Windows: the same grounds and tabs. Click a tab to name and colour a tree, drag it to move the tree, and Tidy is in the top bar.
+            """
+        },
         release("1.4.5", "22 Dec 2026") {
             """
             Photos

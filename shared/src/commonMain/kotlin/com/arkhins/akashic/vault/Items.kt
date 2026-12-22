@@ -392,7 +392,46 @@ data class ApiKeyItem(
     val title: String get() = name.ifBlank { service.ifBlank { kindLabel } }
 }
 
-/** Choices kept inside the vault, so they sync with it. Only ids, never names or values. */
+/**
+ * How one tree looks on Yggdrasil's map: a name and a colour of the user's own, and where they dragged it to.
+ * Whatever is left as it came stays blank, and the app works it out.
+ */
+@Serializable
+data class TreeLook(
+    /** Which tree: "" for yours, else the tree's id. */
+    val tree: String = "",
+    /** The name typed for it; blank for the app's own ("Mother's family"). */
+    val name: String = "",
+    /** The colour picked for it, by its name in the app; blank for the next one in order. */
+    val tint: String = "",
+    /** Put somewhere by hand: [x] and [y] are the top-left of its ground, in dp. */
+    val placed: Boolean = false,
+    val x: Float = 0f,
+    val y: Float = 0f,
+) {
+    /** Nothing of the user's own in it: not worth keeping. */
+    val plain: Boolean get() = name.isBlank() && tint.isBlank() && !placed
+
+    companion object {
+        /** The longest name a tree can be given. */
+        const val NAME_MAX = 40
+
+        /**
+         * The looks as [change] leaves them, given every tree in [trees] with its look (a plain one where it has none).
+         * A tree no longer there, or a look with nothing of the user's own, is dropped.
+         */
+        fun changed(saved: List<TreeLook>, trees: List<String>, change: (Map<String, TreeLook>) -> Map<String, TreeLook>): List<TreeLook> {
+            val now = saved.associateBy { it.tree }
+            return change(trees.associateWith { t -> now[t] ?: TreeLook(t) }).values.filter { it.tree in trees && !it.plain }
+        }
+
+        /** Every tree in [at] put there: the top-left of its ground. */
+        fun put(looks: Map<String, TreeLook>, at: Map<String, Pair<Float, Float>>): Map<String, TreeLook> =
+            looks.mapValues { (t, l) -> at[t]?.let { (x, y) -> l.copy(placed = true, x = x, y = y) } ?: l }
+    }
+}
+
+/** Choices kept inside the vault, so they sync with it: ids, and how the family trees are named, coloured and placed. */
 @Serializable
 data class VaultPrefs(
     /** Checkup findings (by id) the user said are fine. */
@@ -401,6 +440,8 @@ data class VaultPrefs(
     val leaked: List<Leaked> = emptyList(),
     /** When passwords were last checked against leaks; 0 for never. */
     val leaksCheckedAt: Long = 0,
+    /** Each family tree's own name, colour and place on the map. */
+    val trees: List<TreeLook> = emptyList(),
 )
 
 /** A small square picture (PNG, base64) any item can use as its icon. One icon can serve many items. */

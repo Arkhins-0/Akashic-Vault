@@ -11,14 +11,18 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -62,6 +66,8 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -106,6 +112,8 @@ import com.arkhins.akashic.vault.FamilySpot
 import com.arkhins.akashic.vault.PhotoSquare
 import com.arkhins.akashic.vault.Phones
 import com.arkhins.akashic.vault.Relation
+import com.arkhins.akashic.vault.TreeArea
+import com.arkhins.akashic.vault.TreeLook
 import com.arkhins.akashic.vault.Vault
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -275,11 +283,36 @@ private fun rememberTreeWords(state: AppState, people: List<FamilyPerson>, eyes:
 /** Each tree's colour, yours first. */
 private val TREE_TINTS = listOf(Tint.FAMILY, Tint.RECOVERY, Tint.CLOUD, Tint.LOGIN, Tint.CARD, Tint.BANK)
 
+/** A tree's colour: the one picked for it, else the next in the order the trees were started. */
+internal fun treeTintOf(tree: String, trees: List<String>, looks: Map<String, TreeLook>): Tint =
+    looks[tree]?.tint?.let { n -> TREE_PALETTE.firstOrNull { it.name == n } } ?: TREE_TINTS[trees.indexOf(tree).coerceAtLeast(0) % TREE_TINTS.size]
+
 /** The line between someone in one tree and the same person in another: faint in the back until it's needed. */
 private class TreeLink(val a: String, val b: String, val colour: Color, val on: Boolean)
 
-/** A tree's name over its top-left corner, in its colour. */
-private class TreeLabel(val tree: String, val name: String, val tint: Tint, val x: Float, val y: Float)
+/** The colours a tree can be given by hand. */
+internal val TREE_PALETTE = listOf(Tint.FAMILY, Tint.RECOVERY, Tint.CLOUD, Tint.LOGIN, Tint.CARD, Tint.BANK, Tint.KEYSTORE, Tint.ENV, Tint.CODE, Tint.PROJECT, Tint.ID, Tint.PASSCODE)
+
+/** A tree's name on a tab at the top-left of its ground, in its colour. */
+private class TreeLabel(val tree: String, val name: String, val tint: Tint, val x: Float, val y: Float, val area: TreeArea)
+
+/**
+ * A tree picked up by its tab: which one, and how far it has been dragged, in dp. The map shows its ground's outline
+ * there until it's dropped; the tree itself is put there once, on the drop.
+ */
+internal class TreeMover {
+    var tree by mutableStateOf<String?>(null)
+    var dx by mutableFloatStateOf(0f)
+    var dy by mutableFloatStateOf(0f)
+    /** Set by the page each time it's drawn, so a drag in progress always reaches the map as it is now. */
+    var onLift: () -> Unit = {}
+    var onDrop: (tree: String, dx: Float, dy: Float) -> Unit = { _, _, _ -> }
+    var onEnd: () -> Unit = {}
+}
+
+/** How much larger a tree's tab is drawn when the map is far out, so it still reads and can be held: never wider than its ground. */
+private fun tabScale(zoom: Float, room: Float, width: Float): Float =
+    min((1f / zoom.coerceAtLeast(0.05f)).coerceIn(1f, 2.6f), max(1f, room / width.coerceAtLeast(1f)))
 
 /**
  * The whole tree at its own size, in dp. [dim] fades people out of a chosen side; [focus] rings one person in
@@ -291,6 +324,9 @@ private fun FamilyPlan(
     onBond: ((String, String) -> Unit)? = null,
     links: List<TreeLink> = emptyList(), labels: List<TreeLabel> = emptyList(), discs: Map<String, Color> = emptyMap(),
     onLabel: ((String) -> Unit)? = null,
+    /** With it, a tree's tab can be held and dragged. [zoom] is how large the map is drawn now. */
+    mover: TreeMover? = null, zoom: () -> Float = { 1f },
+    onHold: ((FamilyPerson) -> Unit)? = null,
     beside: Map<String, List<FamilyPerson>> = emptyMap(), dots: Set<String> = emptySet(), onBeside: ((String) -> Unit)? = null,
     onTap: (FamilyPerson) -> Unit,
 ) {
@@ -301,11 +337,21 @@ private fun FamilyPlan(
     val me = words.index.people.firstOrNull { it.me }?.id
     // A clear line between trees flows, so the eye follows it from one to the other.
     val phase = if (links.any { it.on }) rememberInfiniteTransition().animateFloat(0f, 13f, infiniteRepeatable(tween(1000, easing = LinearEasing))).value else 0f
+    // Each tree's ground: a soft field of its colour behind it, so two trees read apart wherever they stand.
+    val grounds = labels.map { FamilyLayout.ground(it.area) to it.tint.color }
+    val haptics = LocalHapticFeedback.current
     Box(Modifier.requiredSize(map.width.dp, map.height.dp)) {
         Canvas(Modifier.matchParentSize()) {
             val d = density
             val cell = FamilyLayout.CELL
             val photo = FamilyLayout.PHOTO
+            grounds.forEach { (g, colour) ->
+                val at = Offset(g.x0 * d, g.y0 * d)
+                val size = Size(g.width * d, g.height * d)
+                val round = CornerRadius(26.dp.toPx())
+                drawRoundRect(colour.copy(alpha = 0.075f), at, size, round)
+                drawRoundRect(colour.copy(alpha = 0.38f), at, size, round, style = Stroke(1.5.dp.toPx()))
+            }
             // Straight across, behind the pictures, sagging a little so it never lies on a couple's line.
             links.forEachIndexed { i, l ->
                 val sa = map.spots[l.a] ?: return@forEachIndexed
@@ -313,7 +359,13 @@ private fun FamilyPlan(
                 val ax = sa.x + cell / 2; val ay = sa.y + photo / 2; val bx = sb.x + cell / 2; val by = sb.y + photo / 2
                 val third = (bx - ax) / 3
                 val sag = 60f + 22f * (i % 3)
-                val way = Path().apply { moveTo(ax * d, ay * d); cubicTo((ax + third) * d, (ay + sag) * d, (bx - third) * d, (by + sag) * d, bx * d, by * d) }
+                val fall = by - ay
+                val way = Path().apply {
+                    moveTo(ax * d, ay * d)
+                    // Level with each other, it sags between them; one well above the other, it runs down in one sweep.
+                    if (abs(fall) < FamilyLayout.ROW / 2) cubicTo((ax + third) * d, (ay + sag) * d, (bx - third) * d, (by + sag) * d, bx * d, by * d)
+                    else cubicTo((ax + third / 2) * d, (ay + fall / 2) * d, (bx - third / 2) * d, (by - fall / 2) * d, bx * d, by * d)
+                }
                 val dash = floatArrayOf(7.dp.toPx(), 6.dp.toPx())
                 drawPath(way, l.colour.copy(alpha = if (l.on) 1f else 0.22f),
                     style = Stroke((if (l.on) 2.8f else 2f).dp.toPx(), cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(dash, if (l.on) -phase.dp.toPx() else 0f)))
@@ -419,22 +471,59 @@ private fun FamilyPlan(
             BondBadge(m, Modifier.offset((w.mark.first - 11).dp, (w.mark.second - 11).dp).graphicsLayer { alpha = fade }, onBond?.let { open -> { open(w.a, w.b) } })
         }
         labels.forEach { l ->
-            val tap = onLabel?.takeIf { l.tree.isNotEmpty() }
+            val room = l.area.x1 - l.area.x0 - 2 * FamilyLayout.PAD
             Row(
-                Modifier.offset(l.x.dp, l.y.dp).clip(CircleShape).background(l.tint.soft)
-                    .then(if (tap != null) Modifier.clickable { tap(l.tree) } else Modifier)
-                    .padding(start = 8.dp, end = if (tap != null) 6.dp else 10.dp, top = 4.dp, bottom = 4.dp),
+                Modifier.offset(l.x.dp, l.y.dp).widthIn(max = room.dp)
+                    // Far out, the tab is drawn larger from its foot, so its name still reads and it can still be held.
+                    .graphicsLayer { val k = tabScale(zoom(), room * density, size.width); scaleX = k; scaleY = k; transformOrigin = TransformOrigin(0f, 1f) }
+                    .clip(RoundedCornerShape(10.dp)).background(l.tint.soft)
+                    .pointerInput(l.tree, mover) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val held = if (mover != null) awaitLongPressOrCancellation(down.id) else null
+                            if (held == null) {
+                                // Let go where it was pressed: a tap opens the tree's sheet. With no drag to wait for, the up is waited for here.
+                                var up = mover != null && currentEvent.changes.all { it.changedToUpIgnoreConsumed() }
+                                if (mover == null) {
+                                    var gone = false
+                                    while (!up && !gone) {
+                                        val e = awaitPointerEvent()
+                                        if (e.changes.any { it.isConsumed }) gone = true else if (e.changes.all { it.changedToUpIgnoreConsumed() }) up = true
+                                    }
+                                }
+                                if (up) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onLabel?.invoke(l.tree) }
+                                return@awaitEachGesture
+                            }
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            mover!!.dx = 0f; mover.dy = 0f; mover.tree = l.tree
+                            mover.onLift()
+                            val k = tabScale(zoom(), room * density, size.width.toFloat())
+                            val dropped = drag(held.id) { c ->
+                                val by = c.positionChange()
+                                mover.dx += by.x * k / density
+                                mover.dy += by.y * k / density
+                                c.consume()
+                            }
+                            val t = mover.tree
+                            mover.tree = null
+                            mover.onEnd()
+                            if (dropped && t != null) mover.onDrop(t, mover.dx, mover.dy)
+                        }
+                    }
+                    .padding(start = if (mover != null) 3.dp else 9.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(l.tint.color))
-                Text(l.name, color = l.tint.ink, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
-                if (tap != null) Icon(Icons.Rounded.ExpandMore, null, Modifier.padding(start = 2.dp).size(16.dp), tint = l.tint.ink)
+                if (mover != null) Icon(Icons.Rounded.DragIndicator, null, Modifier.size(17.dp), tint = l.tint.ink.copy(alpha = 0.7f))
+                else Box(Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(l.tint.color))
+                Text(l.name, color = l.tint.ink, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (mover != null) 2.dp else 6.dp))
             }
         }
+        if (mover != null) TreeGhost(mover, labels)
         map.spots.forEach { (id, s) ->
             val p = words.index.byId[id] ?: return@forEach
             val above = orderTag(p)?.takeIf { p.parents.any { it in map.spots } } ?: Family.marriageTag(words.index, p) ?: orderTag(p)
-            PersonNode(p, s, words.of(p), Family.tag(p, today), above, ring = when (id) { focus -> Color(0xFFF59E0B); me -> green; else -> null }, mine = id in line, fade = dim(id), other = discs[id]) { onTap(p) }
+            PersonNode(p, s, words.of(p), Family.tag(p, today), above, ring = when (id) { focus -> Color(0xFFF59E0B); me -> green; else -> null }, mine = id in line, fade = dim(id), other = discs[id], onHold = onHold?.let { hold -> { hold(p) } }) { onTap(p) }
             // A tag picked at the top: a small rose dot on everyone who has it.
             if (id in dots) Box(
                 Modifier.offset((s.x + (FamilyLayout.CELL + FamilyLayout.PHOTO) / 2 - 12).dp, (s.y + FamilyLayout.PHOTO - 14).dp).size(14.dp).clip(CircleShape)
@@ -445,8 +534,21 @@ private fun FamilyPlan(
     }
 }
 
+/** A tree being moved: its ground's outline under the finger. Drawn on its own, so the people on the map aren't drawn again as it moves. */
 @Composable
-private fun PersonNode(p: FamilyPerson, s: FamilySpot, relation: String, tag: String, above: String?, ring: Color?, mine: Boolean, fade: Float, other: Color? = null, onTap: () -> Unit) {
+private fun TreeGhost(mover: TreeMover, labels: List<TreeLabel>) {
+    val l = mover.tree?.let { t -> labels.firstOrNull { it.tree == t } } ?: return
+    val g = FamilyLayout.ground(l.area)
+    Box(
+        Modifier.offset(g.x0.dp, g.y0.dp).size(g.width.dp, g.height.dp)
+            .graphicsLayer { translationX = mover.dx * density; translationY = mover.dy * density }
+            .clip(RoundedCornerShape(26.dp)).background(l.tint.color.copy(alpha = 0.22f)).border(2.5.dp, l.tint.color, RoundedCornerShape(26.dp)),
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PersonNode(p: FamilyPerson, s: FamilySpot, relation: String, tag: String, above: String?, ring: Color?, mine: Boolean, fade: Float, other: Color? = null, onHold: (() -> Unit)? = null, onTap: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val look = tagLook()
     // A faded person is drawn into a layer of their own, and a layer cuts off what's drawn outside it: the tag and the
@@ -454,7 +556,7 @@ private fun PersonNode(p: FamilyPerson, s: FamilySpot, relation: String, tag: St
     val margin = 24f
     Box(Modifier.offset((s.x - margin).dp, (s.y - margin).dp).graphicsLayer { alpha = fade }.padding(margin.dp).width(FamilyLayout.CELL.dp)) {
         Column(
-            Modifier.fillMaxWidth().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onTap() },
+            Modifier.fillMaxWidth().combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onLongClick = onHold) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onTap() },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             FamilyFace(p, FamilyLayout.PHOTO.dp, tag, ring, p.contactId.isNotBlank())
@@ -535,6 +637,8 @@ internal class Viewport {
     var cam by mutableStateOf(TreeCam(0f, 0f, 1f))
     /** Placed by the page once; a page coming back keeps where it was. */
     var placed = false
+    /** A tree is being dragged by its tab: the map itself stays where it is. */
+    var held = false
     companion object {
         val Keep = androidx.compose.runtime.saveable.Saver<Viewport, ArrayList<Float>>(
             save = { arrayListOf(it.cam.x, it.cam.y, it.cam.k, if (it.placed) 1f else 0f) },
@@ -556,6 +660,14 @@ internal class Viewport {
     }
 }
 
+/** What the map does when the tree next changes under it. */
+private class MapAfter {
+    /** A tree to keep exactly where it is on the screen. */
+    var still: String? = null
+    /** Show the whole of it. */
+    var all = false
+}
+
 /** A box the map can be pinched, dragged and double-tapped in; taps still reach the people on it. */
 @Composable
 private fun PanZoom(view: Viewport, modifier: Modifier, content: @Composable () -> Unit) {
@@ -569,6 +681,7 @@ private fun PanZoom(view: Viewport, modifier: Modifier, content: @Composable () 
                     var stretch = 1f
                     do {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (view.held) continue
                         val zoom = event.calculateZoom()
                         val pan = event.calculatePan()
                         if (!moving) {
@@ -633,7 +746,11 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
     val kinSeen = remember(seen) { seen.filter { it.kin } }
     val ties = remember(people) { people.filter { !it.kin } }
     val words = rememberTreeWords(state, kinSeen, eyes?.id)
-    val map = remember(kinSeen) { FamilyLayout.layTrees(kinSeen) }
+    // Each tree's own name, colour and place, kept in the vault so every device shows the same.
+    val prefs by state.vault.prefs.collectAsState()
+    val looks = remember(prefs.trees) { prefs.trees.associateBy { it.tree } }
+    val placedAt = remember(prefs.trees) { prefs.trees.filter { it.placed }.associate { it.tree to (it.x to it.y) } }
+    val map = remember(kinSeen, placedAt) { FamilyLayout.layTrees(kinSeen, placedAt) }
     val line = remember(words.index) { Family.myLine(words.index) }
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -696,14 +813,23 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
     val settings by state.settings.state.collectAsState()
     val trees = remember(people) { Family.trees(people) }
     val byId = remember(people) { people.associateBy { it.id } }
-    fun treeTint(t: String): Tint = TREE_TINTS[trees.indexOf(t).coerceAtLeast(0) % TREE_TINTS.size]
-    fun treeName(t: String): String {
+    fun treeTint(t: String): Tint = treeTintOf(t, trees, looks)
+    /** The name the app gives a tree: what its first person is to you, or their name. */
+    fun treeAuto(t: String): String {
         if (t.isEmpty()) return "Your family"
         val root = byId[t] ?: return "Another family"
         val r = words.rels[t]
         val word = (if (settings.familyWords == "ta") r?.ta else r?.en)?.takeIf { it.isNotBlank() && r?.steps?.isNotEmpty() == true }
         return (word ?: root.shown) + "'s family"
     }
+    fun treeName(t: String): String = looks[t]?.name?.takeIf { it.isNotBlank() } ?: treeAuto(t)
+    /** Writes the trees' looks as [change] leaves them; a tree no longer there, or one with nothing of its own, is dropped. */
+    fun saveLooks(change: (Map<String, TreeLook>) -> Map<String, TreeLook>) {
+        state.vault.savePrefs(prefs.copy(trees = TreeLook.changed(prefs.trees, trees, change)))
+    }
+    // What the map does when it next changes: hold one tree still on the screen, or show all of it.
+    val after = remember { MapAfter() }
+    val mover = remember { TreeMover() }
     val twin = remember(open, people) { open?.let { o -> byId[o]?.let { Family.twinOf(byId, it) } } }
     val links = remember(people, lit, open, trees) {
         if (trees.size < 2) emptyList() else people.filter { it.sameAs.isNotEmpty() && it.sameAs in byId }.map { c ->
@@ -715,9 +841,9 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
     }
     val green = Tint.CONTACT.color
     val linkLines = links.map { l -> TreeLink(l.a, l.b, if (l.on && l.a in lit && l.b in lit && open != l.a && open != l.b) green else treeTint(byId[l.b]?.tree.orEmpty()).color, l.on) }
-    val labels = if (trees.size < 2) emptyList() else trees.mapNotNull { t ->
+    val labels = trees.mapNotNull { t ->
         val a = map.areas[t] ?: return@mapNotNull null
-        TreeLabel(t, treeName(t), treeTint(t), a.x0 + FamilyLayout.PAD, a.y0 - FamilyLayout.TAG - 34)
+        TreeLabel(t, treeName(t), treeTint(t), a.x0 + FamilyLayout.PAD, a.y0 - FamilyLayout.TAG - 34, a)
     }
     val discColours = TREE_TINTS.associateWith { it.color }
     val discs = if (trees.size < 2) emptyMap() else people.mapNotNull { p -> Family.twinOf(byId, p)?.let { o -> p.id to discColours.getValue(treeTint(o.tree)) } }.toMap()
@@ -756,12 +882,26 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             if (k < 0.62f) return null
             return TreeCam((vw - map.width * k * d) / 2, top + ((vh - top - foot) - map.height * k * d).coerceAtLeast(0f) * 0.3f, k)
         }
+        /** All of it in view, as small as it has to be. */
+        fun everything(): TreeCam {
+            val k = view.clampK(min((vw - 20 * d) / (map.width * d), (vh - top - foot) / (map.height * d)))
+            return TreeCam((vw - map.width * k * d) / 2, top, k)
+        }
         var seen by remember { mutableStateOf<FamilyMap?>(null) }
         LaunchedEffect(vw, vh, map) {
             val was = seen
             seen = map
+            val still = after.still
+            val showAll = after.all
+            after.still = null; after.all = false
             // Back from a person's page: the map stays where it was left.
             if (was == null) { if (!view.placed) view.cam = (if (open == null) whole() else null) ?: centreOn(open ?: me?.id); view.placed = true }
+            else if (was !== map && showAll) view.glide(everything())
+            else if (was !== map && still != null && was.areas[still] != null && map.areas[still] != null) {
+                // A tree was dropped somewhere: the others stay under the finger's eye, exactly where they were.
+                val a = was.areas.getValue(still); val b = map.areas.getValue(still)
+                view.cam = view.cam.copy(x = view.cam.x + (a.x0 - b.x0) * view.cam.k * d, y = view.cam.y + (a.y0 - b.y0) * view.cam.k * d)
+            }
             else if (was !== map) {
                 // The tree changed: keep all of it in view while it fits, else hold the picked person where they were.
                 val fit = whole()
@@ -794,6 +934,15 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             val k = view.clampK(min((vw - 20 * d) / ((x1 - x0) * d), (floor - top - 10 * d) / ((y1 - y0) * d)).coerceAtMost(1f))
             view.glide(TreeCam(vw / 2 - (x0 + x1) / 2 * k * d, top + (floor - top) / 2 - (y0 + y1) / 2 * k * d, k))
         }
+        // A tree dropped where the finger left it, or the nearest place there that lies on no other tree. From then on
+        // every tree stands where it is now: the first one moved by hand fixes them all.
+        mover.onLift = { view.held = true }
+        mover.onEnd = { view.held = false }
+        mover.onDrop = drop@{ t, dx, dy ->
+            val at = FamilyLayout.dropped(map, t, dx, dy) ?: return@drop
+            after.still = trees.firstOrNull { it != t && it in map.areas }
+            saveLooks { now -> TreeLook.put(now, at) }
+        }
         if (!finding) {
         // The map fades out under the header, so nobody on it shows through the title and the chips.
         val fadeTo = top - 14 * d
@@ -806,6 +955,13 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             )
         }) {
             FamilyPlan(map, words, lit, focus = open, dim = shown, onBond = { a, b -> bond = a to b }, links = linkLines, labels = labels, discs = discs, onLabel = { treeOpen = it },
+                // One tree alone has nowhere to go.
+                mover = mover.takeIf { trees.size > 1 }, zoom = { view.cam.k },
+                // Held: their family's way to a tree of its own, when they have family here that could go.
+                onHold = if (eyes != null) null else ({ p ->
+                    val first = if (p.sameAs.isNotEmpty()) byId[p.sameAs] ?: p else p
+                    if (p.known && p.name.isNotBlank() && FamilyEdits.sideOf(saved, first.id).let { it.goes.isNotEmpty() || it.tied.isNotEmpty() || it.own.isNotEmpty() }) moving = first.id
+                }),
                 beside = beside, dots = dots, onBeside = { besideOf = it }) { p -> show(p.id) }
         }
 
@@ -878,8 +1034,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             onMove = { view.cam = it },
         ) {
             // Everyone: the whole tree, as small as it has to be.
-            val kAll = view.clampK(min((vw - 20 * d) / (map.width * d), (vh - top - foot) / (map.height * d)))
-            view.glide(TreeCam((vw - map.width * kAll * d) / 2, top, kAll))
+            view.glide(everything())
         }
         } else FamilyFindPage(
             state, people.filter { it.sameAs.isEmpty() && it.kin }, words, found, onClose = { finding = false },
@@ -957,7 +1112,17 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             people.firstOrNull { it.id == id }?.let { base -> AddRelativeSheet(state, base, words.of(base)) { adding = null } } ?: run { adding = null }
         }
         if (sharing) ShareTreeSheet(state, people, words) { sharing = false }
-        if (more) TreeMoreSheet(state, onDismiss = { more = false }, onCircles = { circles = true }, onShare = { sharing = true })
+        if (more) TreeMoreSheet(
+            state, onDismiss = { more = false }, onCircles = { circles = true }, onShare = { sharing = true },
+            // The trees packed to the shape of this screen, each kept whole.
+            onTidy = if (trees.size < 2) null else ({
+                val before = prefs
+                val at = FamilyLayout.tidied(map, trees, vw / (vh - top - foot).coerceAtLeast(1f))
+                after.all = true
+                saveLooks { now -> TreeLook.put(now, at) }
+                state.sayUndo("Trees tidied") { state.vault.savePrefs(before); "Back where they were" }
+            }),
+        )
         if (checking) CheckupSheet(state, onDismiss = { checking = false }) { id ->
             checking = false
             val p = byId[id]
@@ -977,6 +1142,9 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
         treeOpen?.let { t ->
             TreeSheet(
                 state, saved, t, treeName(t), treeTint(t), others = trees.filter { it != t }.map { Triple(it, treeName(it), treeTint(it)) },
+                typed = looks[t]?.name.orEmpty(), auto = treeAuto(t),
+                onName = { name -> saveLooks { now -> now + (t to (now[t] ?: TreeLook(t)).copy(name = name)) } },
+                onTint = { tint -> saveLooks { now -> now + (t to (now[t] ?: TreeLook(t)).copy(tint = tint.name)) } },
                 onDismiss = { treeOpen = null },
             ) { treeOpen = null; open = null }
         }
@@ -1688,10 +1856,14 @@ private fun LinksSheet(state: AppState, people: List<FamilyPerson>, p: FamilyPer
     }
 }
 
-/** A tree beside yours, from its label: merge it into another, unlink it from yours, or take it out whole. */
+/**
+ * A tree, from its tab: its name and colour, and for one beside yours, merging it into another, unlinking it from
+ * yours, or taking it out whole. [typed] is the name given by hand, [auto] the one the app gives.
+ */
 @Composable
 private fun TreeSheet(
     state: AppState, saved: List<FamilyPerson>, tree: String, name: String, tint: Tint, others: List<Triple<String, String, Tint>>,
+    typed: String, auto: String, onName: (String) -> Unit, onTint: (Tint) -> Unit,
     onDismiss: () -> Unit, onGone: () -> Unit,
 ) {
     val inIt = remember(saved, tree) { saved.filter { it.tree == tree } }
@@ -1716,7 +1888,29 @@ private fun TreeSheet(
         }
         return
     }
+    // The name is kept when typing is done, or when the sheet goes, never letter by letter.
+    var text by remember { mutableStateOf(typed) }
+    val keep = rememberUpdatedState(onName)
+    val was = rememberUpdatedState(typed)
+    fun keepName() { text.trim().take(TreeLook.NAME_MAX).let { if (it != was.value) keep.value(it) } }
+    DisposableEffect(tree) { onDispose { keepName() } }
     KitSheet(name, tint, Icons.Rounded.AccountTree, onDismiss, subtitle = if (count == 1) "1 person" else "$count people") { close ->
+        FormField(Icons.Rounded.Edit, tint, "Name", text, { text = it.take(TreeLook.NAME_MAX) }, placeholder = auto, capitalize = true, imeAction = ImeAction.Done, onDone = { keepName() })
+        PanelLabel("Colour")
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val haptics = LocalHapticFeedback.current
+            TREE_PALETTE.forEach { t ->
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(t.color)
+                        .then(if (t == tint) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(12.dp)) else Modifier)
+                        .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onTint(t) },
+                    contentAlignment = Alignment.Center,
+                ) { if (t == tint) Icon(Icons.Rounded.Check, "Picked", Modifier.size(20.dp), tint = Color.White) }
+            }
+        }
+        // Your own tree has only its looks: the others join it from their own sheets.
+        if (tree.isEmpty()) { Spacer(Modifier.height(12.dp)); return@KitSheet }
+        PanelLabel("This tree")
         // One row for each other tree: this one joins it, and whoever stands in both is one person again.
         into.forEach { (other, otherName, otherTint) ->
             val both = remember(saved, tree, other) { FamilyEdits.inBoth(saved, tree, other).size }

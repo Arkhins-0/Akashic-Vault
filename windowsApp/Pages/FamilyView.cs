@@ -34,7 +34,10 @@ public sealed class FamilyView : View
     private readonly Grid _side = new();
     private readonly Border _sidePane;
     private readonly TextBlock _count;
-    private readonly Button _undo;
+    private readonly Button _undo, _tidy;
+    // Each tree's ground on the map, and the tree whose tab is pressed: dragged from there, its ground follows the pointer.
+    private readonly Dictionary<string, Border> _grounds = [];
+    private string? _lift;
     private readonly Dictionary<string, Border> _rings = [];
     private readonly Dictionary<string, (long Stamp, JsonObject Face)> _photos = [];
     private JsonObject _map = new();
@@ -54,6 +57,8 @@ public sealed class FamilyView : View
 
         _undo = Kit.IconBtn(Kit.G.Undo, "Undo the last change", () => _ = Undo());
         _undo.Visibility = Visibility.Collapsed;
+        _tidy = Kit.IconBtn("\uF0E2", "Tidy the trees", () => _ = Tidy());
+        _tidy.Visibility = Visibility.Collapsed;
         _tools =
         [
             Kit.IconBtn(Kit.G.ZoomOut, "Smaller", () => ZoomAt(Middle(), 1 / 1.25)),
@@ -62,7 +67,7 @@ public sealed class FamilyView : View
             Kit.IconBtn(Kit.G.Target, "Back to me", () => Centre(_map["me"]?.GetValue<string>() ?? "", 1)),
             Kit.Btn("New tree", Kit.G.Add, false, () => Add("ALONE", null, true)),
         ];
-        var (pane, inside, count) = Pane("Yggdrasil", "", [_undo, .. _tools]);
+        var (pane, inside, count) = Pane("Yggdrasil", "", [_undo, _tidy, .. _tools]);
         _count = count;
         SetRow(_host, 1);
         inside.Children.Add(_host);
@@ -92,7 +97,7 @@ public sealed class FamilyView : View
         _host.AddHandler(PointerPressedEvent, new PointerEventHandler(Pressed), true);
         _host.AddHandler(PointerMovedEvent, new PointerEventHandler(Moved), true);
         _host.AddHandler(PointerReleasedEvent, new PointerEventHandler(Released), true);
-        _host.PointerCaptureLost += (_, _) => { _pressed = false; _dragging = false; };
+        _host.PointerCaptureLost += (_, _) => { _pressed = false; _dragging = false; Settle(); };
         _host.PointerWheelChanged += (_, e) =>
         {
             var p = e.GetCurrentPoint(_host);
@@ -124,6 +129,13 @@ public sealed class FamilyView : View
             if (Math.Abs(dx) + Math.Abs(dy) < 6) return;
             _dragging = true;
             _host.CapturePointer(e.Pointer);
+            if (_lift != null && _grounds.TryGetValue(_lift, out var lifted)) lifted.BorderThickness = new Thickness(2.5);
+        }
+        // A tree held by its tab: its ground goes with the pointer, and the map stays.
+        if (_lift != null && _grounds.TryGetValue(_lift, out var ground))
+        {
+            ground.RenderTransform = new TranslateTransform { X = dx / _move.ScaleX, Y = dy / _move.ScaleX };
+            return;
         }
         _move.TranslateX = _from.X + dx;
         _move.TranslateY = _from.Y + dy;
@@ -132,9 +144,21 @@ public sealed class FamilyView : View
 
     private void Released(object s, PointerRoutedEventArgs e)
     {
+        var lift = _lift;
+        var dropped = _dragging && lift != null;
+        var at = e.GetCurrentPoint(_host).Position;
         if (_dragging) _host.ReleasePointerCapture(e.Pointer);
         _pressed = false;
         _dragging = false;
+        _lift = null;
+        if (dropped) _ = PlaceTree(lift!, (at.X - _down.X) / _move.ScaleX, (at.Y - _down.Y) / _move.ScaleX);
+    }
+
+    /// <summary>A drag that was cut short: the tree's ground goes back where it stands.</summary>
+    private void Settle()
+    {
+        if (_lift != null && _grounds.TryGetValue(_lift, out var g)) { g.RenderTransform = null; g.BorderThickness = new Thickness(1.5); }
+        _lift = null;
     }
 
     private Point Middle() => new(_host.ActualWidth / 2, _host.ActualHeight / 2);
@@ -206,6 +230,9 @@ public sealed class FamilyView : View
         _host.Children.Clear();
         _canvas.Children.Clear();
         _rings.Clear();
+        _grounds.Clear();
+        _lift = null;
+        _tidy.Visibility = ((_map["labels"] as JsonArray)?.Count ?? 0) > 1 ? Visibility.Visible : Visibility.Collapsed;
         _nodes = (_map["nodes"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
         var none = _map["empty"]?.GetValue<bool>() != false;
         // Nothing to zoom, fit or go back to until someone is in the tree.
@@ -226,6 +253,20 @@ public sealed class FamilyView : View
         _count.Text = people == 1 ? "1 person" : $"{people} people";
         _canvas.Width = W0;
         _canvas.Height = H0;
+        // Each tree's ground: a soft field of its colour behind it, so two trees read apart wherever they stand.
+        foreach (var g in (_map["grounds"] as JsonArray)?.OfType<JsonObject>() ?? [])
+        {
+            var colour = Kit.C(g["colour"]?.GetValue<string>() ?? "#B45309");
+            var ground = new Border
+            {
+                Width = g["w"]!.GetValue<double>(), Height = g["h"]!.GetValue<double>(), CornerRadius = new CornerRadius(26),
+                Background = Kit.B(colour, 0.075), BorderBrush = Kit.B(colour, 0.4), BorderThickness = new Thickness(1.5), IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(ground, g["x"]!.GetValue<double>());
+            Canvas.SetTop(ground, g["y"]!.GetValue<double>());
+            _canvas.Children.Add(ground);
+            _grounds[g["tree"]?.GetValue<string>() ?? ""] = ground;
+        }
 
         var line = Kit.B(Kit.Muted.Color, 0.5);
         var accent = new SolidColorBrush(Kit.Accent);
@@ -257,32 +298,39 @@ public sealed class FamilyView : View
             Canvas.SetTop(mark, m["y"]!.GetValue<double>() - 9);
             _canvas.Children.Add(mark);
         }
+        // Each tree's name on a tab at the top of its ground, in its colour: a click names and colours it, and with
+        // more than one tree a drag from it moves the whole tree.
         var labels = (_map["labels"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
         foreach (var l in labels)
         {
             var tree = l["tree"]?.GetValue<string>() ?? "";
             var name = l["name"]?.GetValue<string>() ?? "";
-            var t = Kit.T(name, 13, Kit.Bold, Kit.Muted);
-            // Your own tree only has a name; a tree beside it opens what can be done with it.
-            FrameworkElement shown = t;
-            if (tree.Length > 0)
+            var colour = Kit.C(l["colour"]?.GetValue<string>() ?? "#B45309");
+            var ink = Kit.B(Kit.Dark ? Windows.UI.Color.FromArgb(255, (byte)(colour.R + (255 - colour.R) * 0.5), (byte)(colour.G + (255 - colour.G) * 0.5), (byte)(colour.B + (255 - colour.B) * 0.5)) : colour);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            if (labels.Count > 1)
             {
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-                row.Children.Add(t);
-                row.Children.Add(Kit.Icon("\uE70D", 9, Kit.Muted));
-                var b = new Button
+                // The grip: six dots, the sign of something that can be dragged.
+                var grip = new Canvas { Width = 7, Height = 12, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.75 };
+                for (var i = 0; i < 6; i++)
                 {
-                    Content = row, Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(-8, -4, 0, 0), CornerRadius = new CornerRadius(8),
-                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
-                };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
-                var others = labels.Where(o => o != l).Select(o => (Tree: o["tree"]?.GetValue<string>() ?? "", Name: o["name"]?.GetValue<string>() ?? "")).ToList();
-                b.Click += (_, _) => TreeSheet(tree, name, others);
-                shown = b;
+                    var dot = new Shape.Ellipse { Width = 2.5, Height = 2.5, Fill = ink };
+                    Canvas.SetLeft(dot, i % 2 * 4.5);
+                    Canvas.SetTop(dot, i / 2 * 4.5);
+                    grip.Children.Add(dot);
+                }
+                row.Children.Add(grip);
             }
-            Canvas.SetLeft(shown, l["x"]!.GetValue<double>());
-            Canvas.SetTop(shown, l["y"]!.GetValue<double>());
-            _canvas.Children.Add(shown);
+            row.Children.Add(Kit.T(name, 13, Kit.Heavy, ink));
+            var b = new Button { Content = row, Padding = new Thickness(9, 4, 11, 5), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(0) };
+            Fill(b, Kit.B(colour, Kit.Dark ? 0.3 : 0.16));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+            var others = labels.Where(o => o != l).Select(o => (Tree: o["tree"]?.GetValue<string>() ?? "", Name: o["name"]?.GetValue<string>() ?? "")).ToList();
+            b.Click += (_, _) => TreeSheet(l, others);
+            if (labels.Count > 1) b.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => _lift = tree), true);
+            Canvas.SetLeft(b, l["x"]!.GetValue<double>());
+            Canvas.SetTop(b, l["y"]!.GetValue<double>());
+            _canvas.Children.Add(b);
         }
         foreach (var n in _nodes) _canvas.Children.Add(Node(n));
         _host.Children.Add(_canvas);
@@ -648,13 +696,92 @@ public sealed class FamilyView : View
         _ = W.Recount();
     }
 
-    /// <summary>A tree beside yours, from its name on the map: merged into another, so the two are one.</summary>
-    private void TreeSheet(string tree, string name, List<(string Tree, string Name)> others) => W.Sheet(close =>
+    /// <summary>A button that keeps its own colour under the pointer and when pressed.</summary>
+    private static void Fill(Button b, Brush brush)
     {
-        var s = new StackPanel { Padding = new Thickness(22), Spacing = 10 };
-        s.Children.Add(Sheets.Head(name, "family", Kit.G.Tree, close));
+        b.Background = brush;
+        foreach (var k in new[] { "ButtonBackground", "ButtonBackgroundPointerOver", "ButtonBackgroundPressed" }) b.Resources[k] = brush;
+    }
+
+    private (double X, double Y)? GroundAt(string tree)
+    {
+        var g = (_map["grounds"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(x => (x["tree"]?.GetValue<string>() ?? "") == tree);
+        return g == null ? null : (g["x"]!.GetValue<double>(), g["y"]!.GetValue<double>());
+    }
+
+    /// <summary>A tree dropped somewhere else on the map: it stands there from now on, and the others stay under the eye where they were.</summary>
+    private async Task PlaceTree(string tree, double dx, double dy)
+    {
+        var still = (_map["grounds"] as JsonArray)?.OfType<JsonObject>().Select(x => x["tree"]?.GetValue<string>() ?? "").FirstOrDefault(t => t != tree);
+        var was = still == null ? null : GroundAt(still);
+        try { await Ask("treePlace", new { tree, dx, dy }); }
+        catch (EngineException e) { W.Say(e.Message); }
+        await Load();
+        var now = still == null ? null : GroundAt(still);
+        if (was is { } a && now is { } b)
+        {
+            _move.TranslateX += (a.X - b.X) * _move.ScaleX;
+            _move.TranslateY += (a.Y - b.Y) * _move.ScaleY;
+            Mini();
+        }
+    }
+
+    /// <summary>Every tree packed to the shape of the window, then all of it shown.</summary>
+    private async Task Tidy()
+    {
+        try { await Ask("treeTidy", new { across = _host.ActualWidth / Math.Max(1, _host.ActualHeight) }); }
+        catch (EngineException e) { W.Say(e.Message); return; }
+        await Load();
+        Fit();
+    }
+
+    /// <summary>A tree, from its tab on the map: its name and colour, and merging it into another.</summary>
+    private void TreeSheet(JsonObject label, List<(string Tree, string Name)> others) => W.Sheet(close =>
+    {
+        var tree = label["tree"]?.GetValue<string>() ?? "";
+        var typed = label["typed"]?.GetValue<string>() ?? "";
+        var picked = label["tint"]?.GetValue<string>() ?? "";
+        var s = new StackPanel { Padding = new Thickness(22), Spacing = 12 };
+        s.Children.Add(Sheets.Head(label["name"]?.GetValue<string>() ?? "", "family", Kit.G.Tree, close));
         var error = Sheets.Error();
-        foreach (var (other, otherName) in others)
+
+        // Its name: the app's own shows while nothing is typed, and comes back when the box is emptied.
+        var box = Sheets.Box(label["auto"]?.GetValue<string>() ?? "", typed);
+        box.MaxLength = 40;
+        async Task Keep()
+        {
+            var name = box.Text.Trim();
+            if (name == typed) return;
+            try { await Ask("treeLook", new { tree, name }); typed = name; await Load(); }
+            catch (EngineException e) { Sheets.Say(error, e.Message); }
+        }
+        box.LostFocus += (_, _) => _ = Keep();
+        box.KeyDown += async (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; await Keep(); close(); } };
+        s.Children.Add(Sheets.Field("Name", box));
+
+        var swatches = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        void Mark()
+        {
+            foreach (var b in swatches.Children.OfType<Button>()) b.Content = (string)b.Tag == picked ? Kit.Icon(Kit.G.Check, 11, Kit.B("#FFFFFF")) : null;
+        }
+        foreach (var c in (_map["palette"] as JsonArray)?.OfType<JsonObject>() ?? [])
+        {
+            var tint = c["tint"]?.GetValue<string>() ?? "";
+            var b = new Button { Width = 27, Height = 27, Padding = new Thickness(0), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0), Tag = tint };
+            Fill(b, Kit.B(c["colour"]?.GetValue<string>() ?? "#B45309"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, "Colour " + (swatches.Children.Count + 1));
+            b.Click += async (_, _) =>
+            {
+                try { await Ask("treeLook", new { tree, tint }); picked = tint; Mark(); await Load(); }
+                catch (EngineException e) { Sheets.Say(error, e.Message); }
+            };
+            swatches.Children.Add(b);
+        }
+        Mark();
+        s.Children.Add(Sheets.Field("Colour", swatches));
+
+        // A tree beside yours can be made one with another.
+        if (tree.Length > 0) foreach (var (other, otherName) in others)
         {
             Button? go = null;
             go = Kit.Btn("Merge into " + otherName, Kit.G.Tree, false, async () =>
@@ -669,9 +796,9 @@ public sealed class FamilyView : View
             s.Children.Add(go);
         }
         s.Children.Add(error);
-        s.Children.Add(Sheets.Foot(Kit.Btn("Close", null, false, close)));
+        s.Children.Add(Sheets.Foot(Kit.Btn("Done", null, true, async () => { await Keep(); close(); })));
         return s;
-    }, 420);
+    }, 440);
 
     private async Task Undo()
     {

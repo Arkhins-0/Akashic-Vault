@@ -184,9 +184,14 @@ internal class Api(private val state: AppState) {
         "personRemove" -> { Tree.remove(state, p.s("id")); JsonPrimitive(true) }
         "treeStart" -> JsonPrimitive(Tree.start(state, p.s("id")))
         "treeMerge" -> { Tree.merge(state, p.s("tree"), p.s("into")); JsonPrimitive(true) }
+        "treeLook" -> { Tree.look(state, p.s("tree"), (p["name"] as? JsonPrimitive)?.contentOrNull, (p["tint"] as? JsonPrimitive)?.contentOrNull); JsonPrimitive(true) }
+        "treePlace" -> JsonPrimitive(Tree.place(state, p.s("tree"), num(p, "dx"), num(p, "dy")))
+        "treeTidy" -> { Tree.tidy(state, num(p, "across")); JsonPrimitive(true) }
         "familyUndo" -> JsonPrimitive(Tree.undo(state))
         else -> throw IllegalArgumentException("No such request: $m")
     }
+
+    private fun num(p: JsonObject, k: String): Float = (p[k] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull() ?: 0f
 
     private fun ids(p: JsonObject): List<String> = (p["ids"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.filter { it.isNotEmpty() }
 

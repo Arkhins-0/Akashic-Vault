@@ -133,6 +133,53 @@ class FamilyTreesTest {
         assertTrue(map.spots.values.all { it.y >= FamilyLayout.TOP })
     }
 
+    @Test fun aTreePutSomewhereStandsThere() {
+        val (people, copy) = withHerFamily()
+        val yours = FamilyLayout.ground(FamilyLayout.layTrees(people).areas.getValue(""))
+        // Her family's tree dragged under yours: each ground's top-left is where it was put.
+        val map = FamilyLayout.layTrees(people, mapOf("" to (0f to 0f), copy to (0f to yours.height + 100f)))
+        val a = FamilyLayout.ground(map.areas.getValue(""))
+        val b = FamilyLayout.ground(map.areas.getValue(copy))
+        assertEquals(a.x0, b.x0, 0.01f)
+        assertEquals(yours.height + 100f, b.y0 - a.y0, 0.01f)
+        // Everyone is on the map still, each on their own tree's ground.
+        assertEquals(people.map { it.id }.toSet(), map.spots.keys)
+        for (p in people) {
+            val s = map.spots.getValue(p.id)
+            val g = FamilyLayout.ground(map.areas.getValue(p.tree))
+            assertTrue(s.x >= g.x0 && s.x + FamilyLayout.CELL <= g.x1 && s.y >= g.y0 && s.y + FamilyLayout.PHOTO <= g.y1, "${p.name} should stand on their tree's ground")
+        }
+        assertTrue(map.spots.values.all { it.x >= 0f && it.y >= FamilyLayout.TOP })
+    }
+
+    @Test fun twoTreesNeverLieOnEachOther() {
+        val (people, copy) = withHerFamily()
+        // Both put in the same place, as happens when one grows: hers goes to the nearest clear place, yours stays.
+        val map = FamilyLayout.layTrees(people, mapOf("" to (0f to 0f), copy to (40f to 30f)))
+        val a = FamilyLayout.ground(map.areas.getValue(""))
+        val b = FamilyLayout.ground(map.areas.getValue(copy))
+        assertTrue(!a.near(b, FamilyLayout.GAP - 1f), "the two grounds should be a gap apart")
+        // A tree nobody placed stands right of the ones that were, level with whoever it shares.
+        val half = FamilyLayout.layTrees(people, mapOf("" to (500f to 900f)))
+        assertTrue(half.spots.getValue(copy).x > half.areas.getValue("").x1)
+        assertEquals(half.spots.getValue("mum").y, half.spots.getValue(copy).y)
+    }
+
+    @Test fun tidyPacksTheTreesToTheScreensShape() {
+        val sizes = listOf("" to (900f to 400f), "a" to (500f to 300f), "b" to (400f to 300f), "c" to (300f to 300f))
+        // A wide screen: one line. A tall one: more lines, and never wider than the widest tree needs.
+        assertTrue(FamilyLayout.tidy(sizes, across = 4f).values.all { it.second == 0f })
+        val tall = FamilyLayout.tidy(sizes, across = 0.5f)
+        assertEquals(3, tall.values.map { it.second }.distinct().size)
+        assertTrue(sizes.all { (t, size) -> tall.getValue(t).first + size.first <= 900f })
+        // In between they wrap, in order, and none lies on another.
+        val at = FamilyLayout.tidy(sizes, across = 1.4f)
+        val grounds = sizes.map { (t, size) -> at.getValue(t).let { (x, y) -> FamilyLayout.Ground(x, y, x + size.first, y + size.second) } }
+        for (i in grounds.indices) for (j in 0 until i) assertTrue(!grounds[i].near(grounds[j], FamilyLayout.GAP - 1f))
+        assertEquals(0f to 0f, at.getValue(""))
+        assertEquals(2, at.values.map { it.second }.distinct().size)
+    }
+
     @Test fun theQuestionMarksMadeInHerTreeStayInHerTree() {
         val (people, copy) = withHerFamily()
         // Her brother, said to be the 3rd of 4: the open places get a "?" each, there with them.

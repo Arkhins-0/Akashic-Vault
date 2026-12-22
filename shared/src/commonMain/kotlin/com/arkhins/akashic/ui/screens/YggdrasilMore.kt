@@ -570,11 +570,14 @@ private fun IgnoredSheet(state: AppState, onDismiss: () -> Unit) {
 @Composable
 internal fun TreeMoreSheet(
     state: AppState, onDismiss: () -> Unit, onCircles: () -> Unit, onShare: () -> Unit,
+    /** With more than one tree: packs them to the screen's shape. */
+    onTidy: (() -> Unit)? = null,
 ) {
     val settings by state.settings.state.collectAsState()
     KitSheet("Yggdrasil", Tint.FAMILY, Icons.Rounded.AccountTree, onDismiss) { close ->
         FactRow(Icons.Rounded.TripOrigin, Tint.RECOVERY, "Circles", "You in the middle; family, friends and work around") { close { onCircles() } }
         FactRow(Icons.Rounded.IosShare, Tint.FAMILY, "Save, share or bring in", "Web page, GEDCOM, GEDZIP, family file, spreadsheet") { close { onShare() } }
+        if (onTidy != null) FactRow(Icons.Rounded.Dashboard, Tint.FAMILY, "Tidy the trees", "Packs them to the shape of this screen") { close { onTidy() } }
         FactRow(Icons.Rounded.Translate, Tint.FAMILY, "Relation words", when (settings.familyWords) { "ta" -> "Tamil"; "both" -> "Both"; else -> "English" }, trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("en" to "EN", "ta" to "TA", "both" to "Both").forEach { (k, l) -> Chip(l, Tint.FAMILY, selected = settings.familyWords == k) { state.settings.update { it.copy(familyWords = k) } } }
