@@ -224,4 +224,112 @@ class FamilyTreesTest {
         assertEquals(setOf("ravi", "meena", "ganesh", "uma", "umadad", "anu"), side.goes.toSet())
         assertEquals(setOf("asha", "meera"), side.tied.toSet())
     }
+
+    // ---- two trees made one again ----
+
+    @Test fun herFamilyMovedOutAndMergedBackIsYourTreeAsItWas() {
+        val side = FamilyEdits.sideOf(oneTree, "mum")
+        val (moved, copy) = FamilyEdits.moveSide(oneTree, "mum", side.goes.toSet(), ids, 40)
+        val tree = moved.first { it.id == copy }.tree
+        assertEquals(mapOf(copy to "mum", moved.single { it.sameAs == "asha" }.id to "asha"), FamilyEdits.inBoth(moved, tree, ""))
+        val back = FamilyEdits.mergeTree(moved, tree, "", ids, 80)
+        assertEquals(listOf(""), Family.trees(back))
+        assertEquals(oneTree.map { it.id }.toSet(), back.map { it.id }.toSet())
+        val was = oneTree.associateBy { it.id }
+        for (p in back) {
+            val o = was.getValue(p.id)
+            assertEquals(o.parents.toSet(), p.parents.toSet(), "${p.id}'s parents")
+            assertEquals(o.spouses.toSet(), p.spouses.toSet(), "${p.id}'s husband or wife")
+            assertEquals(o.birthOrder, p.birthOrder, "${p.id}'s place in the line")
+            assertEquals("", p.sameAs)
+        }
+        assertEquals("Grandfather", Family.Joined(back).relation("ravi")?.en)
+        assertEquals(back.map { it.id }.toSet(), FamilyLayout.layTrees(back).spots.keys)
+    }
+
+    @Test fun mergedSheIsOnePersonWithWhatBothTreesSaid() {
+        val hers = listOf(
+            FamilyPerson(id = "gp", name = "ZZ Ravi", gender = "m", tree = "k2", createdAt = 5),
+            FamilyPerson(id = "k2", name = "ZZ Kavya R", gender = "f", tree = "k2", parents = listOf("gp"), notes = "ZZ her note", createdAt = 5,
+                photos = listOf(FamilyPhoto("ph2", Attachment("two.jpg", "image/jpeg", "BBBB")))),
+        )
+        val linked = FamilyEdits.link(yours + hers, "k2", "mum", ids, 60)
+        val one = FamilyEdits.mergeTree(linked, "k2", "", ids, 81)
+        assertEquals(setOf("dad", "mum", "me", "gp"), one.filter { it.known }.map { it.id }.toSet())
+        assertTrue(one.all { it.tree.isEmpty() && it.sameAs.isEmpty() })
+        val mum = one.first { it.id == "mum" }
+        assertTrue("gp" in mum.parents)
+        assertEquals(listOf("dad"), mum.spouses)
+        assertEquals("ZZ Kavya", mum.name)
+        assertEquals("ZZ her note", mum.notes)
+        assertEquals(2, mum.photos.size)
+        assertEquals("Grandfather", Family.Joined(one).relation("gp")?.en)
+        assertTrue(one.single { it.me }.id == "me")
+    }
+
+    @Test fun whenTheOneWhoGoesHeldTheDetailsTheOneWhoStaysGetsThem() {
+        // Two trees beside yours; she was first in the one that goes, and only stood for herself in the one that stays.
+        val two = yours + listOf(
+            FamilyPerson(id = "a1", name = "ZZ Asha", gender = "f", tree = "a1", notes = "ZZ first note", createdAt = 5,
+                photos = listOf(FamilyPhoto("pa", Attachment("a.jpg", "image/jpeg", "CCCC")))),
+            FamilyPerson(id = "a2", name = "ZZ Anu", gender = "f", tree = "a1", parents = listOf("a1"), createdAt = 5),
+            FamilyPerson(id = "b1", name = "ZZ Bala", gender = "m", tree = "b1", createdAt = 6),
+            FamilyPerson(id = "b2", name = "ZZ Asha", gender = "f", tree = "b1", spouses = listOf("b1"), createdAt = 6),
+        )
+        val linked = FamilyEdits.link(two, "a1", "b2", ids, 60)
+        assertEquals("a1", linked.first { it.id == "b2" }.sameAs)
+        val one = FamilyEdits.mergeTree(linked, "a1", "b1", ids, 82)
+        assertEquals(listOf("", "b1"), Family.trees(one))
+        assertTrue(one.none { it.id == "a1" })
+        val asha = one.first { it.id == "b2" }
+        assertEquals("", asha.sameAs)
+        assertEquals("ZZ first note", asha.notes)
+        assertEquals(1, asha.photos.size)
+        assertEquals(listOf("b1"), asha.spouses)
+        // Her daughter came over as her daughter.
+        assertEquals("b1", one.first { it.id == "a2" }.tree)
+        assertTrue("b2" in one.first { it.id == "a2" }.parents)
+        // Your own tree wasn't touched.
+        assertEquals(yours, one.filter { it.tree.isEmpty() })
+    }
+
+    @Test fun treesWithNobodyInBothStandTogetherInOne() {
+        val other = listOf(
+            FamilyPerson(id = "x1", name = "ZZ Mohan", gender = "m", tree = "x1", createdAt = 5),
+            FamilyPerson(id = "x2", name = "ZZ Uma", gender = "f", tree = "x1", parents = listOf("x1"), createdAt = 5),
+        )
+        val one = FamilyEdits.mergeTree(yours + other, "x1", "", ids, 83)
+        assertEquals(listOf(""), Family.trees(one))
+        assertTrue("x1" in one.first { it.id == "x2" }.parents)
+        assertTrue(FamilyLayout.layTrees(one).spots.keys.containsAll(listOf("dad", "mum", "me", "x1", "x2")))
+    }
+
+    @Test fun aMergeThatCantBeRightIsRefusedWithNothingChanged() {
+        val (people, copy) = withHerFamily()
+        assertFailsWith<FamilyEdits.Refused> { FamilyEdits.mergeTree(people, "", copy, ids, 84) }
+        assertFailsWith<FamilyEdits.Refused> { FamilyEdits.mergeTree(people, copy, copy, ids, 84) }
+        assertFailsWith<FamilyEdits.Refused> { FamilyEdits.mergeTree(people, "nobody", "", ids, 84) }
+        // She has a father and a mother in your tree, and another father in hers: which is right isn't the merge's to say.
+        val withParents = people.map { if (it.id == "mum") it.copy(parents = listOf("p1", "p2")) else it } +
+            FamilyPerson(id = "p1", name = "ZZ Raman", gender = "m", createdAt = 1) +
+            FamilyPerson(id = "p2", name = "ZZ Saroja", gender = "f", spouses = listOf("p1"), createdAt = 1)
+        val why = assertFailsWith<FamilyEdits.Refused> { FamilyEdits.mergeTree(withParents, copy, "", ids, 85) }
+        assertTrue("ZZ Kavya" in why.why, why.why)
+        // A father here and another father there: one man put in twice, most likely. A mother here would have been fine.
+        val withFather = people.map { if (it.id == "mum") it.copy(parents = listOf("p1")) else it } + FamilyPerson(id = "p1", name = "ZZ Ravi", gender = "m", createdAt = 1)
+        assertFailsWith<FamilyEdits.Refused> { FamilyEdits.mergeTree(withFather, copy, "", ids, 86) }
+        val withMother = people.map { if (it.id == "mum") it.copy(parents = listOf("p2")) else it } + FamilyPerson(id = "p2", name = "ZZ Saroja", gender = "f", createdAt = 1)
+        assertEquals(setOf("p2", "grandpa"), FamilyEdits.mergeTree(withMother, copy, "", ids, 87).first { it.id == "mum" }.parents.toSet())
+        // Two "?" for parents here and her father there: one "?" gives him its place, the other stays her other parent.
+        val withBlanks = people.map { if (it.id == "mum") it.copy(parents = listOf("q1", "q2")) else it } +
+            FamilyPerson(id = "q1", known = false, createdAt = 1) + FamilyPerson(id = "q2", known = false, spouses = listOf("q1"), createdAt = 1)
+        val filled = FamilyEdits.mergeTree(withBlanks, copy, "", ids, 90)
+        assertEquals(setOf("grandpa", "q2"), filled.first { it.id == "mum" }.parents.toSet())
+        assertTrue(filled.none { it.id == "q1" })
+        // Said to be the same man first, the merge goes through with him once.
+        val same = FamilyEdits.link(withFather, "p1", "grandpa", ids, 88)
+        val one = FamilyEdits.mergeTree(same, copy, "", ids, 89)
+        assertEquals(listOf("p1"), one.first { it.id == "mum" }.parents)
+        assertTrue(one.none { it.id == "grandpa" })
+    }
 }

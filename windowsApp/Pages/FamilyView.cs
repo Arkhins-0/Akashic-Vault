@@ -29,6 +29,8 @@ public sealed class FamilyView : View
     private readonly Canvas _mini = new() { IsHitTestVisible = false };
     private readonly Border _miniBox;
     private readonly StackPanel _ties = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    // The strip's scroller is made once: a new one each redraw would be given a strip the last one still holds.
+    private ScrollViewer? _tiesScroll;
     private readonly Grid _side = new();
     private readonly Border _sidePane;
     private readonly TextBlock _count;
@@ -255,12 +257,32 @@ public sealed class FamilyView : View
             Canvas.SetTop(mark, m["y"]!.GetValue<double>() - 9);
             _canvas.Children.Add(mark);
         }
-        foreach (var l in (_map["labels"] as JsonArray)?.OfType<JsonObject>() ?? [])
+        var labels = (_map["labels"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+        foreach (var l in labels)
         {
-            var t = Kit.T(l["name"]?.GetValue<string>() ?? "", 13, Kit.Bold, Kit.Muted);
-            Canvas.SetLeft(t, l["x"]!.GetValue<double>());
-            Canvas.SetTop(t, l["y"]!.GetValue<double>());
-            _canvas.Children.Add(t);
+            var tree = l["tree"]?.GetValue<string>() ?? "";
+            var name = l["name"]?.GetValue<string>() ?? "";
+            var t = Kit.T(name, 13, Kit.Bold, Kit.Muted);
+            // Your own tree only has a name; a tree beside it opens what can be done with it.
+            FrameworkElement shown = t;
+            if (tree.Length > 0)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+                row.Children.Add(t);
+                row.Children.Add(Kit.Icon("\uE70D", 9, Kit.Muted));
+                var b = new Button
+                {
+                    Content = row, Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(-8, -4, 0, 0), CornerRadius = new CornerRadius(8),
+                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+                };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+                var others = labels.Where(o => o != l).Select(o => (Tree: o["tree"]?.GetValue<string>() ?? "", Name: o["name"]?.GetValue<string>() ?? "")).ToList();
+                b.Click += (_, _) => TreeSheet(tree, name, others);
+                shown = b;
+            }
+            Canvas.SetLeft(shown, l["x"]!.GetValue<double>());
+            Canvas.SetTop(shown, l["y"]!.GetValue<double>());
+            _canvas.Children.Add(shown);
         }
         foreach (var n in _nodes) _canvas.Children.Add(Node(n));
         _host.Children.Add(_canvas);
@@ -278,11 +300,12 @@ public sealed class FamilyView : View
             chip.Click += (_, _) => _ = Select(id);
             _ties.Children.Add(chip);
         }
-        _host.Children.Add(new ScrollViewer
+        _tiesScroll ??= new ScrollViewer
         {
             Content = _ties, HorizontalScrollMode = ScrollMode.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(14, 0, 200, 14),
-        });
+        };
+        _host.Children.Add(_tiesScroll);
         _host.Children.Add(_miniBox);
         if (!_placed) Place(); else Mini();
     }
@@ -624,6 +647,31 @@ public sealed class FamilyView : View
         await Load();
         _ = W.Recount();
     }
+
+    /// <summary>A tree beside yours, from its name on the map: merged into another, so the two are one.</summary>
+    private void TreeSheet(string tree, string name, List<(string Tree, string Name)> others) => W.Sheet(close =>
+    {
+        var s = new StackPanel { Padding = new Thickness(22), Spacing = 10 };
+        s.Children.Add(Sheets.Head(name, "family", Kit.G.Tree, close));
+        var error = Sheets.Error();
+        foreach (var (other, otherName) in others)
+        {
+            Button? go = null;
+            go = Kit.Btn("Merge into " + otherName, Kit.G.Tree, false, async () =>
+            {
+                go!.IsEnabled = false;
+                try { await Change("treeMerge", new { tree, into = other }); close(); }
+                catch (EngineException e) { Sheets.Say(error, e.Message); go.IsEnabled = true; }
+            });
+            go.HorizontalAlignment = HorizontalAlignment.Stretch;
+            go.HorizontalContentAlignment = HorizontalAlignment.Left;
+            go.Height = 40;
+            s.Children.Add(go);
+        }
+        s.Children.Add(error);
+        s.Children.Add(Sheets.Foot(Kit.Btn("Close", null, false, close)));
+        return s;
+    }, 420);
 
     private async Task Undo()
     {

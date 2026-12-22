@@ -182,6 +182,8 @@ internal class Api(private val state: AppState) {
         "personDisconnect" -> { Tree.disconnect(state, p.s("a"), p.s("b")); JsonPrimitive(true) }
         "personMarriage" -> { Tree.marriage(state, p); JsonPrimitive(true) }
         "personRemove" -> { Tree.remove(state, p.s("id")); JsonPrimitive(true) }
+        "treeStart" -> JsonPrimitive(Tree.start(state, p.s("id")))
+        "treeMerge" -> { Tree.merge(state, p.s("tree"), p.s("into")); JsonPrimitive(true) }
         "familyUndo" -> JsonPrimitive(Tree.undo(state))
         else -> throw IllegalArgumentException("No such request: $m")
     }

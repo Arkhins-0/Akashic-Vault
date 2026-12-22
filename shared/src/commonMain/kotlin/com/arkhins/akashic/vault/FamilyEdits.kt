@@ -398,6 +398,87 @@ object FamilyEdits {
         }, first.id, newId, now)
     }
 
+    /** Who stands in both [tree] and [into]: the id each has in [tree] to the id they have in [into]. */
+    fun inBoth(people: List<FamilyPerson>, tree: String, into: String): Map<String, String> {
+        val byId = people.associateBy { it.id }
+        val pairs = linkedMapOf<String, String>()
+        for (c in people) {
+            val o = c.sameAs.takeIf { it.isNotEmpty() }?.let { byId[it] } ?: continue
+            if (c.tree == tree && o.tree == into) pairs[c.id] = o.id
+            else if (c.tree == into && o.tree == tree) pairs[o.id] = c.id
+        }
+        return pairs
+    }
+
+    /**
+     * [tree] merged into [into]: everyone in it stands in [into] from now on, and the two are one tree. Whoever stood
+     * in both is one person again, with their parents, marriages and children from both and all that's said about them.
+     * Your own tree is only ever merged into. With nobody in both, the two families stand side by side in one tree.
+     */
+    fun mergeTree(people: List<FamilyPerson>, tree: String, into: String, newId: () -> String, now: Long): List<FamilyPerson> {
+        if (tree == into) throw Refused("That's one and the same tree.")
+        if (tree.isEmpty()) throw Refused("Your own tree stays: merge the other tree into it.")
+        if (people.none { it.tree == tree } || people.none { it.tree == into }) throw Refused("That tree isn't there any more.")
+        val byId = people.associateBy { it.id }
+        val pairs = inBoth(people, tree, into).toMutableMap()
+        // Someone in both with more parents than two between the trees: a "?" in one tree gives its place to a parent
+        // known in the other, and goes. (A "?" can't be linked to anyone, so there'd be no other way to merge.)
+        for ((gone, stays) in pairs.toMap()) {
+            val here = byId.getValue(stays).parents
+            val there = byId.getValue(gone).parents.map { pairs[it] ?: it }
+            var over = (here + there).distinct().size - 2
+            for (blank in (here + there).distinct()) {
+                if (over <= 0) break
+                if (byId[blank]?.let(::bare) != true || blank in pairs || blank in pairs.values) continue
+                val takes = (if (blank in here) there else here).firstOrNull { byId[it]?.let(::bare) == false && it !in pairs && it !in pairs.values } ?: continue
+                pairs[blank] = takes
+                over--
+            }
+        }
+        val kept = pairs.entries.associate { (gone, stays) -> stays to gone }
+        fun to(id: String): String = pairs[id] ?: id
+        val list = people.filter { it.id !in pairs }.map { p ->
+            // Ties to someone who stood in both now point at the one who stays.
+            var q = p.copy(
+                tree = if (p.tree == tree) into else p.tree,
+                parents = p.parents.map(::to).distinct().filter { it != p.id },
+                spouses = p.spouses.map(::to).distinct().filter { it != p.id },
+                marriages = p.marriages.map { if (it.with in pairs) it.copy(with = to(it.with)) else it }.distinctBy { it.with },
+                livesWith = to(p.livesWith), tieOf = to(p.tieOf), sameAs = to(p.sameAs),
+            )
+            val o = kept[p.id]?.let { byId[it] }
+            if (o != null) {
+                // What's said about them lives on the first of the two: when that's the one going, it comes along.
+                if (p.sameAs == o.id) q = details(o, q)
+                val had = q.parents.isNotEmpty()
+                // Two fathers and two mothers can't both be kept, and which pair is right isn't for the merge to say.
+                // Nor a father from each tree, or a mother from each: most likely one person put in twice.
+                val theirs = o.parents.map(::to).filter { it != p.id }
+                val all = (q.parents + theirs).distinct().filter { it != p.id }
+                val twice = q.parents.filter { it !in theirs }.mapNotNull { byId[it]?.gender?.takeIf { g -> g == "m" || g == "f" } }
+                    .intersect(theirs.filter { it !in q.parents }.mapNotNull { byId[it]?.gender }.toSet())
+                if (all.size > 2 || twice.isNotEmpty())
+                    throw Refused("${q.shown} has parents in both trees who aren't said to be the same people. Link them as the same first, then merge.")
+                q = q.copy(
+                    sameAs = "", me = q.me || o.me,
+                    photos = (q.photos + o.photos).distinctBy { it.image.data },
+                    parents = (q.parents + o.parents.map(::to)).distinct().filter { it != p.id }.take(2),
+                    spouses = (q.spouses + o.spouses.map(::to)).distinct().filter { it != p.id },
+                    marriages = (q.marriages + o.marriages.map { it.copy(with = to(it.with)) }).distinctBy { it.with },
+                    // Their place among brothers and sisters comes from the tree their parents stood in.
+                    birthOrder = if (had || o.parents.isEmpty()) q.birthOrder else o.birthOrder,
+                    oneParent = if (had || o.parents.isEmpty()) q.oneParent else o.oneParent,
+                    wedOrder = if (q.wedOrder > 0) q.wedOrder else o.wedOrder,
+                    livesWith = q.livesWith.ifEmpty { to(o.livesWith) }, livesSince = if (q.livesWith.isNotEmpty()) q.livesSince else o.livesSince,
+                    tags = (q.tags + o.tags).distinct(), skip = (q.skip + o.skip).distinct(),
+                    createdAt = listOf(q.createdAt, o.createdAt).filter { it > 0 }.minOrNull() ?: q.createdAt,
+                )
+            }
+            if (q == p) p else q.copy(updatedAt = now)
+        }
+        return tidy(list, null, newId, now)
+    }
+
     /**
      * Everyone in [tree] taken out at once. Whoever stands for one of them elsewhere keeps all that's said about them.
      * Your own tree can't go this way.

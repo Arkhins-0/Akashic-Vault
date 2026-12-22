@@ -271,6 +271,16 @@ internal object Tree {
 
     fun remove(state: AppState, id: String) = commit(state) { saved, newId, now -> FamilyEdits.remove(saved, id, newId, now) }
 
+    /** [id]'s own family started as a tree beside yours; the id they have in it. */
+    fun start(state: AppState, id: String): String {
+        var made = ""
+        commit(state) { saved, newId, now -> FamilyEdits.startTree(saved, id, newId, now).let { (list, copy) -> made = copy; list } }
+        return made
+    }
+
+    /** A tree beside another made one with it: whoever stood in both is one person again. */
+    fun merge(state: AppState, tree: String, into: String) = commit(state) { saved, newId, now -> FamilyEdits.mergeTree(saved, tree, into, newId, now) }
+
     /** Puts the tree back as it was before the last change; false when there's nothing to undo. */
     fun undo(state: AppState): Boolean {
         val was = before ?: return false

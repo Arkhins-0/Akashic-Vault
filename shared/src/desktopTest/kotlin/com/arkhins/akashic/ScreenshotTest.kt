@@ -671,6 +671,24 @@ class ScreenshotTest {
         shoot("tree-find-narrow-light", v(DarkMode.LIGHT).also { it.push(Screen.Yggdrasil(find = true)) }, widthDp = 340, heightDp = 800)
     }
 
+    /** The circles with nobody picked, then with someone at the top and someone at the side picked: the box stays on the page. */
+    @Test fun renderCircles() {
+        val s = sampleVault(dark = DarkMode.DARK).also { plantFamily(it, "Sam Rivera", "Alex Rivera", "Maria Rivera", "Leo Rivera", "Dan Rivera", "Rosa Rivera", "Nina Rivera", "Eva Rivera", "Mia Rivera") }
+        val people = s.vault.family.value
+        val me = people.first { it.me }
+        val index = com.arkhins.akashic.vault.Family.Index(people)
+        val close = (index.parents(me) + index.spousesOf(me.id) + index.childrenOf(me.id) + index.siblings(me)).distinctBy { it.id }
+        val far = people.filter { it.id != me.id && it !in close }
+        for ((name, pick) in listOf("none" to null, "top" to close.first().id, "side" to far.getOrNull(1)?.id, "long" to far.lastOrNull()?.id)) shoot("circles-$name", s, widthDp = 360, heightDp = 760) {
+            com.arkhins.akashic.ui.theme.AkashicTheme(s.settings.state.value, null) {
+                com.arkhins.akashic.ui.screens.CirclesPage(
+                    me, close, far, emptyList(), lineOf = { if (it in close) "Father" else "Grandmother's younger brother's wife" },
+                    picked = pick, onPick = {}, onClose = {}, onOpen = {},
+                )
+            }
+        }
+    }
+
     /** A made-up family of nine around [me]: parents, a brother, the father's parents and brother, his two wives and a cousin. */
     private fun plantFamily(state: AppState, me: String, dad: String, mum: String, brother: String, uncle: String, gran: String, aunt: String, aunt2: String, cousin: String) {
         val how = com.arkhins.akashic.vault.FamilyEdits.How.entries.associateBy { it.name }

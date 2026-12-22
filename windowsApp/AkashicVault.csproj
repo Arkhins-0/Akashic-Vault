@@ -21,7 +21,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.4.3</Version>
+    <Version>1.4.4</Version>
     <Product>Akashic Vault</Product>
     <Company>Arkhins</Company>
     <EnableMsixTooling>true</EnableMsixTooling>

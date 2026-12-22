@@ -283,5 +283,26 @@ class EngineTest {
         api.ask("familyUndo")
         assertEquals(6, api.ask("family").jsonObject["nodes"]!!.jsonArray.size)
         assertTrue("No such way" in whyNot { api.ask("personAdd", "how" to "COUSIN", "base" to me, "name" to "ZZ") })
+        // Trees are merged into yours, never yours into another; a refusal changes nothing.
+        assertTrue("Your own tree stays" in whyNot { api.ask("treeMerge", "tree" to "", "into" to me) })
+        assertTrue("isn't there any more" in whyNot { api.ask("treeMerge", "tree" to "zz-nobody", "into" to "") })
+        assertEquals(6, api.ask("family").jsonObject["nodes"]!!.jsonArray.size)
+
+        // Her mother's own family as a tree beside hers, with a grandfather in it; then the two made one again.
+        fun labels() = api.ask("family").jsonObject["labels"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(labels().isEmpty())
+        val there = api.ask("treeStart", "id" to mother).jsonPrimitive.content
+        val grandpa = add("PARENT", there, "ZZ Mohan", "m")
+        assertEquals(listOf("", there), labels().map { it.s("tree") })
+        assertEquals(8, api.ask("family").jsonObject["nodes"]!!.jsonArray.size)
+        api.ask("treeMerge", "tree" to there, "into" to "")
+        assertTrue(labels().isEmpty())
+        val one = api.ask("family").jsonObject["nodes"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(setOf(me, father, mother, sister, husband, son, grandpa), one.map { it.s("id") }.toSet())
+        assertTrue(one.all { it.s("tree").isEmpty() })
+        assertEquals(1, api.ask("person", "id" to mother).jsonObject["parents"]!!.jsonPrimitive.int)
+        // Undone: two trees again.
+        assertTrue(api.ask("familyUndo").jsonPrimitive.boolean)
+        assertEquals(listOf("", there), labels().map { it.s("tree") })
     }
 }

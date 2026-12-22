@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
@@ -60,6 +62,7 @@ import com.arkhins.akashic.vault.Phones
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // ---- people who aren't family ----
@@ -269,18 +272,23 @@ internal fun Minimap(
 // ---- circles: you in the middle ----
 
 /**
- * You in the middle, then rings: family close by, friends, work. A tap on a ring's name lists who's on it; a tap on a
- * face opens them.
+ * You in the middle, then rings: family close by, friends, work. A tap on a ring's name lists who's on it. A tap on a
+ * face says who they are and what they are to you, with an arrow to their page; a tap anywhere else puts that away.
  */
 @Composable
 internal fun CirclesPage(
     me: FamilyPerson?, close: List<FamilyPerson>, friends: List<FamilyPerson>, work: List<FamilyPerson>,
-    lineOf: (FamilyPerson) -> String, onClose: () -> Unit, onOpen: (FamilyPerson) -> Unit,
+    lineOf: (FamilyPerson) -> String, picked: String?, onPick: (String?) -> Unit, onClose: () -> Unit, onOpen: (FamilyPerson) -> Unit,
 ) {
     var listing by remember { mutableStateOf<Int?>(null) }
     val rings = listOf(Triple("Family close by", Tint.FAMILY, close), Triple("Friends", Tint.RECOVERY, friends), Triple("Work", Tint.LOGIN, work))
-    com.arkhins.akashic.ui.PlatformBackHandler(true) { onClose() }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.statusBars)) {
+    val haptics = LocalHapticFeedback.current
+    val quiet = remember { MutableInteractionSource() }
+    com.arkhins.akashic.ui.PlatformBackHandler(true) { if (picked != null) onPick(null) else onClose() }
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.statusBars)
+            .clickable(quiet, indication = null) { onPick(null) },
+    ) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back to the tree") { onClose() }
@@ -290,7 +298,7 @@ internal fun CirclesPage(
                 }
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                rings.forEachIndexed { i, (name, tint, list) -> Chip("$name · ${list.size}", tint, selected = listing == i) { listing = i } }
+                rings.forEachIndexed { i, (name, tint, list) -> Chip("$name · ${list.size}", tint, selected = listing == i) { onPick(null); listing = i } }
             }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(12.dp), contentAlignment = Alignment.Center) {
                 val side = min(maxWidth.value, maxHeight.value)
@@ -302,16 +310,55 @@ internal fun CirclesPage(
                     }
                 }
                 me?.let { Box(Modifier.size(56.dp)) { FamilyFace(it, 56.dp, "", Tint.CONTACT.color, false) } }
-                rings.forEachIndexed { i, (_, _, list) ->
+                // Where each face stands, from the middle.
+                val faces = rings.flatMapIndexed { i, (_, tint, list) ->
                     val r = step * (i + 1.3f)
                     // As many faces as fit round the ring; the rest are counted on its chip.
-                    val room = ((2 * PI * r) / 40.0).toInt().coerceAtLeast(1)
-                    val faces = list.take(room)
-                    faces.forEachIndexed { j, p ->
-                        val a = -PI / 2 + 2 * PI * j / faces.size + i * 0.35
-                        Box(
-                            Modifier.offset((r * cos(a)).dp, (r * sin(a)).dp).size(34.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpen(p) },
-                        ) { FamilyFace(p, 34.dp, "", null, false) }
+                    val shown = list.take(((2 * PI * r) / 40.0).toInt().coerceAtLeast(1))
+                    shown.mapIndexed { j, p ->
+                        val a = -PI / 2 + 2 * PI * j / shown.size + i * 0.35
+                        CircleFace(p, tint, (r * cos(a)).toFloat(), (r * sin(a)).toFloat())
+                    }
+                }
+                faces.forEach { f ->
+                    val on = f.p.id == picked
+                    Box(
+                        Modifier.offset(f.x.dp, f.y.dp).size(34.dp).clip(RoundedCornerShape(10.dp)).clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPick(if (on) null else f.p.id)
+                        },
+                    ) { FamilyFace(f.p, 34.dp, "", f.tint.color.takeIf { on }, false) }
+                }
+                faces.firstOrNull { it.p.id == picked }?.let { f ->
+                    val halfW = maxWidth.value / 2f
+                    val halfH = maxHeight.value / 2f
+                    val line = lineOf(f.p)
+                    Row(
+                        // Over the face, or under it where there's no room over; never off the side of the page.
+                        Modifier.layout { measurable, constraints ->
+                            val box = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                            layout(box.width, box.height) {
+                                val w = box.width / density
+                                val h = box.height / density
+                                val reach = (halfW - w / 2f).coerceAtLeast(0f)
+                                val over = f.y - 17f - 8f - h / 2f
+                                val y = if (over - h / 2f < -halfH) f.y + 17f + 8f + h / 2f else over
+                                box.place((f.x.coerceIn(-reach, reach) * density).roundToInt(), (y * density).roundToInt())
+                            }
+                        }.widthIn(max = 250.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, f.tint.color.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onOpen(f.p) }
+                            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f, fill = false)) {
+                            Text(f.p.shown, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // A long way of being related ("Grandmother's younger brother") is said whole, on two lines.
+                            if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = f.tint.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Box(Modifier.padding(start = 10.dp).size(34.dp).clip(RoundedCornerShape(10.dp)).background(f.tint.soft), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.NorthEast, "Open ${f.p.shown}", Modifier.size(18.dp), tint = f.tint.ink)
+                        }
                     }
                 }
             }
@@ -326,6 +373,9 @@ internal fun CirclesPage(
         }
     }
 }
+
+/** Someone on a ring: who, the ring's colour, and where they stand from the middle. */
+private class CircleFace(val p: FamilyPerson, val tint: Tint, val x: Float, val y: Float)
 
 // ---- the tree's check-up ----
 

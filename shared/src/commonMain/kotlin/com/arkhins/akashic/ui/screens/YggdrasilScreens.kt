@@ -449,7 +449,10 @@ private fun FamilyPlan(
 private fun PersonNode(p: FamilyPerson, s: FamilySpot, relation: String, tag: String, above: String?, ring: Color?, mine: Boolean, fade: Float, other: Color? = null, onTap: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val look = tagLook()
-    Box(Modifier.offset(s.x.dp, s.y.dp).width(FamilyLayout.CELL.dp).graphicsLayer { alpha = fade }) {
+    // A faded person is drawn into a layer of their own, and a layer cuts off what's drawn outside it: the tag and the
+    // link sign above the photo, the ring round it. So the layer is a margin larger than the person all the way round.
+    val margin = 24f
+    Box(Modifier.offset((s.x - margin).dp, (s.y - margin).dp).graphicsLayer { alpha = fade }.padding(margin.dp).width(FamilyLayout.CELL.dp)) {
         Column(
             Modifier.fillMaxWidth().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onTap() },
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -650,6 +653,9 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
     var more by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var circles by rememberSaveable { mutableStateOf(false) }
+    // Who's picked on the circles, and whether the open person's page was reached from there.
+    var circlePick by rememberSaveable { mutableStateOf<String?>(null) }
+    var fromCircles by rememberSaveable { mutableStateOf(false) }
     var showFriends by rememberSaveable { mutableStateOf(true) }
     var showWork by rememberSaveable { mutableStateOf(true) }
     var tagOn by rememberSaveable { mutableStateOf<String?>(null) }
@@ -680,7 +686,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
     }
     // How much of the screen the person's panel takes at rest, so the one picked sits in the middle of what's left.
     var peekPx by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(open) { if (open == null) { history = emptyList(); peekPx = 0f } }
+    LaunchedEffect(open) { if (open == null) { history = emptyList(); peekPx = 0f; fromCircles = false } }
     // The way from you to the one picked is drawn in green; with nobody picked, your own line.
     val lit = remember(words.index, line, open) {
         val o = open
@@ -890,7 +896,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
                     state, p, people, words, lit,
                     before = before,
                     onBack = { history = history.dropLastWhile { h -> people.none { it.id == h } }.let { it.dropLast(1) }; open = before?.id },
-                    onOpen = { other -> show(other) }, onAdd = { adding = p.id }, onDismiss = { open = null },
+                    onOpen = { other -> show(other) }, onAdd = { adding = p.id }, onDismiss = { open = null; if (fromCircles) { fromCircles = false; circles = true } },
                     onPeek = { peekPx = it },
                     // Their eyes, or back to yours: from your own page, or theirs while it's already theirs.
                     seeing = eyes != null && (p.id == eyes.id || p.me),
@@ -918,7 +924,14 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
                                 var made: String? = null
                                 if (state.changeFamily { newId, now -> FamilyEdits.startTree(saved, p.id, newId, now).let { (list, id) -> made = id; list } }) made?.let { open = it; adding = it }
                             }
-                            else -> null
+                            // In both trees with nothing left to move: the two can be one tree again.
+                            else -> {
+                                val (gone, stays) = listOf(p.tree, o.tree).sortedBy { trees.indexOf(it) }.let { it[1] to it[0] }
+                                "Merge ${treeName(gone)} into ${treeName(stays)}" to {
+                                    if (state.changeFamily { newId, now -> FamilyEdits.mergeTree(saved, gone, stays, newId, now) })
+                                        state.sayUndo("${treeName(gone)} merged into ${treeName(stays)}") { state.vault.setFamily(saved); "Two trees again" }
+                                }
+                            }
                         }
                     },
                 )
@@ -932,10 +945,12 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             CirclesPage(
                 center, close, ties.filter { !tieAtWork(it.tie) }, ties.filter { tieAtWork(it.tie) },
                 lineOf = { q -> if (q.kin) words.of(q) else tieLabel(q.tie) + (byId[q.tieOf]?.let { " of ${it.shown}" } ?: "") },
-                onClose = { circles = false },
+                picked = circlePick, onPick = { circlePick = it },
+                onClose = { circles = false; circlePick = null },
             ) { q ->
-                circles = false
-                if (q.kin) { show(q.id); view.cam = centreOn(q.id, max(view.cam.k, 0.9f)) } else tieOpen = q.id
+                // Their page opens over the tree, and its Back comes here again, to the one who was picked. A friend's
+                // sheet opens over the circles as they are.
+                if (q.kin) { circles = false; history = emptyList(); open = q.id; fromCircles = true; view.cam = centreOn(q.id, max(view.cam.k, 0.9f)) } else tieOpen = q.id
             }
         }
         adding?.let { id ->
@@ -960,7 +975,10 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             if (t == null) tieOpen = null else TieSheet(state, t, byId[t.tieOf]) { tieOpen = null }
         }
         treeOpen?.let { t ->
-            TreeSheet(state, saved, t, treeName(t), treeTint(t), onDismiss = { treeOpen = null }) { treeOpen = null; open = null }
+            TreeSheet(
+                state, saved, t, treeName(t), treeTint(t), others = trees.filter { it != t }.map { Triple(it, treeName(it), treeTint(it)) },
+                onDismiss = { treeOpen = null },
+            ) { treeOpen = null; open = null }
         }
         linking?.let { id ->
             val p = byId[id]
@@ -1670,10 +1688,16 @@ private fun LinksSheet(state: AppState, people: List<FamilyPerson>, p: FamilyPer
     }
 }
 
-/** A tree beside yours, from its label: unlink it from yours, or take it out whole. */
+/** A tree beside yours, from its label: merge it into another, unlink it from yours, or take it out whole. */
 @Composable
-private fun TreeSheet(state: AppState, saved: List<FamilyPerson>, tree: String, name: String, tint: Tint, onDismiss: () -> Unit, onGone: () -> Unit) {
+private fun TreeSheet(
+    state: AppState, saved: List<FamilyPerson>, tree: String, name: String, tint: Tint, others: List<Triple<String, String, Tint>>,
+    onDismiss: () -> Unit, onGone: () -> Unit,
+) {
     val inIt = remember(saved, tree) { saved.filter { it.tree == tree } }
+    // As the sheet opened: once the tree is merged away, the sheet closes still saying what it was.
+    val count = remember { inIt.size }
+    val into = remember { others }
     val ids = inIt.map { it.id }.toSet()
     // The ties to other trees: someone here standing for someone there, or the other way round.
     val ties = remember(saved, tree) { saved.filter { (it.tree == tree && it.sameAs.isNotEmpty()) || (it.tree != tree && it.sameAs in ids) } }
@@ -1692,7 +1716,20 @@ private fun TreeSheet(state: AppState, saved: List<FamilyPerson>, tree: String, 
         }
         return
     }
-    KitSheet(name, tint, Icons.Rounded.AccountTree, onDismiss, subtitle = if (inIt.size == 1) "1 person" else "${inIt.size} people") { close ->
+    KitSheet(name, tint, Icons.Rounded.AccountTree, onDismiss, subtitle = if (count == 1) "1 person" else "$count people") { close ->
+        // One row for each other tree: this one joins it, and whoever stands in both is one person again.
+        into.forEach { (other, otherName, otherTint) ->
+            val both = remember(saved, tree, other) { FamilyEdits.inBoth(saved, tree, other).size }
+            FactRow(
+                Icons.Rounded.Merge, otherTint, "Merge into $otherName",
+                when (both) { 0 -> "Nobody is in both: the two stand side by side"; 1 -> "The 1 person in both becomes one"; else -> "The $both people in both become one" },
+            ) {
+                if (state.changeFamily { newId, now -> FamilyEdits.mergeTree(saved, tree, other, newId, now) }) {
+                    state.sayUndo("$name merged into $otherName") { state.vault.setFamily(saved); "Two trees again" }
+                    close { onGone() }
+                }
+            }
+        }
         if (ties.isNotEmpty()) FactRow(Icons.Rounded.LinkOff, Tint.NEUTRAL, if (ties.size == 1) "Unlink the 1 person in both trees" else "Unlink the ${ties.size} people in both trees", "The tree stays, on its own") {
             if (state.changeFamily { newId, now -> ties.fold(saved) { list, t -> if (list.any { it.id == t.id && it.sameAs.isNotEmpty() }) FamilyEdits.unlink(list, t.id, newId, now) else list } }) {
                 state.sayUndo("$name unlinked") { state.vault.setFamily(saved); "Linked again" }

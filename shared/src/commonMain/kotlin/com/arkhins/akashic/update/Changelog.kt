@@ -18,6 +18,17 @@ object Changelog {
     private val next = release("Next", "") { "" }
 
     private val releases = listOf(
+        release("1.4.4", "22 Dec 2026") {
+            """
+            Yggdrasil
+            - Merge two trees into one. Tap a tree's name on the map and pick "Merge into": everyone moves over, and whoever stood in both trees is one person again, with their parents, marriages, children and photos from both. Someone who stands in both trees has the same choice on their page. It can be undone.
+            - Circles: a tap on a face shows who they are and what they are to you, with an arrow to their page. A tap anywhere else puts it away, and Back from their page returns to the circles, on the same person.
+            - With a person open, the faded people on the map are no longer cut off at the top: the tag over a photo and the link sign show whole.
+            Windows (beta)
+            - A tree's name on the map opens "Merge into" there too.
+            - Fixed: the app closed by itself after a change to the tree (someone added, edited or removed).
+            """
+        },
         release("1.4.3", "22 Dec 2026") {
             """
             Windows (beta)
