@@ -76,7 +76,10 @@ internal object Tree {
     }
 
     fun map(state: AppState): JsonObject {
-        val people = Family.withTwins(state.vault.family.value)
+        // Whoever's hidden on any device stays off this map too: a "?" in their place, or left out with their line or tree.
+        val all = Family.withTwins(state.vault.family.value)
+        val hiddenTrees = state.vault.prefs.value.trees.filter { it.hidden && it.tree.isNotEmpty() }.map { it.tree }.toSet()
+        val people = Family.visible(all, Family.hidden(all, hiddenTrees))
         // Friends and partners stand beside the tree, never in its rows.
         val kin = people.filter { it.kin }
         if (kin.isEmpty()) return buildJsonObject { put("empty", true) }

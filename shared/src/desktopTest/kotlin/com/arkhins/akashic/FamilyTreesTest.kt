@@ -272,6 +272,54 @@ class FamilyTreesTest {
         assertEquals(setOf("asha", "meera"), side.tied.toSet())
     }
 
+    // Your sister married your mother's brother, and they have a son.
+    private val uncleWed = listOf(
+        FamilyPerson(id = "ravi", name = "ZZ Ravi", gender = "m", createdAt = 1),
+        FamilyPerson(id = "meena", name = "ZZ Meena", gender = "f", spouses = listOf("ravi"), createdAt = 1),
+        FamilyPerson(id = "dad", name = "ZZ Arun", gender = "m", createdAt = 1),
+        FamilyPerson(id = "mum", name = "ZZ Kavya", gender = "f", parents = listOf("ravi", "meena"), birthOrder = 1, spouses = listOf("dad"), createdAt = 1),
+        FamilyPerson(id = "ganesh", name = "ZZ Ganesh", gender = "m", parents = listOf("ravi", "meena"), birthOrder = 2, createdAt = 1),
+        FamilyPerson(id = "me", name = "ZZ Sam", gender = "m", parents = listOf("dad", "mum"), birthOrder = 1, me = true, createdAt = 1),
+        FamilyPerson(id = "dee", name = "ZZ Deepa", gender = "f", parents = listOf("dad", "mum"), birthOrder = 2, spouses = listOf("ganesh"), createdAt = 1),
+        FamilyPerson(id = "sonu", name = "ZZ Sonu", gender = "m", parents = listOf("dee", "ganesh"), birthOrder = 1, createdAt = 1),
+    )
+
+    private fun wed(people: List<FamilyPerson>, a: String, b: String) = Family.Index(people).spousesOf(a).any { it.id == b }
+
+    @Test fun herBrotherMarriedToHerDaughterStaysWithHisWifeUnlessPicked() {
+        val side = FamilyEdits.sideOf(uncleWed, "mum")
+        assertEquals(setOf("ravi", "meena"), side.goes.toSet())
+        assertEquals(setOf("ganesh"), side.tied.toSet())
+        val (moved, copy) = FamilyEdits.moveSide(uncleWed, "mum", side.goes.toSet(), ids, 40)
+        val by = moved.associateBy { it.id }
+        val tree = by.getValue(copy).tree
+        // Still your sister's husband and their son's father, here.
+        assertEquals("", by.getValue("ganesh").tree)
+        assertTrue(wed(moved, "dee", "ganesh"))
+        assertEquals(setOf("dee", "ganesh"), by.getValue("sonu").parents.toSet())
+        // And his parents' son in their tree, as the same person.
+        val there = moved.single { it.sameAs == "ganesh" }
+        assertEquals(tree, there.tree)
+        assertEquals(setOf("ravi", "meena"), there.parents.toSet())
+        assertTrue(FamilyLayout.layTrees(moved).couples.any { setOf(it.first, it.second) == setOf("dee", "ganesh") })
+    }
+
+    @Test fun herBrotherPickedToGoKeepsHisMarriageHere() {
+        val side = FamilyEdits.sideOf(uncleWed, "mum")
+        val (moved, copy) = FamilyEdits.moveSide(uncleWed, "mum", (side.goes + side.tied).toSet(), ids, 40)
+        val by = moved.associateBy { it.id }
+        val tree = by.getValue(copy).tree
+        assertEquals(tree, by.getValue("ganesh").tree)
+        assertEquals(setOf("ravi", "meena"), by.getValue("ganesh").parents.toSet())
+        // He stands here too, married to your sister, with their son under them both: she isn't left on her own.
+        val here = moved.single { it.sameAs == "ganesh" }
+        assertEquals("", here.tree)
+        assertTrue(wed(moved, "dee", here.id))
+        assertEquals(setOf("dee", here.id), by.getValue("sonu").parents.toSet())
+        assertTrue(moved.none { it.sameAs == "sonu" })
+        assertEquals("Grandfather", Family.Joined(moved).relation("ravi")?.en)
+    }
+
     // ---- two trees made one again ----
 
     @Test fun herFamilyMovedOutAndMergedBackIsYourTreeAsItWas() {

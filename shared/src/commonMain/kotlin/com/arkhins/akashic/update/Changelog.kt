@@ -18,6 +18,21 @@ object Changelog {
     private val next = release("Next", "") { "" }
 
     private val releases = listOf(
+        release("1.4.7", "24 Dec 2026") {
+            """
+            Yggdrasil
+            - Hide someone: on their edit page, under On the map, hide just them (they show as a "?") or their whole line. A tree's tab can hide the whole tree. Everything hidden is listed under the three dots, in Hidden, to tick and show again.
+            - The check-up lists the people of each check. A tap shows them on the map, lit up, with the question at the foot: the map still moves, and Back is the list again, where you left it.
+            - One birthday check: anyone missing the day, the month or the year, with what's known and what's missing beside each name.
+            - Typing a birthday or a passing day no longer jumbles the numbers.
+            - Moving someone's family to its own tree keeps a marriage inside the family, such as an uncle married to a niece.
+            - No more gaps between families on the map, and it zooms out much further.
+            - Circles have the sky behind them, and their faces and badges are no longer cut off.
+            - Find someone counts a person who stands in two trees once.
+            Windows (beta)
+            - The map zooms out much further, and whoever is hidden stays off the map.
+            """
+        },
         release("1.4.6", "22 Dec 2026") {
             """
             Yggdrasil

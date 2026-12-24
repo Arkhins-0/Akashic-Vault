@@ -683,6 +683,8 @@ fun KitSheet(
     subtitle: String? = null,
     /** Small tiles at the end of the title (delete, copy), instead of big buttons at the foot. */
     actions: @Composable RowScope.() -> Unit = {},
+    /** Kept by the caller, so a list opened again comes back where it was left. */
+    scroll: androidx.compose.foundation.ScrollState? = null,
     content: @Composable ColumnScope.(close: (() -> Unit) -> Unit) -> Unit,
 ) {
     val canClose by rememberUpdatedState(dismissible)
@@ -698,7 +700,7 @@ fun KitSheet(
     ) {
         // Rows in a sheet sit still: no growing in, no scroll ticks.
         androidx.compose.runtime.CompositionLocalProvider(LocalMotion provides null, LocalInSheet provides true) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
+        Column(Modifier.verticalScroll(scroll ?: rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TintTile(icon, tint, 42.dp)
                 Spacer(Modifier.width(14.dp))

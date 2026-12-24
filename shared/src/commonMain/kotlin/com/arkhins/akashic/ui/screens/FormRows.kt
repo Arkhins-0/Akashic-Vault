@@ -362,6 +362,9 @@ internal fun slashed(digits: String): String = buildString { digits.forEachIndex
 
 /** A kept day ("1/8/2004", "11/08/2004", "11-08") as the digits the field holds: 01082004. */
 internal fun dayDigits(text: String): String {
+    // Being typed: the digits as they are. "21/1" is 2, 1, 1 on the way to 21-12, never 21-01, which would turn
+    // the next digit into the year's.
+    if (Regex("^\\d{0,2}$|^\\d{2}[/-]\\d{0,2}$|^\\d{2}[/-]\\d{2}[/-]\\d{0,4}$").matches(text)) return text.filter { it.isDigit() }
     val parts = text.split(Regex("[^0-9]+")).filter { it.isNotEmpty() }
     return if (parts.size <= 1) text.filter { it.isDigit() }.take(8)
     else parts.mapIndexed { i, x -> if (i < 2) x.padStart(2, '0') else x }.joinToString("").take(8)

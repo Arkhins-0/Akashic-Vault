@@ -408,9 +408,11 @@ data class TreeLook(
     val placed: Boolean = false,
     val x: Float = 0f,
     val y: Float = 0f,
+    /** Kept off the map until shown again. Never yours. */
+    val hidden: Boolean = false,
 ) {
     /** Nothing of the user's own in it: not worth keeping. */
-    val plain: Boolean get() = name.isBlank() && tint.isBlank() && !placed
+    val plain: Boolean get() = name.isBlank() && tint.isBlank() && !placed && !hidden
 
     companion object {
         /** The longest name a tree can be given. */

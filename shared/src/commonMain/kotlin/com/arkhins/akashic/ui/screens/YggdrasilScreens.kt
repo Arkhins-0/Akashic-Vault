@@ -645,7 +645,9 @@ internal class Viewport {
             restore = { v -> Viewport().apply { cam = TreeCam(v[0], v[1], v[2]); placed = v[3] > 0f } },
         )
     }
-    fun clampK(k: Float) = k.coerceIn(0.15f, 2.4f)
+    /** As far out as the map goes: set by the page, so a big tree can always be seen whole with room round it. */
+    var least = 0.15f
+    fun clampK(k: Float) = k.coerceIn(least, 2.4f)
     fun glide(to: TreeCam) {
         val from = cam
         scope.launch {
@@ -738,16 +740,20 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
         }
     }
     if (people.isEmpty()) { YggdrasilEmpty(state); return }
+    // Each tree's own name, colour and place, kept in the vault so every device shows the same.
+    val prefs by state.vault.prefs.collectAsState()
+    // Who's kept off the map: one as a "?", a line left out, a tree hidden whole. Only the view; edits use [people].
+    val hiddenTrees = remember(prefs.trees) { prefs.trees.filter { it.hidden && it.tree.isNotEmpty() }.map { it.tree }.toSet() }
+    val hidden = remember(people, hiddenTrees) { Family.hidden(people, hiddenTrees) }
+    val shownPeople = remember(people, hidden) { Family.visible(people, hidden) }
     // Whose eyes the tree is seen through: yours, or someone picked. Only the view changes, never what's saved.
     var asId by rememberSaveable { mutableStateOf<String?>(null) }
     val eyes = people.firstOrNull { it.id == asId && !it.me }
-    val seen = remember(people, eyes?.id) { if (eyes == null) people else people.map { it.copy(me = it.id == eyes.id) } }
+    val seen = remember(shownPeople, eyes?.id) { if (eyes == null) shownPeople else shownPeople.map { it.copy(me = it.id == eyes.id) } }
     // Friends and partners stand beside the tree, never in its rows.
     val kinSeen = remember(seen) { seen.filter { it.kin } }
-    val ties = remember(people) { people.filter { !it.kin } }
+    val ties = remember(shownPeople) { shownPeople.filter { !it.kin } }
     val words = rememberTreeWords(state, kinSeen, eyes?.id)
-    // Each tree's own name, colour and place, kept in the vault so every device shows the same.
-    val prefs by state.vault.prefs.collectAsState()
     val looks = remember(prefs.trees) { prefs.trees.associateBy { it.tree } }
     val placedAt = remember(prefs.trees) { prefs.trees.filter { it.placed }.associate { it.tree to (it.x to it.y) } }
     val map = remember(kinSeen, placedAt) { FamilyLayout.layTrees(kinSeen, placedAt) }
@@ -768,7 +774,14 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
     var sharing by remember { mutableStateOf(false) }
     // The ⋯ menu, the check-up, the circles; layers of friends and work, and a tag picked out.
     var more by remember { mutableStateOf(false) }
-    var checking by remember { mutableStateOf(false) }
+    var checking by rememberSaveable { mutableStateOf(false) }
+    // The check-up's list, and one of it shown on the map with its question at the foot. Back is the list again, where
+    // it was left; kept while their page is open, so coming back from it lands here too.
+    var checkKindId by rememberSaveable { mutableStateOf<String?>(null) }
+    val checkKind = checkKindId?.let { FamilyCheck.Kind.of(it) }
+    var checkOne by rememberSaveable { mutableStateOf<String?>(null) }
+    val checkScroll = rememberSaveable(checkKindId, saver = androidx.compose.foundation.ScrollState.Saver) { androidx.compose.foundation.ScrollState(0) }
+    var checkPx by remember { mutableFloatStateOf(0f) }
     var circles by rememberSaveable { mutableStateOf(false) }
     // Who's picked on the circles, and whether the open person's page was reached from there.
     var circlePick by rememberSaveable { mutableStateOf<String?>(null) }
@@ -832,7 +845,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
     val mover = remember { TreeMover() }
     val twin = remember(open, people) { open?.let { o -> byId[o]?.let { Family.twinOf(byId, it) } } }
     val links = remember(people, lit, open, trees) {
-        if (trees.size < 2) emptyList() else people.filter { it.sameAs.isNotEmpty() && it.sameAs in byId }.map { c ->
+        if (trees.size < 2) emptyList() else people.filter { it.sameAs.isNotEmpty() && it.sameAs in byId && it.id in map.spots && it.sameAs in map.spots }.map { c ->
             val openHere = open == c.id || open == c.sameAs
             // Clear when one of them is open, or the green way crosses here from one tree into the other.
             val crosses = c.id in lit && c.sameAs in lit && lit.any { it != c.id && byId[it]?.tree == c.tree } && lit.any { it != c.sameAs && byId[it]?.tree == byId[c.sameAs]?.tree }
@@ -849,7 +862,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
     val discs = if (trees.size < 2) emptyMap() else people.mapNotNull { p -> Family.twinOf(byId, p)?.let { o -> p.id to discColours.getValue(treeTint(o.tree)) } }.toMap()
     // The floating bar steps aside while a person is open: the panel sits at the foot.
     val bar = LocalBar.current
-    if (open != null && bar != null) DisposableEffect(bar) { bar.forms++; onDispose { bar.forms-- } }
+    if ((open != null || checkOne != null) && bar != null) DisposableEffect(bar) { bar.forms++; onDispose { bar.forms-- } }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val d = density.density
@@ -882,6 +895,8 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             if (k < 0.62f) return null
             return TreeCam((vw - map.width * k * d) / 2, top + ((vh - top - foot) - map.height * k * d).coerceAtLeast(0f) * 0.3f, k)
         }
+        // Out far enough to see the whole tree with room round it, however big it grows.
+        view.least = (min((vw - 20 * d) / (map.width * d), (vh - top - foot) / (map.height * d)) * 0.6f).coerceIn(0.02f, 0.15f)
         /** All of it in view, as small as it has to be. */
         fun everything(): TreeCam {
             val k = view.clampK(min((vw - 20 * d) / (map.width * d), (vh - top - foot) / (map.height * d)))
@@ -913,7 +928,9 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             }
         }
 
-        val only = marked
+        // Who the check-up is on (both, for a pair), bright in every tree they stand in.
+        val checkIds = checkOne?.split('|')?.toSet()?.let { ids -> ids + people.filter { it.sameAs in ids }.map { it.id } }
+        val only = checkIds ?: marked
         val shown: (String) -> Float = { id ->
             val chosen = if (only != null) (if (id in only) 1f else 0.16f) else if (tagOn != null) (if (id in dots) 1f else 0.2f) else if (side == null) 1f else {
                 val s = words.rels[id]?.side
@@ -934,6 +951,22 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             val k = view.clampK(min((vw - 20 * d) / ((x1 - x0) * d), (floor - top - 10 * d) / ((y1 - y0) * d)).coerceAtMost(1f))
             view.glide(TreeCam(vw / 2 - (x0 + x1) / 2 * k * d, top + (floor - top) / 2 - (y0 + y1) / 2 * k * d, k))
         }
+        /** Who the check-up is on, in the middle of the map between the header and its panel; a friend, by whom they're beside. */
+        fun fitCheck(ids: List<String>) {
+            val spots = ids.mapNotNull { id -> map.spots[id] ?: byId[id]?.let { p -> map.spots[p.tieOf.ifEmpty { me?.id.orEmpty() }] } }
+            if (spots.isEmpty()) return
+            val floor = (vh - checkPx).coerceAtLeast(top + 140 * d)
+            val x0 = spots.minOf { it.x }; val x1 = spots.maxOf { it.x } + FamilyLayout.CELL
+            val y0 = spots.minOf { it.y }; val y1 = spots.maxOf { it.y } + FamilyLayout.PHOTO
+            val fit = min((vw - 40 * d) / ((x1 - x0) * d), (floor - top - 40 * d) / ((y1 - y0) * d))
+            val k = view.clampK(min(fit, max(view.cam.k, 0.9f)))
+            view.glide(TreeCam(vw / 2 - (x0 + x1) / 2 * k * d, top + (floor - top) / 2 - (y0 + y1) / 2 * k * d, k))
+        }
+        // Once, when someone is picked and their panel has its size; from then on the map is the user's to move.
+        LaunchedEffect(checkOne, checkPx > 0f) {
+            val key = checkOne ?: run { checkPx = 0f; return@LaunchedEffect }
+            if (checkPx > 0f) fitCheck(key.split('|'))
+        }
         // A tree dropped where the finger left it, or the nearest place there that lies on no other tree. From then on
         // every tree stands where it is now: the first one moved by hand fixes them all.
         mover.onLift = { view.held = true }
@@ -943,7 +976,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             after.still = trees.firstOrNull { it != t && it in map.areas }
             saveLooks { now -> TreeLook.put(now, at) }
         }
-        if (!finding) {
+        if (!finding && !circles) {
         // The map fades out under the header, so nobody on it shows through the title and the chips.
         val fadeTo = top - 14 * d
         val fadeFrom = fadeTo - 26 * d
@@ -954,7 +987,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
                 blendMode = BlendMode.DstIn,
             )
         }) {
-            FamilyPlan(map, words, lit, focus = open, dim = shown, onBond = { a, b -> bond = a to b }, links = linkLines, labels = labels, discs = discs, onLabel = { treeOpen = it },
+            FamilyPlan(map, words, lit, focus = open ?: checkOne?.substringBefore('|'), dim = shown, onBond = { a, b -> bond = a to b }, links = linkLines, labels = labels, discs = discs, onLabel = { treeOpen = it },
                 // One tree alone has nowhere to go.
                 mover = mover.takeIf { trees.size > 1 }, zoom = { view.cam.k },
                 // Held: their family's way to a tree of its own, when they have family here that could go.
@@ -962,7 +995,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
                     val first = if (p.sameAs.isNotEmpty()) byId[p.sameAs] ?: p else p
                     if (p.known && p.name.isNotBlank() && FamilyEdits.sideOf(saved, first.id).let { it.goes.isNotEmpty() || it.tied.isNotEmpty() || it.own.isNotEmpty() }) moving = first.id
                 }),
-                beside = beside, dots = dots, onBeside = { besideOf = it }) { p -> show(p.id) }
+                beside = beside, dots = dots, onBeside = { besideOf = it }) { p -> if (checkOne == null) show(p.id) }
         }
 
         // ---- on top: the header and the sides ----
@@ -992,15 +1025,16 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
                     Text(eyes.shown, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp).widthIn(max = 140.dp), overflow = TextOverflow.Ellipsis)
                     Icon(Icons.Rounded.Close, "Back to your own view", Modifier.size(16.dp), tint = Color.White)
                 }
-                if (only != null) Row(
+                val searched = marked
+                if (searched != null && checkIds == null) Row(
                     Modifier.clip(RoundedCornerShape(50)).background(Tint.FAMILY.solid).clickable { marked = null }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.Search, null, Modifier.size(16.dp), tint = Color.White)
-                    Text("${only.size} found", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp))
+                    Text("${searched.size} found", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp))
                     Icon(Icons.Rounded.Close, "Show everyone again", Modifier.size(16.dp), tint = Color.White)
                 }
-                Chip("Everyone · ${people.count { it.sameAs.isEmpty() && it.kin }}", selected = side == null && tagOn == null) { side = null; tagOn = null }
+                Chip("Everyone · ${shownPeople.count { it.sameAs.isEmpty() && it.kin && it.id !in hidden.blank }}", selected = side == null && tagOn == null) { side = null; tagOn = null }
                 Chip("Father's side", selected = side == FamilySide.FATHER) { side = FamilySide.FATHER; tagOn = null }
                 Chip("Mother's side", selected = side == FamilySide.MOTHER) { side = FamilySide.MOTHER; tagOn = null }
                 Chip("Spouse's side", selected = side == FamilySide.SPOUSE) { side = FamilySide.SPOUSE; tagOn = null }
@@ -1013,7 +1047,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             }
         }
         val bottom = with(density) { barH.toDp() } + 16.dp
-        if (open == null) Row(
+        if (open == null && checkOne == null) Row(
             Modifier.align(Alignment.BottomStart).padding(start = 14.dp, bottom = bottom).clip(RoundedCornerShape(16.dp)).background(Tint.FAMILY.solid)
                 .clickable { adding = open ?: me?.id ?: people.first().id }.padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1021,7 +1055,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             Icon(Icons.Rounded.PersonAdd, null, Modifier.size(20.dp), tint = Color.White)
             Text("Add relative", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
         }
-        if (open == null) Column(Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = bottom), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (open == null && checkOne == null) Column(Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = bottom), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             RoundButton(Icons.Rounded.MyLocation, "Back to you") { view.glide(whole() ?: centreOn(me?.id, max(view.cam.k, 0.9f))) }
             RoundButton(Icons.Rounded.Add, "Zoom in") { view.zoomBy(1.35f, vw / 2, vh / 2) }
             RoundButton(Icons.Rounded.Remove, "Zoom out") { view.zoomBy(1 / 1.35f, vw / 2, vh / 2) }
@@ -1036,8 +1070,8 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
             // Everyone: the whole tree, as small as it has to be.
             view.glide(everything())
         }
-        } else FamilyFindPage(
-            state, people.filter { it.sameAs.isEmpty() && it.kin }, words, found, onClose = { finding = false },
+        } else if (finding) FamilyFindPage(
+            state, shownPeople.filter { it.sameAs.isEmpty() && it.kin && it.id !in hidden.blank }, words, found, onClose = { finding = false },
             // Found ones are bright in every tree they stand in.
             onMap = { ids -> marked = ids + people.filter { it.sameAs in ids }.map { it.id }; side = null; finding = false },
             onPick = { id -> finding = false; show(id); view.cam = centreOn(id, max(view.cam.k, 0.9f)) },
@@ -1045,6 +1079,13 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
         if (!finding) open?.let { id ->
             val p = people.firstOrNull { it.id == id }
             if (p == null) open = null
+            // Hidden: a "?" on the map, and nothing more of them until they're shown again.
+            else if (id in hidden.blank) KitSheet("Hidden", Tint.NEUTRAL, Icons.Rounded.VisibilityOff, { open = null }) { close ->
+                FactRow(Icons.Rounded.Visibility, Tint.FAMILY, "Show them again", "Name, photos and dates come back") {
+                    if (state.changeFamily { _, now -> FamilyEdits.unhide(saved, listOf(id), now) }) close {}
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             else {
                 val before = history.lastOrNull { h -> people.any { it.id == h } }?.let { h -> people.first { it.id == h } }
                 PersonPanel(
@@ -1123,10 +1164,23 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
                 state.sayUndo("Trees tidied") { state.vault.savePrefs(before); "Back where they were" }
             }),
         )
-        if (checking) CheckupSheet(state, onDismiss = { checking = false }) { id ->
-            checking = false
-            val p = byId[id]
-            if (p != null && !p.kin) tieOpen = id else if (p != null) { show(id); view.cam = centreOn(id, max(view.cam.k, 0.9f)) }
+        if (checking && checkOne == null) CheckupSheet(
+            state, checkKind, onList = { checkKindId = it?.id }, listScroll = checkScroll,
+            onDismiss = { checking = false; checkKindId = null },
+        ) { key -> open = null; checkOne = key }
+        checkOne?.let { key ->
+            val k = checkKind
+            if (k == null || !checking) LaunchedEffect(key) { checkOne = null }
+            else CheckPanel(
+                state, k, key, byId, Modifier.align(Alignment.BottomCenter),
+                onBack = { checkOne = null },
+                onOpenPerson = { id ->
+                    checkOne = null; checking = false; checkKindId = null
+                    val p = byId[id]
+                    if (p != null && !p.kin) tieOpen = id else if (p != null) { show(id); view.cam = centreOn(id, max(view.cam.k, 0.9f)) }
+                },
+                onHeight = { checkPx = it },
+            )
         }
         besideOf?.let { o ->
             val owner = byId[o]
@@ -1145,6 +1199,7 @@ fun YggdrasilScreen(state: AppState, focus: String, find: Boolean = false) {
                 typed = looks[t]?.name.orEmpty(), auto = treeAuto(t),
                 onName = { name -> saveLooks { now -> now + (t to (now[t] ?: TreeLook(t)).copy(name = name)) } },
                 onTint = { tint -> saveLooks { now -> now + (t to (now[t] ?: TreeLook(t)).copy(tint = tint.name)) } },
+                onHide = if (t.isEmpty()) null else ({ saveLooks { now -> now + (t to (now[t] ?: TreeLook(t)).copy(hidden = true)) }; state.sayUndo("${treeName(t)} hidden") { saveLooks { now -> now + (t to (now[t] ?: TreeLook(t)).copy(hidden = false)) }; "Shown again" } }),
                 onDismiss = { treeOpen = null },
             ) { treeOpen = null; open = null }
         }
@@ -1621,7 +1676,8 @@ private fun PersonPanel(
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(if (p.photos.isNotEmpty()) Modifier.clip(RoundedCornerShape(18.dp)).clickable { viewing = 0 } else Modifier) {
+                        // Not clipped: the age and gender sit half under the photo and would be cut off.
+                        Box(if (p.photos.isNotEmpty()) Modifier.clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { viewing = 0 } else Modifier) {
                             FamilyFace(p, 60.dp, Family.tag(p, today), null, p.contactId.isNotBlank())
                         }
                         Column(Modifier.weight(1f).padding(start = 16.dp)) {
@@ -1864,7 +1920,7 @@ private fun LinksSheet(state: AppState, people: List<FamilyPerson>, p: FamilyPer
 private fun TreeSheet(
     state: AppState, saved: List<FamilyPerson>, tree: String, name: String, tint: Tint, others: List<Triple<String, String, Tint>>,
     typed: String, auto: String, onName: (String) -> Unit, onTint: (Tint) -> Unit,
-    onDismiss: () -> Unit, onGone: () -> Unit,
+    onDismiss: () -> Unit, onHide: (() -> Unit)? = null, onGone: () -> Unit,
 ) {
     val inIt = remember(saved, tree) { saved.filter { it.tree == tree } }
     // As the sheet opened: once the tree is merged away, the sheet closes still saying what it was.
@@ -1930,6 +1986,7 @@ private fun TreeSheet(
                 close {}
             }
         }
+        onHide?.let { hide -> FactRow(Icons.Rounded.VisibilityOff, Tint.NEUTRAL, "Hide this tree", "Show it again from ⋯ · Hidden") { close { hide(); onGone() } } }
         FactRow(Icons.Rounded.DeleteOutline, Tint.DANGER, "Take out the whole tree", if (inIt.size == 1) "1 person" else "${inIt.size} people") { sure = true }
         Spacer(Modifier.height(8.dp))
     }
@@ -2131,6 +2188,8 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
     var wed by remember { mutableStateOf(partner?.let { pt -> if (existing != null) index.marriages(pt.id).indexOfFirst { it.id == existing.id } + 1 else index.marriages(pt.id).size + 1 } ?: 0) }
     var order by remember { mutableStateOf((existing?.birthOrder ?: if (showOrder) max(siblings.maxOfOrNull { it.birthOrder } ?: 0, siblings.size) + 1 else 0).coerceIn(0, FamilyEdits.MOST)) }
     var inAll by remember { mutableStateOf(0) }
+    // How they stand on the map, as kept for them or for whoever they are in another tree.
+    var hideAs by remember { mutableStateOf(existing?.let { e -> listOf(e.hide) + saved.filter { o -> (o.id == e.sameAs || (o.sameAs == e.id && o.sameAs.isNotEmpty())) }.map { it.hide } }.orEmpty().let { all -> if (Family.HIDE_LINE in all) Family.HIDE_LINE else if (Family.HIDE_ONE in all) Family.HIDE_ONE else "" }) }
 
     var bornMode by remember { mutableStateOf(when { existing == null -> "none"; existing.bornAbout -> "age"; existing.born.month > 0 -> "day"; existing.born.year > 0 -> "year"; else -> "none" }) }
     var bornDay by remember { mutableStateOf(existing?.let { dayOf(it.born) }.orEmpty()) }
@@ -2193,6 +2252,7 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
         val now = nowMillis()
         return if (tieMode && existing == null) FamilyEdits.add(people, person, FamilyEdits.How.ALONE, baseId.ifBlank { null }, newId = newId, now = now)
         else if (existing != null) FamilyEdits.change(people, person, if (showOrder) order else null, partner?.id, wed, newId, now, parents = childOf)
+            .let { if (tieMode || person.me) it else FamilyEdits.hide(it, myId, hideAs, now) }
         else FamilyEdits.add(
             people, person,
             when (how) { "parent" -> FamilyEdits.How.PARENT; "spouse" -> FamilyEdits.How.SPOUSE; "child" -> FamilyEdits.How.CHILD; "sibling" -> FamilyEdits.How.SIBLING; else -> FamilyEdits.How.ALONE },
@@ -2371,6 +2431,15 @@ fun FamilyEditScreen(state: AppState, id: String?, baseId: String, how: String) 
                             }
                         }
                     }
+                }
+            }
+            // Kept off the map, not taken out: their name, photos and dates come back when shown again.
+            if (!tieMode && existing != null && !p.me) {
+                Section("On the map")
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Chip("Shown", Tint.FAMILY, selected = hideAs.isEmpty()) { hideAs = "" }
+                    Chip("Hide this person", Tint.NEUTRAL, selected = hideAs == Family.HIDE_ONE) { hideAs = Family.HIDE_ONE }
+                    Chip("Hide their line", Tint.NEUTRAL, selected = hideAs == Family.HIDE_LINE) { hideAs = Family.HIDE_LINE }
                 }
             }
             Section("More")

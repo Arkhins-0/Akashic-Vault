@@ -7,7 +7,7 @@ package com.arkhins.akashic.vault
 object FamilyCheck {
     enum class Kind(val id: String, val title: String) {
         PHOTO("photo", "No photo"),
-        BIRTHDAY("birthday", "No birthday"),
+        BIRTHDAY("birthday", "Birthday missing"),
         GENDER("gender", "Gender not set"),
         PHONE("phone", "No phone"),
         UNKNOWN("unknown", "\"?\" to fill in"),
@@ -15,7 +15,8 @@ object FamilyCheck {
         CONTACT_BIRTHDAY("cbirthday", "Birthday differs from the contact"),
         DUPLICATE("dup", "May be the same person"),
         ;
-        companion object { fun of(id: String) = entries.firstOrNull { it.id == id.substringBefore(':') } }
+        // "year" was a check of its own once: what was said to it belongs to the birthday now.
+        companion object { fun of(id: String) = id.substringBefore(':').let { k -> if (k == "year") BIRTHDAY else entries.firstOrNull { it.id == k } } }
     }
 
     class Rule(val id: String, val title: String, val kind: Kind)
@@ -52,7 +53,11 @@ object FamilyCheck {
         val out = mutableListOf<Gap>()
         fun add(k: Kind, list: List<FamilyPerson>) { if (list.isNotEmpty()) out += Gap(k, list.map { it.id }) }
         add(Kind.PHOTO, known.filter { it.photos.isEmpty() && open(it, Kind.PHOTO) })
-        add(Kind.BIRTHDAY, known.filter { !it.born.known && open(it, Kind.BIRTHDAY) })
+        // Any part of it: the day, the month or the year. A year once said "Not known" isn't asked again.
+        add(Kind.BIRTHDAY, known.filter { p ->
+            val part = birthdayGap(p.born) ?: return@filter false
+            open(p, Kind.BIRTHDAY) && !(part == YEAR_MISSING && "year" in p.skip)
+        })
         add(Kind.GENDER, known.filter { it.gender.isEmpty() && open(it, Kind.GENDER) })
         add(Kind.PHONE, known.filter { p -> open(p, Kind.PHONE) && byContact[p.contactId]?.phones?.isNotEmpty() != true })
         add(Kind.UNKNOWN, own.filter { it.kin && !it.known && open(it, Kind.UNKNOWN) })
@@ -80,6 +85,21 @@ object FamilyCheck {
         }
         if (pairs.isNotEmpty()) out += Gap(Kind.DUPLICATE, pairs.flatMap { listOf(it.first, it.second) }.distinct(), pairs)
         return out
+    }
+
+    const val MISSING = "Missing"
+    const val YEAR_MISSING = "Year missing"
+    const val DAY_MISSING = "Day missing"
+
+    /** What of a birthday isn't known: all of it, the year, or the day (and month); null when it's whole. */
+    fun birthdayGap(d: FamilyDate): String? {
+        val day = d.month in 1..12 && d.day in 1..31
+        return when {
+            !d.known -> MISSING
+            d.year <= 0 -> YEAR_MISSING
+            !day -> DAY_MISSING
+            else -> null
+        }
     }
 
     /** How many questions there are, for the dot on the ✓. */

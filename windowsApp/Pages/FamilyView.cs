@@ -168,11 +168,18 @@ public sealed class FamilyView : View
     private double Cell => _map["cell"]?.GetValue<double>() ?? 96;
     private double Photo => _map["photo"]?.GetValue<double>() ?? 60;
 
+    /// <summary>As far out as the map goes: far enough to see the whole tree with room round it, however big it grows.</summary>
+    private double Least()
+    {
+        if (W0 <= 0 || H0 <= 0 || _host.ActualWidth <= 0) return 0.2;
+        return Math.Clamp(Math.Min((_host.ActualWidth - 40) / W0, (_host.ActualHeight - 60) / H0) * 0.6, 0.02, 0.2);
+    }
+
     /// <summary>Zooms about a point of the window, which stays where it is.</summary>
     private void ZoomAt(Point p, double factor)
     {
         var was = _move.ScaleX;
-        var now = Math.Clamp(was * factor, 0.2, 2.5);
+        var now = Math.Clamp(was * factor, Least(), 2.5);
         _move.TranslateX = p.X - (p.X - _move.TranslateX) / was * now;
         _move.TranslateY = p.Y - (p.Y - _move.TranslateY) / was * now;
         _move.ScaleX = _move.ScaleY = now;
@@ -182,7 +189,7 @@ public sealed class FamilyView : View
     private void Fit()
     {
         if (W0 <= 0 || _host.ActualWidth <= 0) return;
-        var s = Math.Clamp(Math.Min((_host.ActualWidth - 40) / W0, (_host.ActualHeight - 60) / H0), 0.2, 1);
+        var s = Math.Clamp(Math.Min((_host.ActualWidth - 40) / W0, (_host.ActualHeight - 60) / H0), Least(), 1);
         _move.ScaleX = _move.ScaleY = s;
         _move.TranslateX = (_host.ActualWidth - W0 * s) / 2;
         _move.TranslateY = Math.Max(20, (_host.ActualHeight - H0 * s) / 2);

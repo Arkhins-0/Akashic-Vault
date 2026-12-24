@@ -23,8 +23,8 @@ android {
         targetSdk = 35
         // Three numbers; each build adds the commit it came from: 1.0.0+a347d5f, 1.0.0-beta+a347d5f.
         // Raise versionCode with every build you publish: the updater compares it.
-        versionCode = 19
-        versionName = "1.4.6"
+        versionCode = 20
+        versionName = "1.4.7"
     }
     // The release signing key, from local.properties next to settings.gradle.kts (never committed),
     // beside sdk.dir and github.clientId, so one file holds everything that is this computer's own:

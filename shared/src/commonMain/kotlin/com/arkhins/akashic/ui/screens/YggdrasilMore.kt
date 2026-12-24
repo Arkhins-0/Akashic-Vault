@@ -3,6 +3,7 @@ package com.arkhins.akashic.ui.screens
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -34,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
@@ -286,7 +289,7 @@ internal fun CirclesPage(
     val quiet = remember { MutableInteractionSource() }
     com.arkhins.akashic.ui.PlatformBackHandler(true) { if (picked != null) onPick(null) else onClose() }
     Box(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.statusBars)
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)
             .clickable(quiet, indication = null) { onPick(null) },
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -294,7 +297,7 @@ internal fun CirclesPage(
                 RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back to the tree") { onClose() }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text("Yggdrasil", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Tint.FAMILY.ink)
-                    Text("Circles", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                    Text("Circles", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                 }
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -323,7 +326,8 @@ internal fun CirclesPage(
                 faces.forEach { f ->
                     val on = f.p.id == picked
                     Box(
-                        Modifier.offset(f.x.dp, f.y.dp).size(34.dp).clip(RoundedCornerShape(10.dp)).clickable {
+                        // Not clipped: the gender sits half under the face and would be cut off.
+                        Modifier.offset(f.x.dp, f.y.dp).size(34.dp).clickable(quiet, indication = null) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onPick(if (on) null else f.p.id)
                         },
@@ -402,20 +406,36 @@ private fun checkTint(k: FamilyCheck.Kind): Tint = when (k) {
 internal fun rememberGaps(state: AppState, saved: List<FamilyPerson>): List<FamilyCheck.Gap> {
     val contacts by state.vault.contacts.collectAsState()
     val settings by state.settings.state.collectAsState()
-    return remember(saved, contacts, settings.familyRules) { FamilyCheck.gaps(saved, contacts, settings.familyRules.toSet()) }
+    val prefs by state.vault.prefs.collectAsState()
+    return remember(saved, contacts, settings.familyRules, prefs.trees) {
+        // Nothing is asked about anyone hidden.
+        val h = Family.hidden(saved, prefs.trees.filter { it.hidden && it.tree.isNotEmpty() }.map { it.tree }.toSet())
+        val off = h.blank + h.gone
+        FamilyCheck.gaps(saved, contacts, settings.familyRules.toSet()).mapNotNull { g ->
+            val pairs = g.pairs.filter { it.first !in off && it.second !in off }
+            FamilyCheck.Gap(g.kind, g.ids.filter { it !in off }, pairs).takeIf { it.size > 0 }
+        }
+    }
 }
 
-/** Opened from the ✓: each row one kind of gap, with the faces it's about; Ignored and the rules at the foot. */
+/**
+ * Opened from the ✓: each row one kind of gap, with the faces it's about; Ignored and the rules at the foot. A row lists
+ * its people ([listing]); one picked goes to the map with its question at the foot ([onPick]: an id, or "a|b" for a pair).
+ */
 @Composable
-internal fun CheckupSheet(state: AppState, onDismiss: () -> Unit, onOpenPerson: (String) -> Unit) {
+internal fun CheckupSheet(
+    state: AppState, listing: FamilyCheck.Kind?, onList: (FamilyCheck.Kind?) -> Unit, listScroll: ScrollState,
+    onDismiss: () -> Unit, onPick: (String) -> Unit,
+) {
     val saved by state.vault.family.collectAsState()
     val people = remember(saved) { Family.withTwins(saved).associateBy { it.id } }
     val gaps = rememberGaps(state, saved)
-    var filling by remember { mutableStateOf<FamilyCheck.Kind?>(null) }
     var ignored by remember { mutableStateOf(false) }
-    filling?.let { k ->
+    listing?.let { k ->
         val gap = gaps.firstOrNull { it.kind == k }
-        if (gap == null) filling = null else FillSheet(state, gap, people, onDismiss = { filling = null }, onOpenPerson = { id -> filling = null; onOpenPerson(id) })
+        // Nobody left in it: back to the check-up.
+        if (gap == null) { LaunchedEffect(k) { onList(null) }; return }
+        GapListSheet(state, gap, people, listScroll, onDismiss = { onList(null) }, onPick = onPick)
         return
     }
     if (ignored) { IgnoredSheet(state) { ignored = false }; return }
@@ -425,7 +445,7 @@ internal fun CheckupSheet(state: AppState, onDismiss: () -> Unit, onOpenPerson: 
             val faces = g.ids.mapNotNull { people[it] }
             FactRow(checkIcon(g.kind), checkTint(g.kind), g.kind.title, faces.take(4).joinToString(", ") { it.shown } + if (faces.size > 4) " +${faces.size - 4}" else "", trailing = {
                 Text("${g.size}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = checkTint(g.kind).ink)
-            }) { filling = g.kind }
+            }) { onList(g.kind) }
         }
         val skipped = saved.sumOf { it.skip.size }
         FactRow(Icons.Rounded.VisibilityOff, Tint.NEUTRAL, "Ignored", if (skipped == 0) "Nothing said \"Not known\" yet" else "$skipped said \"Not known\" · rules") { ignored = true }
@@ -433,97 +453,165 @@ internal fun CheckupSheet(state: AppState, onDismiss: () -> Unit, onOpenPerson: 
     }
 }
 
-/** One gap, one person at a time: only the field that's missing. Save · next, Later, or Not known. */
+/** What they have now and what's missing of it, for the rows and the panel: ("21 Dec", "Year missing"). Null: nothing to add. */
+private fun gapNow(k: FamilyCheck.Kind, p: FamilyPerson, contact: ContactItem?): Pair<String?, String>? = when (k) {
+    FamilyCheck.Kind.BIRTHDAY -> FamilyCheck.birthdayGap(p.born)?.let { part -> p.born.show().ifBlank { null } to part }
+    FamilyCheck.Kind.CONTACT_BIRTHDAY -> "Tree ${p.born.show()}" to "Contact ${contact?.birthday?.show().orEmpty()}"
+    FamilyCheck.Kind.PHONE -> contact?.name to (if (contact == null) "No contact" else "No phone")
+    else -> null
+}
+
 @Composable
-private fun FillSheet(state: AppState, gap: FamilyCheck.Gap, people: Map<String, FamilyPerson>, onDismiss: () -> Unit, onOpenPerson: (String) -> Unit) {
+private fun NowText(now: Pair<String?, String>, tint: Tint) {
+    Column(Modifier.padding(start = 8.dp).widthIn(max = 150.dp), horizontalAlignment = Alignment.End) {
+        now.first?.let { Text(it, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Text(now.second, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = tint.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** One gap's people as a list, each with what they have now beside the arrow; a tap shows them on the map. */
+@Composable
+private fun GapListSheet(state: AppState, gap: FamilyCheck.Gap, people: Map<String, FamilyPerson>, scroll: ScrollState, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val saved by state.vault.family.collectAsState()
     val contacts by state.vault.contacts.collectAsState()
+    val joined = remember(saved) { Family.Joined(saved) }
     val k = gap.kind
-    var later by remember(k) { mutableStateOf(setOf<String>()) }
+    val tint = checkTint(k)
+    val byContact = remember(contacts) { contacts.associateBy { it.id } }
+    val arrow: @Composable () -> Unit = { Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    KitSheet(k.title, tint, checkIcon(k), onDismiss, subtitle = if (gap.size == 1) (if (k == FamilyCheck.Kind.DUPLICATE) "1 pair" else "1 person") else if (k == FamilyCheck.Kind.DUPLICATE) "${gap.size} pairs" else "${gap.size} people", scroll = scroll) { _ ->
+        if (k == FamilyCheck.Kind.DUPLICATE) gap.pairs.forEach { (a, b) ->
+            val x = people[a] ?: return@forEach
+            val y = people[b] ?: return@forEach
+            val years = listOf(x, y).map { it.born.show().ifBlank { "?" } }
+            PersonRow(x, "and ${y.shown}" + (joined.relation(y.id)?.en?.let { " · $it" } ?: ""), tint, trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (years.any { it != "?" }) NowText(years[0] to years[1], tint)
+                    arrow()
+                }
+            }) { onPick("$a|$b") }
+        } else gap.ids.forEach { id ->
+            val p = people[id] ?: return@forEach
+            val now = gapNow(k, p, byContact[p.contactId])
+            PersonRow(p, joined.relation(p.id)?.en.orEmpty(), tint, trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    now?.let { NowText(it, tint) }
+                    arrow()
+                }
+            }) { onPick(id) }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+/**
+ * One gap of one person (or a pair) while the map shows them: at the foot, so the map above still pans and zooms, until
+ * Back takes the list back where it was. Only the missing part is asked. Once it's filled in, here or on their page,
+ * the list comes back on its own.
+ */
+@Composable
+internal fun CheckPanel(
+    state: AppState, k: FamilyCheck.Kind, key: String, people: Map<String, FamilyPerson>, modifier: Modifier,
+    onBack: () -> Unit, onOpenPerson: (String) -> Unit, onHeight: (Float) -> Unit,
+) {
+    val saved by state.vault.family.collectAsState()
+    val contacts by state.vault.contacts.collectAsState()
+    val gaps = rememberGaps(state, saved)
+    val joined = remember(saved) { Family.Joined(saved) }
     val dup = k == FamilyCheck.Kind.DUPLICATE
-    val queue = if (dup) gap.pairs.filter { "${it.first}|${it.second}" !in later }.map { "${it.first}|${it.second}" } else gap.ids.filter { it !in later }
-    val key = queue.firstOrNull()
-    if (key == null) { LaunchedEffect(Unit) { onDismiss() }; return }
-    val id = key.substringBefore('|')
-    val p = people[id] ?: run { later = later + key; return }
+    val gap = gaps.firstOrNull { it.kind == k }
+    val still = gap != null && (if (dup) gap.pairs.any { "${it.first}|${it.second}" == key } else key in gap.ids)
+    val p = people[key.substringBefore('|')]
+    if (!still || p == null) { LaunchedEffect(key) { onBack() }; return }
     val other = if (dup) people[key.substringAfter('|')] else null
     val contact = contacts.firstOrNull { it.id == p.contactId }
-    var day by remember(key) { mutableStateOf(contact?.birthday?.takeIf { it.valid }?.let { dayOf(FamilyDate(it.year.coerceAtLeast(0), it.month, it.day)) }.orEmpty()) }
+    val tint = checkTint(k)
+    // What's known already, or the contact's, ready to finish; for a contact that differs, the contact's.
+    var day by remember(key) { mutableStateOf(run {
+        val theirs = contact?.birthday?.takeIf { it.valid }?.let { dayOf(FamilyDate(it.year.coerceAtLeast(0), it.month, it.day)) }.orEmpty()
+        if (k == FamilyCheck.Kind.CONTACT_BIRTHDAY) theirs.ifEmpty { dayOf(p.born) } else dayOf(p.born).ifEmpty { theirs }
+    }) }
     var gender by remember(key) { mutableStateOf("") }
     var name by remember(key) { mutableStateOf("") }
     var linking by remember(key) { mutableStateOf(false) }
-    fun change(work: (List<FamilyPerson>, () -> String, Long) -> List<FamilyPerson>) {
-        state.changeFamily { newId, now -> work(saved, newId, now) }
-    }
-    fun notKnown() = change { list, _, now -> FamilyCheck.skip(list, p.id, if (dup && other != null) "dup:${other.id}" else k.id, now) }
-    fun update(q: FamilyPerson) = change { list, newId, now -> FamilyEdits.change(list, q, newId = newId, now = now) }
-    val tint = checkTint(k)
-    KitSheet(k.title, tint, checkIcon(k), onDismiss, subtitle = if (queue.size == 1) "Last one" else "${queue.size} to go") { _ ->
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            FamilyFace(p, 60.dp, Family.tag(p, ymd()), null, p.contactId.isNotBlank())
-            Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                Text(p.shown, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (!p.kin) Text(tieLabel(p.tie), style = MaterialTheme.typography.labelLarge, color = tieTint(p.tie).ink)
+    fun change(work: (List<FamilyPerson>, () -> String, Long) -> List<FamilyPerson>): Boolean = state.changeFamily { newId, now -> work(saved, newId, now) }
+    fun notKnown() { if (change { list, _, now -> FamilyCheck.skip(list, p.id, if (dup && other != null) "dup:${other.id}" else k.id, now) }) onBack() }
+    fun update(q: FamilyPerson) { if (change { list, newId, now -> FamilyEdits.change(list, q, newId = newId, now = now) }) onBack() }
+    com.arkhins.akashic.ui.PlatformBackHandler(true) { onBack() }
+    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    Column(
+        modifier.widthIn(max = 640.dp).fillMaxWidth().onSizeChanged { onHeight(it.height.toFloat()) }
+            .shadow(18.dp, shape, clip = false).clip(shape).background(MaterialTheme.colorScheme.background)
+            // The map under it doesn't take its taps and drags.
+            .pointerInput(Unit) { detectTapGestures { } }
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 12.dp),
+    ) {
+        CompositionLocalProvider(com.arkhins.akashic.ui.components.LocalMotion provides null, com.arkhins.akashic.ui.components.LocalInSheet provides true) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ToolbarAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back to the list") { onBack() }
+            Spacer(Modifier.width(12.dp))
+            FamilyFace(p, 48.dp, Family.tag(p, ymd()), null, p.contactId.isNotBlank())
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(p.shown, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val line = if (p.kin) joined.relation(p.id)?.en.orEmpty() else tieLabel(p.tie)
+                if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                gapNow(k, p, contact)?.let { (have, missing) ->
+                    Text(listOfNotNull(have, missing).joinToString(" · "), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = tint.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             ToolbarAction(Icons.Rounded.OpenInNew, "Open ${p.shown}") { onOpenPerson(p.id) }
         }
-        var ready = true
-        var save: () -> Unit = {}
+        Spacer(Modifier.height(10.dp))
+        var save: (() -> Unit)? = null
+        var ready = false
         when (k) {
             FamilyCheck.Kind.BIRTHDAY, FamilyCheck.Kind.CONTACT_BIRTHDAY -> {
-                val b = contact?.birthday?.takeIf { it.valid }
-                if (k == FamilyCheck.Kind.CONTACT_BIRTHDAY && b != null) {
-                    FactRow(Icons.Rounded.AccountTree, Tint.FAMILY, "Tree: ${p.born.show()}")
-                    FactRow(Icons.Rounded.Contacts, Tint.CONTACT, "Contact: ${b.show()}")
-                }
                 val parsed = parseFamilyDay(day)
-                androidx.compose.material3.OutlinedTextField(
-                    day, { v -> day = v.filter { it.isDigit() || it == '/' }.take(10) }, Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    label = { Text("Birthday, DD/MM/YYYY") }, singleLine = true, trailingIcon = { DayPick(parsed, tint, "birthday") { day = it } },
+                val digits = dayDigits(day)
+                // A year already known stays when only the day and month are typed.
+                val merged = parsed?.let { if (it.year <= 0 && p.born.year > 0) it.copy(year = p.born.year) else it }
+                FormField(
+                    Icons.Rounded.Event, tint, "Birthday", digits, { v -> day = slashed(v.filter { it.isDigit() }.take(8)) },
+                    if (p.born.year > 0 && p.born.month !in 1..12) "DD-MM, born ${p.born.year}" else "DD-MM-YYYY or DD-MM",
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number, visualTransformation = DayDashes,
+                    error = if (digits.length == 8 && parsed == null) "Not a real day" else null,
+                    trailing = { DayPick(merged, tint, "birthday") { day = it } },
                 )
-                ready = parsed != null
-                save = { parsed?.let { update(p.copy(born = it, bornAbout = false)) } }
+                ready = merged != null && merged != p.born
+                save = { merged?.let { update(p.copy(born = it, bornAbout = false)) } }
             }
             FamilyCheck.Kind.GENDER -> {
-                Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("m" to "Male", "f" to "Female", "t" to "Trans").forEach { (g, label) -> Chip(label, tint, selected = gender == g) { gender = g } }
                 }
                 ready = gender.isNotEmpty()
                 save = { update(p.copy(gender = gender)) }
             }
             FamilyCheck.Kind.UNKNOWN -> {
-                androidx.compose.material3.OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().padding(vertical = 6.dp), label = { Text("Their name") }, singleLine = true)
+                androidx.compose.material3.OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().padding(vertical = 4.dp), label = { Text("Their name") }, singleLine = true)
                 ready = name.isNotBlank()
                 save = { update(p.copy(known = true, name = name.trim())) }
             }
-            FamilyCheck.Kind.PHONE -> {
-                FactRow(Icons.Rounded.Contacts, Tint.CONTACT, contact?.name ?: "Link a contact", if (contact != null) "The contact has no phone" else "Their phone comes from it") { linking = true }
-                ready = false
-            }
-            FamilyCheck.Kind.PHOTO, FamilyCheck.Kind.ORDER -> {
-                FactRow(Icons.Rounded.Edit, tint, if (k == FamilyCheck.Kind.PHOTO) "Add a photo on their page" else "Set their place on their page") { onDismiss(); state.push(Screen.FamilyEdit(p.id)) }
-                ready = false
-            }
-            FamilyCheck.Kind.DUPLICATE -> {
-                if (other != null) PersonRow(other, listOfNotNull(other.born.takeIf { it.known }?.show(), tieLabel(other.tie).takeIf { !other.kin }).joinToString(" · "), tint) { onOpenPerson(other.id) }
-                ready = false
-            }
+            FamilyCheck.Kind.PHONE -> FactRow(Icons.Rounded.Contacts, Tint.CONTACT, contact?.name ?: "Link a contact", if (contact != null) "The contact has no phone" else "Their phone comes from it") { linking = true }
+            // Kept open: back from their page, the panel is here again, or the list once it's filled in.
+            FamilyCheck.Kind.PHOTO, FamilyCheck.Kind.ORDER ->
+                FactRow(Icons.Rounded.Edit, tint, if (k == FamilyCheck.Kind.PHOTO) "Add a photo on their page" else "Set their place on their page") { state.push(Screen.FamilyEdit(p.id)) }
+            FamilyCheck.Kind.DUPLICATE -> if (other != null) PersonRow(
+                other, listOfNotNull(joined.relation(other.id)?.en, other.born.takeIf { it.known }?.show(), tieLabel(other.tie).takeIf { !other.kin }).joinToString(" · "), tint,
+                trailing = { Icon(Icons.Rounded.OpenInNew, "Open ${other.shown}", tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            ) { onOpenPerson(other.id) }
         }
         Spacer(Modifier.height(10.dp))
-        if (ready || k == FamilyCheck.Kind.BIRTHDAY || k == FamilyCheck.Kind.CONTACT_BIRTHDAY || k == FamilyCheck.Kind.GENDER || k == FamilyCheck.Kind.UNKNOWN) {
-            MainButton("Save · next", Modifier.fillMaxWidth(), enabled = ready) { save() }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when { dup -> "Not the same"; k == FamilyCheck.Kind.CONTACT_BIRTHDAY -> "Keep the tree's"; else -> "Not known" },
+                color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(com.arkhins.akashic.ui.components.cardColor()).clickable { notKnown() }.padding(14.dp),
+            )
+            save?.let { s -> MainButton("Save", Modifier.weight(1f), enabled = ready) { s() } }
         }
-        if (k == FamilyCheck.Kind.CONTACT_BIRTHDAY) Text(
-            "Keep the tree's", color = Tint.FAMILY.ink, fontWeight = FontWeight.Bold,
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { notKnown() }.padding(12.dp),
-        )
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Later", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(com.arkhins.akashic.ui.components.cardColor()).clickable { later = later + key }.padding(14.dp))
-            Text(if (dup) "Not the same" else "Not known", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(com.arkhins.akashic.ui.components.cardColor()).clickable { notKnown() }.padding(14.dp))
         }
-        Spacer(Modifier.height(12.dp))
     }
     if (linking) ContactPicker(contacts, p.name, make = { n, number ->
         val words = n.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
@@ -566,6 +654,68 @@ private fun IgnoredSheet(state: AppState, onDismiss: () -> Unit) {
     }
 }
 
+/** Everything kept off the map: trees, lines and people, each to tick and show again. */
+@Composable
+private fun HiddenSheet(state: AppState, onDismiss: () -> Unit) {
+    val saved by state.vault.family.collectAsState()
+    val prefs by state.vault.prefs.collectAsState()
+    val settings by state.settings.state.collectAsState()
+    val people = remember(saved) { Family.withTwins(saved) }
+    val byId = remember(people) { people.associateBy { it.id } }
+    val joined = remember(saved) { Family.Joined(saved) }
+    val trees = remember(prefs.trees, saved) { prefs.trees.filter { it.hidden && it.tree.isNotEmpty() && saved.any { p -> p.tree == it.tree } } }
+    // One row for each person, under the id they first are.
+    val marked = remember(saved) {
+        saved.filter { it.hide.isNotEmpty() }.map { p -> (p.sameAs.takeIf { it.isNotEmpty() && it in byId } ?: p.id) to p.hide }.distinctBy { it.first }
+    }
+    val inLine = remember(saved, marked) {
+        marked.filter { it.second == Family.HIDE_LINE }.associate { (id, _) -> id to Family.hidden(saved.map { q -> if (q.hide.isNotEmpty() && q.id != id && q.sameAs != id) q.copy(hide = "") else q }).gone.size }
+    }
+    var picked by remember { mutableStateOf(setOf<String>()) }
+    fun treeTitle(t: String): String = prefs.trees.firstOrNull { it.tree == t }?.name?.takeIf { it.isNotBlank() }
+        ?: (byId[t]?.let { root -> (joined.relation(root.id)?.let { r -> if (settings.familyWords == "ta") r.ta else r.en }?.takeIf { it.isNotBlank() } ?: root.shown) + "'s family" } ?: "Another family")
+    val all = trees.map { "tree:${it.tree}" } + marked.map { it.first }
+    KitSheet("Hidden", Tint.NEUTRAL, Icons.Rounded.VisibilityOff, onDismiss, subtitle = if (all.isEmpty()) "Nothing hidden" else "${all.size} kept off the map") { close ->
+        if (all.isEmpty()) { Spacer(Modifier.height(8.dp)); return@KitSheet }
+        @Composable fun Tick(key: String) = androidx.compose.material3.Checkbox(key in picked, { v -> picked = if (v) picked + key else picked - key })
+        FactRow(Icons.Rounded.DoneAll, Tint.FAMILY, if (picked.size == all.size) "Untick all" else "Tick all") { picked = if (picked.size == all.size) emptySet() else all.toSet() }
+        if (trees.isNotEmpty()) {
+            PanelLabel("Trees")
+            trees.forEach { t ->
+                val key = "tree:${t.tree}"
+                val n = saved.count { it.tree == t.tree }
+                FactRow(Icons.Rounded.AccountTree, Tint.NEUTRAL, treeTitle(t.tree), if (n == 1) "1 person" else "$n people", trailing = { Tick(key) }) { picked = if (key in picked) picked - key else picked + key }
+            }
+        }
+        val lines = marked.filter { it.second == Family.HIDE_LINE }
+        if (lines.isNotEmpty()) {
+            PanelLabel("Lines")
+            lines.forEach { (id, _) ->
+                val p = byId[id] ?: return@forEach
+                val n = inLine[id] ?: 1
+                PersonRow(p, listOfNotNull(joined.relation(id)?.en?.takeIf { it.isNotBlank() }, if (n == 1) "Just them" else "$n people").joinToString(" · "), Tint.NEUTRAL, trailing = { Tick(id) }) { picked = if (id in picked) picked - id else picked + id }
+            }
+        }
+        val ones = marked.filter { it.second == Family.HIDE_ONE }
+        if (ones.isNotEmpty()) {
+            PanelLabel("People")
+            ones.forEach { (id, _) ->
+                val p = byId[id] ?: return@forEach
+                PersonRow(p, joined.relation(id)?.en.orEmpty(), Tint.NEUTRAL, trailing = { Tick(id) }) { picked = if (id in picked) picked - id else picked + id }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        MainButton(if (picked.isEmpty()) "Show again" else "Show ${picked.size} again", Modifier.fillMaxWidth(), enabled = picked.isNotEmpty()) {
+            val treesBack = picked.filter { it.startsWith("tree:") }.map { it.removePrefix("tree:") }.toSet()
+            val peopleBack = picked.filter { !it.startsWith("tree:") }
+            if (treesBack.isNotEmpty()) state.vault.savePrefs(prefs.copy(trees = prefs.trees.map { if (it.tree in treesBack) it.copy(hidden = false) else it }.filter { !it.plain }))
+            val everything = picked.size == all.size
+            if (peopleBack.isEmpty() || state.changeFamily { _, now -> FamilyEdits.unhide(saved, peopleBack, now) }) { picked = emptySet(); if (everything) close {} }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
 /** The ⋯ menu: the views and the switches that aren't used every time. */
 @Composable
 internal fun TreeMoreSheet(
@@ -574,6 +724,12 @@ internal fun TreeMoreSheet(
     onTidy: (() -> Unit)? = null,
 ) {
     val settings by state.settings.state.collectAsState()
+    val saved by state.vault.family.collectAsState()
+    val prefs by state.vault.prefs.collectAsState()
+    var hiddenOpen by remember { mutableStateOf(false) }
+    if (hiddenOpen) { HiddenSheet(state) { hiddenOpen = false }; return }
+    val nHidden = saved.count { it.hide.isNotEmpty() && it.sameAs.isEmpty() } + saved.count { it.hide.isNotEmpty() && it.sameAs.isNotEmpty() && saved.none { o -> o.id == it.sameAs && o.hide.isNotEmpty() } } +
+        prefs.trees.count { it.hidden && it.tree.isNotEmpty() && saved.any { p -> p.tree == it.tree } }
     KitSheet("Yggdrasil", Tint.FAMILY, Icons.Rounded.AccountTree, onDismiss) { close ->
         FactRow(Icons.Rounded.TripOrigin, Tint.RECOVERY, "Circles", "You in the middle; family, friends and work around") { close { onCircles() } }
         FactRow(Icons.Rounded.IosShare, Tint.FAMILY, "Save, share or bring in", "Web page, GEDCOM, GEDZIP, family file, spreadsheet") { close { onShare() } }
@@ -583,6 +739,7 @@ internal fun TreeMoreSheet(
                 listOf("en" to "EN", "ta" to "TA", "both" to "Both").forEach { (k, l) -> Chip(l, Tint.FAMILY, selected = settings.familyWords == k) { state.settings.update { it.copy(familyWords = k) } } }
             }
         })
+        FactRow(Icons.Rounded.VisibilityOff, Tint.NEUTRAL, "Hidden", if (nHidden == 0) "Nothing hidden" else "$nHidden hidden · pick to show again") { hiddenOpen = true }
         FactRow(Icons.Rounded.Map, Tint.FAMILY, "Minimap", "In the corner when the tree is bigger than the screen", trailing = {
             androidx.compose.material3.Switch(settings.familyMinimap, { v -> state.settings.update { it.copy(familyMinimap = v) } })
         })

@@ -86,7 +86,8 @@ object FamilySearch {
 
     fun find(filter: FamilyFilter, facts: Facts, sort: FamilySort = FamilySort.NEAR): List<FamilyPerson> {
         val words = filter.text.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val found = facts.index.people.filter { p -> choices(p, filter, facts) && words.all { word(p, it, facts) } }
+        // Someone standing in two trees is one person: listed once, where they first stand.
+        val found = facts.index.people.filter { p -> (p.sameAs.isEmpty() || p.sameAs !in facts.index.byId) && choices(p, filter, facts) && words.all { word(p, it, facts) } }
         val name = compareBy<FamilyPerson> { !it.known }.thenBy { it.shown.lowercase() }
         fun born(p: FamilyPerson) = if (p.born.year > 0) p.born.year * 10000 + p.born.month * 100 + p.born.day else null
         return when (sort) {

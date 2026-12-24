@@ -511,18 +511,19 @@ object FamilyLayout {
             var cursor = Float.NEGATIVE_INFINITY
             for ((run, _) in rows[g].orEmpty()) {
                 val us = units(run)
-                val wants = us.map { wanted(it) }
-                val firstKin = wants.indexOfFirst { it != null }
+                val firstKin = us.indexOfFirst { wanted(it) != null }
                 us.forEachIndexed { i, u ->
                     val least = if (cursor == Float.NEGATIVE_INFINITY) null else cursor + if (i == 0) STEP + APART else STEP
+                    // Where their children stand now: a unit before them that was pushed right took those children along.
+                    val own = wanted(u)
                     // Brothers and sisters before the first one with children stand packed up to them.
-                    val want = wants[i] ?: if (i < firstKin) wants[firstKin]!! - STEP * (i until firstKin).sumOf { us[it].size } else null
+                    val want = own ?: if (i < firstKin) wanted(us[firstKin])!! - STEP * (i until firstKin).sumOf { us[it].size } else null
                     val left = when {
                         want == null -> least ?: 0f
                         least == null -> want
                         else -> maxOf(want, least)
                     }
-                    if (wants[i] != null && left > wants[i]!! + 0.5f) push(u, left - wants[i]!!)
+                    if (own != null && left > own + 0.5f) push(u, left - own)
                     u.forEachIndexed { j, id -> x[id] = left + j * STEP }
                     cursor = left + (u.size - 1) * STEP
                 }

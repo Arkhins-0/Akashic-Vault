@@ -278,8 +278,10 @@ object FamilyEdits {
         val tiedTo = mutableSetOf<String>()
         val wed = mutableListOf<String>()
         for (b in blood) for (s in index.spousesOf(b)) {
-            if (s.id in inBlood || s.id in mine) continue
-            if (s.id in ours) tiedTo += b
+            if (s.id in inBlood) continue
+            // Married to one of [id]'s own (a daughter married to her mother's brother, a sister to her husband) or to
+            // someone on their side: they stay unless picked.
+            if (s.id in mine || s.id in ours) tiedTo += b
             else reach(listOf(s.id), rest - ours).forEach { if (it !in wed) wed += it }
         }
         val tied = (tiedTo + tiedTo.flatMap { down(it) }).filter { it in inBlood }.toSet()
@@ -330,6 +332,34 @@ object FamilyEdits {
         if (wedGoing.isNotEmpty() || firstSaid.isNotEmpty()) list = list.map {
             if (it.id == copyId) it.copy(spouses = (it.spouses + wedGoing).distinct(), marriages = it.marriages + firstSaid.filter { m -> it.marriages.none { o -> o.with == m.with } }) else it
         }
+        // Going, but married to someone who stays (picked though tied): they stand here too, as the same person, so the
+        // marriage and the children they had stay where they are. A tie never reaches across trees, so it would go.
+        val wedIndex = Family.Index(list)
+        for (m in moving) {
+            val p = list.first { it.id == m }
+            if (!p.kin) continue
+            val wedHere = wedIndex.spousesOf(m).filter { it.id !in moving && it.id != first.id && it.tree == first.tree && it.kin }.map { it.id }.toSet()
+            if (wedHere.isEmpty()) continue
+            if (p.sameAs.isNotEmpty() || list.any { it.sameAs == m })
+                throw Refused("${p.shown} already stands in another tree, so their marriage here would be lost. Leave them unticked.")
+            val here = details(p, FamilyPerson(id = newId(), createdAt = now, updatedAt = now)).copy(
+                tree = first.tree, sameAs = m, photos = emptyList(),
+                spouses = p.spouses.filter { it in wedHere }, marriages = p.marriages.filter { it.with in wedHere },
+            )
+            list = list.map { q ->
+                when {
+                    q.id == m -> q.copy(spouses = q.spouses.filter { it !in wedHere }, marriages = q.marriages.filter { it.with !in wedHere })
+                    q.id in moving -> q
+                    else -> q.copy(
+                        spouses = q.spouses.map { if (it == m) here.id else it },
+                        marriages = q.marriages.map { if (it.with == m) it.copy(with = here.id) else it },
+                        // Their children with the one staying keep them both; a child whose other parent goes too goes with the pair.
+                        parents = if (q.parents.none { it != m && it in moving }) q.parents.map { if (it == m) here.id else it } else q.parents,
+                        livesWith = if (q.livesWith == m && q.parents.none { it != m && it in moving }) here.id else q.livesWith,
+                    )
+                }
+            } + here
+        }
         // Those staying behind whose parents go: they stand in the new tree too, where they're their parents' child.
         val staying = list.filter { it.id !in moving && it.tree == first.tree && it.parents.any { p -> p in moving } }
         val copies = mutableMapOf<String, FamilyPerson>()
@@ -356,6 +386,41 @@ object FamilyEdits {
     private fun promote(people: List<FamilyPerson>, id: String, now: Long): List<FamilyPerson> {
         val o = people.firstOrNull { it.id == id } ?: return people
         return people.map { if (it.sameAs == id) details(o, it).copy(sameAs = "", updatedAt = now) else it }
+    }
+
+    /**
+     * [id] hidden from the map as [how] ([Family.HIDE_ONE], [Family.HIDE_LINE]), or shown again with "". Kept on the one
+     * they first are, so it holds in every tree they stand in. You, and a line you're in, can't be hidden.
+     */
+    fun hide(people: List<FamilyPerson>, id: String, how: String, now: Long): List<FamilyPerson> {
+        val byId = people.associateBy { it.id }
+        val copies = people.filter { it.sameAs.isNotEmpty() }.groupBy { it.sameAs }
+        val both = Family.bothOf(byId, copies, id)
+        if (both.isEmpty()) throw Refused("They aren't in the tree any more.")
+        if (how.isNotEmpty()) {
+            if (both.any { byId[it]?.me == true }) throw Refused("You stay on the map: hide someone else.")
+            if (how == Family.HIDE_LINE) {
+                val me = people.firstOrNull { it.me }
+                val kids = HashMap<String, MutableList<String>>()
+                for (c in people) for (q in c.parents) kids.getOrPut(q) { mutableListOf() } += c.id
+                val line = mutableSetOf<String>()
+                val q = ArrayDeque(both)
+                while (q.isNotEmpty()) for (x in Family.bothOf(byId, copies, q.removeFirst())) if (line.add(x)) kids[x].orEmpty().forEach { q += it }
+                if (me != null && me.id in line) throw Refused("You're in their line: hide someone below you instead.")
+            }
+        }
+        return people.map { p ->
+            val want = if (p.id == both.first()) how else if (p.id in both) "" else p.hide
+            if (want == p.hide) p else p.copy(hide = want, updatedAt = now)
+        }
+    }
+
+    /** Each of [ids] shown again, in every tree they stand in. */
+    fun unhide(people: List<FamilyPerson>, ids: Collection<String>, now: Long): List<FamilyPerson> {
+        val byId = people.associateBy { it.id }
+        val copies = people.filter { it.sameAs.isNotEmpty() }.groupBy { it.sameAs }
+        val all = ids.flatMap { Family.bothOf(byId, copies, it) }.toSet()
+        return people.map { if (it.id in all && it.hide.isNotEmpty()) it.copy(hide = "", updatedAt = now) else it }
     }
 
     /**

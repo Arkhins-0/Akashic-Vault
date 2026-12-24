@@ -209,4 +209,47 @@ class FamilyTest {
     @Test fun emptyTreeIsEmptyMap() {
         assertEquals(0, FamilyLayout.lay(emptyList()).spots.size)
     }
+
+    /**
+     * Five brothers and sisters, a wide family of childless cousins on their left: the eldest is pushed along to make
+     * room, and the ones after him still stand over their own children, with no hole between them. Everyone is made up.
+     */
+    @Test fun aFamilyPushedAlongKeepsEachCoupleOverTheirChildren() {
+        val all = mutableListOf<FamilyPerson>()
+        fun p(id: String, g: String, parents: List<String> = emptyList(), spouse: String? = null, order: Int = 0, at: Long = 1) {
+            all += FamilyPerson(id = id, name = "ZZ $id", gender = g, parents = parents, spouses = listOfNotNull(spouse), birthOrder = order, createdAt = at)
+        }
+        p("oa", "m", at = 0); p("ob", "f", spouse = "oa", at = 0)
+        for (i in 1..6) p("o$i", "m", listOf("oa", "ob"), order = i, at = 0)
+        p("gg", "m"); p("ggw", "f", spouse = "gg")
+        val top = listOf("gg", "ggw")
+        p("s1", "m", top, order = 1); p("w1", "f", spouse = "s1")
+        p("s2", "m", top, order = 2); p("w2", "f", spouse = "s2")
+        p("s3", "m", top, order = 3); p("w3", "f", spouse = "s3")
+        p("d4", "f", top, order = 4); p("h4", "m", spouse = "d4")
+        p("d5", "f", top, order = 5); p("h5", "m", spouse = "d5")
+        p("s1a", "f", listOf("s1", "w1"), order = 1); p("s1b", "m", listOf("s1", "w1"), order = 2); p("s1bw", "f", spouse = "s1b")
+        p("s1ba", "m", listOf("s1b", "s1bw"), order = 1); p("s1bb", "f", listOf("s1b", "s1bw"), order = 2)
+        p("s3a", "m", listOf("s3", "w3"), order = 1); p("s3aw", "f", spouse = "s3a")
+        p("s3aa", "m", listOf("s3a", "s3aw"), order = 1); p("s3ab", "m", listOf("s3a", "s3aw"), order = 2)
+        p("d4a", "f", listOf("d4", "h4"), order = 1); p("d4aw", "m", spouse = "d4a")
+        p("d4aa", "m", listOf("d4a", "d4aw"), order = 1); p("d4ab", "f", listOf("d4a", "d4aw"), order = 2)
+        p("d4b", "f", listOf("d4", "h4"), order = 2); p("d4c", "m", listOf("d4", "h4"), order = 3)
+        p("d5a", "f", listOf("d5", "h5"), order = 1); p("d5b", "m", listOf("d5", "h5"), order = 2)
+        val map = FamilyLayout.lay(all)
+        fun x(id: String) = map.spots.getValue(id).x
+        fun middle(vararg ids: String) = ids.map { x(it) }.let { (it.min() + it.max()) / 2 }
+        val step = FamilyLayout.STEP
+        // The eldest was pushed along, past the cousins.
+        assertTrue(x("s1") > x("o6"))
+        // Each couple over the middle of their children.
+        for ((couple, kids) in listOf(
+            listOf("s1", "w1") to listOf("s1a", "s1b"), listOf("s3", "w3") to listOf("s3a"),
+            listOf("d4", "h4") to listOf("d4a", "d4b", "d4c"), listOf("d5", "h5") to listOf("d5a", "d5b"),
+            listOf("s3a", "s3aw") to listOf("s3aa", "s3ab"),
+        )) assertTrue(abs(middle(*couple.toTypedArray()) - middle(*kids.toTypedArray())) <= step / 2 + 1f, "$couple should stand over $kids")
+        // The third son's son stands under him and his wife, not off to their right with a hole under them.
+        assertTrue(x("s3a") in x("s3") - 1f..x("w3") + 1f, "the third son's son stands under his parents")
+        assertTrue(x("d4a") >= x("d4") - step && x("d4c") <= x("h4") + step, "the fourth daughter's children stand under her")
+    }
 }

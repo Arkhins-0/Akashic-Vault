@@ -109,6 +109,8 @@ data class FamilyPerson(
     val tags: List<String> = emptyList(),
     /** The check-up's questions answered "Not known" for them: never asked again. */
     val skip: List<String> = emptyList(),
+    /** Kept off the map until shown again: [Family.HIDE_ONE] shows them as a "?", [Family.HIDE_LINE] leaves them and their line out. */
+    val hide: String = "",
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
 ) {
@@ -206,6 +208,81 @@ object Family {
             p.copy(
                 known = o.known, name = o.name, gender = o.gender, born = o.born, bornAbout = o.bornAbout, died = o.died, diedOn = o.diedOn,
                 contactId = o.contactId, photos = o.photos, relationEn = o.relationEn, relationTa = o.relationTa, notes = o.notes,
+            )
+        }
+    }
+
+    const val HIDE_ONE = "one"
+    const val HIDE_LINE = "line"
+
+    /** Who's hidden from the map: [blank] show as a "?", [gone] aren't on it. Nothing saved changes. */
+    class Hidden(val blank: Set<String>, val gone: Set<String>) {
+        val any: Boolean get() = blank.isNotEmpty() || gone.isNotEmpty()
+    }
+
+    /** [id] and whoever stands for the same person in another tree: the one they first are, then the others. */
+    fun bothOf(people: Map<String, FamilyPerson>, copies: Map<String, List<FamilyPerson>>, id: String): List<String> {
+        val p = people[id] ?: return emptyList()
+        val first = p.sameAs.takeIf { it.isNotEmpty() && it in people } ?: p.id
+        return listOf(first) + copies[first].orEmpty().map { it.id }
+    }
+
+    /**
+     * Who's hidden, with the trees in [trees] hidden whole. Hidden on either of someone's two trees is hidden in both.
+     * A line is the one hidden and everyone come from them; with them go the husbands and wives who married into it
+     * and have nothing else holding them on the map. You are never hidden.
+     */
+    fun hidden(people: List<FamilyPerson>, trees: Set<String> = emptySet()): Hidden {
+        if (people.none { it.hide.isNotEmpty() } && trees.isEmpty()) return Hidden(emptySet(), emptySet())
+        val byId = people.associateBy { it.id }
+        val copies = people.filter { it.sameAs.isNotEmpty() }.groupBy { it.sameAs }
+        fun how(p: FamilyPerson): String {
+            val all = bothOf(byId, copies, p.id).mapNotNull { byId[it]?.hide }
+            return if (HIDE_LINE in all) HIDE_LINE else if (HIDE_ONE in all) HIDE_ONE else ""
+        }
+        val kids = HashMap<String, MutableList<String>>()
+        for (c in people) for (q in c.parents) kids.getOrPut(q) { mutableListOf() } += c.id
+        val wed = HashMap<String, MutableSet<String>>()
+        for (p in people) for (s in p.spouses) if (s in byId) { wed.getOrPut(p.id) { mutableSetOf() } += s; wed.getOrPut(s) { mutableSetOf() } += p.id }
+        val gone = mutableSetOf<String>()
+        people.filter { it.tree.isNotEmpty() && it.tree in trees }.forEach { gone += it.id }
+        val roots = people.filter { how(it) == HIDE_LINE }.map { it.id }
+        val line = mutableSetOf<String>()
+        val q = ArrayDeque(roots)
+        while (q.isNotEmpty()) for (x in bothOf(byId, copies, q.removeFirst())) if (line.add(x)) kids[x].orEmpty().forEach { q += it }
+        gone += line
+        val rootSet = roots.flatMap { bothOf(byId, copies, it) }.toSet()
+        if (line.isNotEmpty()) repeat(3) {
+            for (p in people) {
+                if (p.id in gone || p.me) continue
+                val ws = wed[p.id].orEmpty()
+                val ks = kids[p.id].orEmpty()
+                // The parents of the one hidden stay: they're above the line, not in it.
+                if (ks.any { it in rootSet }) continue
+                val held = ws.any { it !in gone } || ks.any { it !in gone } || p.parents.any { it in byId && it !in gone }
+                if (!held && (ws.isNotEmpty() || ks.isNotEmpty())) gone += p.id
+            }
+        }
+        // Friends and partners of someone left off go with them.
+        people.filter { !it.kin && it.tieOf.isNotEmpty() && it.tieOf in gone }.forEach { gone += it.id }
+        people.filter { it.me }.forEach { gone -= it.id }
+        val blank = people.filter { it.id !in gone && how(it) == HIDE_ONE }.map { it.id }.toSet()
+        return Hidden(blank, gone)
+    }
+
+    /** Everyone as the map shows them: those hidden as a "?" without a name, photos or dates; a hidden line left out. */
+    fun visible(people: List<FamilyPerson>, h: Hidden): List<FamilyPerson> {
+        if (!h.any) return people
+        return people.filter { it.id !in h.gone }.map { p ->
+            val q = if (p.id in h.blank) p.copy(
+                known = false, name = "", born = FamilyDate(), bornAbout = false, died = false, diedOn = FamilyDate(), contactId = "",
+                photos = emptyList(), relationEn = "", relationTa = "", notes = "", tags = emptyList(),
+            ) else p
+            if (q.parents.none { it in h.gone } && q.spouses.none { it in h.gone }) q
+            else q.copy(
+                parents = q.parents.filter { it !in h.gone }, spouses = q.spouses.filter { it !in h.gone },
+                marriages = q.marriages.filter { it.with !in h.gone }, livesWith = q.livesWith.takeIf { it !in h.gone }.orEmpty(),
+                oneParent = q.oneParent && q.parents.none { it in h.gone },
             )
         }
     }
